@@ -129,9 +129,9 @@ class ClipDSAroundFaultsTest(unittest.TestCase):
         faults_fname = HERE / 'data' / 'multipoint' / 'src-fault_02.xml'
         mpoints_fname = HERE / 'data' / 'multipoint' / 'src-mpoints_01.xml'
 
-        cmd = 'oqm wkf remove_buffer_around_faults '
-        cmd += f'{faults_fname} {mpoints_fname} {outdir} 10 6.0'
-        _ = subprocess.run(cmd, shell=True)
+        cmd = ["oqm", "wkf", "remove_buffer_around_faults", str(faults_fname),
+               str(mpoints_fname), str(outdir), "10", "6.0"]
+        _ = subprocess.run(cmd)
 
         # Check if new files match the ones in expected
         expc_dir = pathlib.Path('./expected/ds_test_02')
@@ -229,9 +229,9 @@ class ClipDSAroundFaultsTest(unittest.TestCase):
         points_fnames = points_dir + '/sources*.xml'
         folder_out = tempfile.mkdtemp(suffix='out', prefix=None, dir=tmpdir)
         folder_out = pathlib.Path(folder_out)
-        cmd = "oqm wkf remove_buffer_around_faults "
-        cmd += f"{faults_fname} '{points_fnames}' {folder_out} 10.0 6.5"
-        _ = subprocess.run(cmd, shell=True)
+        cmd = ["oqm", "wkf", "remove_buffer_around_faults", str(faults_fname),
+               str(points_fnames), str(folder_out), "10.0", "6.5"]
+        _ = subprocess.run(cmd)
 
         # Check if new files match the ones in expected
         expc_dir = pathlib.Path('./expected/ds_test_01')
@@ -261,9 +261,9 @@ class ClipDSAroundFaultsTest(unittest.TestCase):
         folder_out = pathlib.Path(folder_out)
 
         # Running the code that merges the sources 
-        cmd = "oqm wkf remove_buffer_around_faults "
-        cmd += f"{faults_fname} '{area_fnames}' {folder_out} 10.0 6.5"
-        out = subprocess.run(cmd, shell=True)
+        cmd = ["oqm", "wkf", "remove_buffer_around_faults", str(faults_fname),
+               str(area_fnames), str(folder_out), "10.0", "6.5"]
+        out = subprocess.run(cmd)
 
         # Check if the execution was successful
         msg = f'Execution was not successful {out}'
@@ -303,9 +303,9 @@ class ClipDSAroundFaultsTest(unittest.TestCase):
         folder_out = pathlib.Path(folder_out)
 
         # Running the code that merges the sources 
-        cmd = "oqm wkf remove_buffer_around_faults "
-        cmd += f"{faults_fname} '{area_fnames}' {folder_out} 10.0 6.5"
-        out = subprocess.run(cmd, shell=True)
+        cmd = ["oqm", "wkf", "remove_buffer_around_faults", str(faults_fname),
+               str(area_fnames), str(folder_out), "10.0", "6.5"]
+        out = subprocess.run(cmd)
 
         # Check if the execution was successful
         msg = f'Execution was not successful {out}'

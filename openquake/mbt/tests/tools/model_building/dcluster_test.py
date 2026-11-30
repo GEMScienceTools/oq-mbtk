@@ -1,14 +1,13 @@
 import os
-import shutil
 import pathlib
 import tempfile
 import unittest
 
 from openquake.mbt.tools.model_building.plt_tools import _load_catalogue
 from openquake.mbt.tools.model_building.dclustering import decluster
-from openquake.mbt.tests import __file__ as tests__init__
 
-TDIR = pathlib.Path(tests__init__).parent
+# The installer tests run from a checkout while importing the installed MBT.
+TDIR = pathlib.Path(__file__).resolve().parents[2]
 
 
 class TrTestCase(unittest.TestCase):
