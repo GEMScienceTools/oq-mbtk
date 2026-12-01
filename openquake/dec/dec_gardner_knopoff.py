@@ -51,8 +51,8 @@ defines the Gardner and Knopoff declustering algorithm
 """
 
 import numpy as np
+from openquake.hmtk.seismicity.utils import decimal_year, haversine
 
-# Use mbtk versions
 from openquake.dec.base import (
     BaseCatalogueDecluster,
     DECLUSTERER_METHODS,
@@ -61,14 +61,13 @@ from openquake.dec.distance_time_windows import (
     TIME_DISTANCE_WINDOW_FUNCTIONS,
 )
 
-from openquake.hmtk.seismicity.utils import decimal_year, haversine
-
-
 @DECLUSTERER_METHODS.add(
     "decluster",
     time_distance_window=TIME_DISTANCE_WINDOW_FUNCTIONS,
     fs_time_prop=float,
 )
+
+
 class GardnerKnopoffType1(BaseCatalogueDecluster):
     """
     This class implements the Gardner Knopoff algorithm as described in

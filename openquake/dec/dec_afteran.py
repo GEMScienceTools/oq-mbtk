@@ -47,11 +47,11 @@
 
 import numpy as np
 
-# Import mbtk verisons rather than older hmtk versions
 from openquake.dec.base import (
     BaseCatalogueDecluster,
     DECLUSTERER_METHODS,
 )
+
 from openquake.dec.distance_time_windows import (
     TIME_DISTANCE_WINDOW_FUNCTIONS,
 )
@@ -64,6 +64,7 @@ from openquake.hmtk.seismicity.utils import decimal_year, haversine
     time_distance_window=TIME_DISTANCE_WINDOW_FUNCTIONS,
     time_window=float,
 )
+
 class Afteran(BaseCatalogueDecluster):
     """
     This implements the Afteran algorithm as described in this paper:

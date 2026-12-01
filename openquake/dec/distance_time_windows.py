@@ -96,9 +96,10 @@ class BaseDistanceTimeWindow(object):
 class GardnerKnopoffWindow(BaseDistanceTimeWindow):
     """
     Gardner Knopoff method for calculating distance and time windows
+    
     """
-
-    def calc(self, magnitude, time_cutoff=None):
+    @staticmethod
+    def calc(magnitude, time_cutoff=None):
         sw_space = np.power(10.0, 0.1238 * magnitude + 0.983)
         sw_time = np.power(10.0, 0.032 * magnitude + 2.7389) / DAYS
         sw_time[magnitude < 6.5] = (
@@ -114,8 +115,8 @@ class GruenthalWindow(BaseDistanceTimeWindow):
     """
     Gruenthal method for calculating distance and time windows
     """
-
-    def calc(self, magnitude, time_cutoff=None):
+    @staticmethod
+    def calc(magnitude, time_cutoff=None):
         sw_space = np.exp(1.77 + np.sqrt(0.037 + 1.02 * magnitude))
         sw_time = np.abs(
             (np.exp(-3.95 + np.sqrt(0.62 + 17.32 * magnitude))) / DAYS
@@ -133,8 +134,8 @@ class UhrhammerWindow(BaseDistanceTimeWindow):
     """
     Uhrhammer method for calculating distance and time windows
     """
-
-    def calc(self, magnitude, time_cutoff=None):
+    @staticmethod
+    def calc(magnitude, time_cutoff=None):
         sw_space = np.exp(-1.024 + 0.804 * magnitude)
         sw_time = np.exp(-2.87 + 1.235 * magnitude) / DAYS
         if time_cutoff:
