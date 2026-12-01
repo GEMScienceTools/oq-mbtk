@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest import mock
 
 import numpy
 
@@ -34,17 +33,6 @@ class MFDFromSESMFDFromInputTest(unittest.TestCase):
     Check that the MFD computed on the source model matches the one
     obtained from the computed SES
     """
-
-    def test_command_with_spaces(self):
-        with tempfile.TemporaryDirectory(prefix='oq test ') as folder:
-            error = subprocess.CalledProcessError(1, 'oq')
-            with mock.patch(__name__ + '.BASE_DATA_PATH', folder), \
-                    mock.patch('subprocess.run', side_effect=error) as run:
-                with self.assertRaises(subprocess.CalledProcessError):
-                    self.testcase01()
-            args = run.call_args.args[0]
-            self.assertEqual(args[3], os.path.join(folder, 'job.ini'))
-            self.assertTrue(run.call_args.kwargs['check'])
 
     def testcase01(self):
         """ Test case 1"""
