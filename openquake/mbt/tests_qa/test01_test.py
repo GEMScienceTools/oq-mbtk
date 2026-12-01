@@ -1,13 +1,16 @@
 """
 module test01
 """
-import os
 import glob
-import tempfile
-import subprocess
+import os
 import shutil
+import subprocess
+import tempfile
 import unittest
+from unittest import mock
+
 import numpy
+
 import openquake.man.checking_utils.source_model_utils as model
 import openquake.man.tools.csv_output as csv
 from openquake.mbt.tools.mfd import EEvenlyDiscretizedMFD
@@ -32,6 +35,17 @@ class MFDFromSESMFDFromInputTest(unittest.TestCase):
     obtained from the computed SES
     """
 
+    def test_command_with_spaces(self):
+        with tempfile.TemporaryDirectory(prefix='oq test ') as folder:
+            error = subprocess.CalledProcessError(1, 'oq')
+            with mock.patch(__name__ + '.BASE_DATA_PATH', folder), \
+                    mock.patch('subprocess.run', side_effect=error) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.testcase01()
+            args = run.call_args.args[0]
+            self.assertEqual(args[3], os.path.join(folder, 'job.ini'))
+            self.assertTrue(run.call_args.kwargs['check'])
+
     def testcase01(self):
         """ Test case 1"""
 
@@ -40,14 +54,12 @@ class MFDFromSESMFDFromInputTest(unittest.TestCase):
         time = 500000
 
         folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
         fname_ssm = os.path.join(BASE_DATA_PATH, 'ssm01.xml')
         fname_ini = os.path.join(BASE_DATA_PATH, 'job.ini')
-        tmps = 'if [ -d "${:s}" ]; then rm -Rf $WORKING_DIR; fi'
-        command = tmps.format(folder)
-        subprocess.run(command, shell=True)
-        command = 'oq engine --run {:s} --exports csv -p export_dir={}'.format(
-            fname_ini, folder)
-        subprocess.run(command, shell=True)
+        command = ['oq', 'engine', '--run', fname_ini, '--exports', 'csv',
+                   '-p', f'export_dir={folder}']
+        subprocess.run(command, check=True)
         fname_ses = get_fname(folder, 'ruptures_*.csv')
 
         # Read catalogue
@@ -91,5 +103,3 @@ class MFDFromSESMFDFromInputTest(unittest.TestCase):
             plt.grid()
             plt.legend()
             plt.show()
-
-        shutil.rmtree(folder)
