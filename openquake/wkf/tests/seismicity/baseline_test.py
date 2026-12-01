@@ -72,12 +72,9 @@ class AddBaselineTestCase(unittest.TestCase):
 
     def test_add_baseline_oqm(self):
 
-        cmd = f"oqm wkf add_baseline '{self.folder_name}' "
-        cmd += f' {self.folder_name_out}'
-        cmd += f' {self.fname_config}'
-        cmd += f' {self.fname_poly}'
-
-        out = subprocess.call(cmd, shell=True)
+        cmd = ['oqm', 'wkf', 'add_baseline', str(self.folder_name),
+               self.folder_name_out, self.fname_config, self.fname_poly]
+        out = subprocess.call(cmd)
 
         msg = f"Unsuccessful excecution. Error code {out}"
         self.assertEqual(out, 0, msg)
