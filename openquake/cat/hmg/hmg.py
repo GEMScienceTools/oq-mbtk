@@ -171,7 +171,8 @@ def apply_mag_conversion_rule(low_mags, conv_eqs, conv_sigs, rows, save, work, m
 
     # Temporary assigning magnitude
     m = np.round(rows['value'].values, 3)
-    sig = rows['sigma'].values
+    # A copy is needed: with pandas 3 (copy-on-write) .values is read-only
+    sig = rows['sigma'].to_numpy(copy=True)
     sig[sig==0.0] = m_sigma
     sig[np.isnan(sig)] = m_sigma
     tmp = np.zeros_like(m)
