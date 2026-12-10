@@ -5,9 +5,8 @@ from openquake.hazardlib.geo.point import Point
 from openquake.hazardlib.geo.polygon import Polygon
 from openquake.hmtk.parsers.catalogue import CsvCatalogueParser
 from openquake.mbt.tools.smooth import Smoothing
-from openquake.mbt.tests import __file__ as tests__init__
-
-TESTDIR = pathlib.Path(tests__init__).parent
+# Installer tests run from a checkout while importing the installed MBT.
+TESTDIR = pathlib.Path(__file__).resolve().parents[1]
 
 
 def setUpMesh(lons, lats):

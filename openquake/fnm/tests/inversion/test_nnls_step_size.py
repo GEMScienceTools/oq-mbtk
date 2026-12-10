@@ -64,5 +64,7 @@ class TestNnlsStepSize(unittest.TestCase):
         A, b, w = _badly_scaled_system()
         x1, h1 = solve_nnls_pg(A, b, weights=w, max_iters=2000)
         x2, h2 = solve_nnls_pg(A, b, weights=w, max_iters=2000)
-        np.testing.assert_array_equal(x1, x2)
-        np.testing.assert_array_equal(h1, h2)
+        # Small differences in parallel BLAS reductions accumulate over
+        # the iterations, while the numerical result remains reproducible.
+        np.testing.assert_allclose(x1, x2, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(h1, h2, rtol=1e-12, atol=0)
