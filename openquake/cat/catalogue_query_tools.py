@@ -833,10 +833,10 @@ def plot_agency_magnitude_density(data, overlay=False, number_samples=0,
     fig = plt.figure(figsize=figure_size)
 
     if lognorm:
-        cmap = deepcopy(matplotlib.cm.get_cmap("jet"))
+        cmap = deepcopy(plt.get_cmap("jet"))
         data_norm = LogNorm(vmin=0.1, vmax=np.max(density))
     else:
-        cmap = deepcopy(matplotlib.cm.get_cmap("jet"))
+        cmap = deepcopy(plt.get_cmap("jet"))
         cmap.set_under("w")
         data_norm = Normalize(vmin=0.1, vmax=np.max(density))
     plt.pcolormesh(xbins[:-1] + 0.05, ybins[:-1] + 0.05, density.T,
@@ -1352,7 +1352,7 @@ class CatalogueRegressor(object):
         fig = plt.figure(figsize=figure_size)
         ax = fig.add_subplot(111)
         cb = ax.scatter(xvals, yvals, s=40, marker="o", c=xmags,
-                        edgecolors="w", cmap=plt.cm.get_cmap("plasma"))
+                        edgecolors="w", cmap=plt.get_cmap("plasma"))
         fig.colorbar(cb)
         ax.grid(True)
         ax.fmt_xdata = mdates.DateFormatter("%Y")
@@ -1424,7 +1424,7 @@ class CatalogueRegressor(object):
         # Plot the residuals with time
         ax2 = fig.add_subplot(gs[1, 1])
         cb = ax2.scatter(xvals, yvals, s=40, c=ymags, edgecolors="w",
-                         cmap=plt.cm.get_cmap("plasma"))
+                         cmap=plt.get_cmap("plasma"))
         fig.colorbar(cb)
         ax2.grid(True)
         ax2.fmt_xdata = mdates.DateFormatter("%Y")
