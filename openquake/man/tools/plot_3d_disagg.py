@@ -24,7 +24,7 @@ import tempfile
 import copy
 
 from matplotlib import pyplot
-from matplotlib import cm
+from matplotlib import colormaps
 from matplotlib.patches import Patch
 
 from openquake.baselib import sap, hdf5
@@ -38,7 +38,7 @@ warnings.filterwarnings("ignore")
 base = os.path.dirname(__file__)
 
 # Colormap
-cmap = cm.get_cmap('jet')
+cmap = colormaps['jet']
 
 # Mw string
 mw_str = "$M_{w}$"

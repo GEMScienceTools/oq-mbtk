@@ -59,7 +59,7 @@ def plt_catalogue(filename, plotter, projection, max_hypo_depth=350,
         _ = plotter.add_mesh(mesh=mesh, render_points_as_spheres=True, **kwargs)
     else:
         mesh['scalars'] = points[:, 2] * scaling
-        cmap = plt.cm.get_cmap("jet_r")
+        cmap = plt.get_cmap("jet_r")
         _ = plotter.add_mesh(mesh=mesh, cmap=cmap,
                              render_points_as_spheres=True, **kwargs)
 
