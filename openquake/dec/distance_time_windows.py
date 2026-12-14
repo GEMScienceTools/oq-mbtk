@@ -97,6 +97,8 @@ class GardnerKnopoffWindow(BaseDistanceTimeWindow):
     """
     Gardner Knopoff method for calculating distance and time windows
     
+    Uses staticmethod, so windows can be returned without an instance with
+    sw_space, sw_time = GardnerKnopoffWindow.calc(magnitude, time_cutoff)
     """
     @staticmethod
     def calc(magnitude, time_cutoff=None):
@@ -129,7 +131,7 @@ class GruenthalWindow(BaseDistanceTimeWindow):
         return sw_space, sw_time
 
 
-@TIME_DISTANCE_WINDOW_FUNCTIONS.add("UrhammerWindow")
+@TIME_DISTANCE_WINDOW_FUNCTIONS.add("UhrhammerWindow")
 class UhrhammerWindow(BaseDistanceTimeWindow):
     """
     Uhrhammer method for calculating distance and time windows
