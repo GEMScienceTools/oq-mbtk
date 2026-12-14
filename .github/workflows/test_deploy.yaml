@@ -50,7 +50,7 @@ jobs:
         fi
         echo "TARGET_BRANCH=${BRANCH}" >> "$GITHUB_ENV"
         echo "Resolved branch for OQ: ${BRANCH}"
-    - name: Install OpenQuake Engine
+    - name: Install OpenQuake Engine and MBTK
       shell: bash
       env:
         TARGET_BRANCH: ${{ env.TARGET_BRANCH }}
@@ -63,11 +63,6 @@ jobs:
         cd oq-engine
         python install.py --opt-deps test devel
         cd ..
-    - name: Install MBTK
-      shell: bash
-      env:
-        TARGET_BRANCH: ${{ env.TARGET_BRANCH }}
-      run:
         source ~/openquake/bin/activate
         pip install -e .
         pip install pytest
