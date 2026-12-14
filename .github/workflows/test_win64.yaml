@@ -74,7 +74,6 @@ jobs:
           cd ..
           C:\Users\runneradmin\openquake\Scripts\activate.ps1
           $pythonVersion = "${{ matrix.python-version }}"
-          python -m pip install -r requirements-win64.txt
           python -m pip install -e .
           $Env:MPLBACKEND="AGG"
           $Env:PYTHONUTF8=1

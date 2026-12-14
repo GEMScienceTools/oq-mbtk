@@ -51,7 +51,6 @@ jobs:
         fi
         source ~/openquake/bin/activate
         cd ..
-        pip install -r requirements-linux.txt
         pip install -e .
         pip install pytest
     - name: Run test with pytest
