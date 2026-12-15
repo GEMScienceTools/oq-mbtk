@@ -116,10 +116,8 @@ jobs:
         python install.py --opt-deps test devel
         cd ..
         source ~/openquake/bin/activate
-        pip install sphinx recommonmark sphinx_rtd_theme nbsphinx geojson
-        cd ..
         pip install -e ".[test]"
-        pip list
+        pip install sphinx recommonmark sphinx_rtd_theme nbsphinx geojson
         cd docsrc
         sphinx-apidoc -o contents/ ../openquake
         make html
