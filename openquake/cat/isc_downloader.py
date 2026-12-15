@@ -1,3 +1,9 @@
+#
+#
+#   OBSOLETE CODE:
+#
+#   urllib2 not yet exists, please review the code that as is is not executable
+#
 # ------------------- The OpenQuake Model Building Toolkit --------------------
 # Copyright (C) 2022 GEM Foundation
 #           _______  _______        __   __  _______  _______  ___   _
