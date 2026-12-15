@@ -75,6 +75,11 @@ utils = [
     "tabulate~=0.10.0",
 ]
 
+test = [
+    "pytest~=9.0.3",
+    "tables~=3.11.1",
+]
+
 [project.urls]
 Homepage = "https://github.com/GEMScienceTools/oq-mbtk"
 Repository = "https://github.com/GEMScienceTools/oq-mbtk"

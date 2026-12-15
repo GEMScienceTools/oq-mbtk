@@ -64,8 +64,7 @@ jobs:
         python install.py --opt-deps test devel
         cd ..
         source ~/openquake/bin/activate
-        pip install -e .
-        pip install pytest
+        pip install -e ".[test]"
     - name: Run test with pytest
       run: |
         source ~/openquake/bin/activate
@@ -99,7 +98,7 @@ jobs:
         source ~/openquake/bin/activate
         pip install sphinx recommonmark sphinx_rtd_theme nbsphinx geojson
         cd ..
-        pip install -e .
+        pip install -e ".[test]"
         pip list
         cd docsrc
         sphinx-apidoc -o contents/ ../openquake
