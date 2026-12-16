@@ -29,14 +29,14 @@
 # coding: utf-8
 
 """
-module :mod:`openquake.man.ses_utils.ses_generator` provides a function to 
+module :mod:`openquake.man.tools.ses_generator` provides a function to
 simulate 1000 Stochastic Event Set (SES) by sampling earthquake ruptures 
 from configured seismic sources using Monte Carlo sampling.
 """
 
 import numpy as np
 
-from openquake.man.ses_utils.ses_source import make_area_source
+from openquake.man.tools.ses_source import make_area_source
 
 
 def prepare_source_for_sampling(src, samples=1):

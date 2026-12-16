@@ -33,7 +33,7 @@ import json
 import unittest
 import tempfile
 import shutil
-from openquake.man.ses_utils.ses_source import make_area_source
+from openquake.man.tools.ses_source import make_area_source
 from openquake.hazardlib.mfd import TruncatedGRMFD
 from openquake.hazardlib.pmf import PMF
 from openquake.hazardlib.source import AreaSource

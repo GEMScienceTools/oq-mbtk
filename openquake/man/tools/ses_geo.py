@@ -29,7 +29,7 @@
 # coding: utf-8
 
 """
-module :mod:`openquake.man.ses_utils.ses_geo` provides a function for 
+module :mod:`openquake.man.tools.ses_geo` provides a function for
 parsing geospatial data files (e.g., GeoJSON, Shapefile) and converting 
 their geometries into OQ Engine polygon instances.
 """

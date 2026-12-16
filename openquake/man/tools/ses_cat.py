@@ -29,7 +29,7 @@
 # coding: utf-8
 
 """
-module :mod:`openquake.man.ses_utils.ses_cat` provides functions to build an 
+module :mod:`openquake.man.tools.ses_cat` provides functions to build an
 HMTK-formatted catalogue from OpenQuake SES event/rupture outputs.
 """
 

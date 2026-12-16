@@ -38,8 +38,8 @@ import unittest
 from openquake.hazardlib.mfd import TruncatedGRMFD
 from openquake.hazardlib.pmf import PMF
 from openquake.hazardlib.source.rupture import EBRupture
-from openquake.man.ses_utils.ses_generator import prepare_source_for_sampling, ses_from_area_source
-from openquake.man.ses_utils.ses_source import make_area_source
+from openquake.man.tools.ses_generator import prepare_source_for_sampling, ses_from_area_source
+from openquake.man.tools.ses_source import make_area_source
 
 
 """
