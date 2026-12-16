@@ -29,7 +29,7 @@
 # coding: utf-8
 
 """
-module :mod:`openquake.man.tools.ses_source` provides a function to construct
+module :mod:`openquake.man.ses_utils.ses_source` provides a function to construct 
 OQ Engine area source instance.
 """
 
@@ -40,7 +40,7 @@ from openquake.hazardlib.tom import PoissonTOM
 from openquake.hazardlib.source import AreaSource
 from openquake.hazardlib.geo.nodalplane import NodalPlane
 from openquake.hazardlib.scalerel import get_available_area_scalerel
-from openquake.man.tools.ses_geo import get_oq_polygons
+from openquake.man.ses_utils.ses_geo import get_oq_polygons
 
 
 def make_area_source(

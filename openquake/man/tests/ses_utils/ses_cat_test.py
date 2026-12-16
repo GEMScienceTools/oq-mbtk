@@ -39,7 +39,7 @@ import numpy as np
 import tempfile
 import shutil
 
-from openquake.man.tools.ses_cat import (
+from openquake.man.ses_utils.ses_cat import (
     merge_ses_event_rupture, 
     add_random_datetime, 
     convert_to_hmtk,

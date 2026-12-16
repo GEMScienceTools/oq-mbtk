@@ -33,7 +33,7 @@ import json
 import unittest
 import tempfile
 import shutil
-from openquake.man.tools.ses_geo import get_oq_polygons
+from openquake.man.ses_utils.ses_geo import get_oq_polygons
 from openquake.hazardlib.geo import Polygon
 
 """
