@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 import subprocess
 
-from openquake.ses.create_rupture_scenario_from_ses import process
+from openquake.man.tools.create_rupture_scenario_from_ses import process
 
 from openquake.calculators import base
 from openquake.commonlib import readinput, logs
