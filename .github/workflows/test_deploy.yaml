@@ -109,7 +109,7 @@ jobs:
       run: |
         set -euo pipefail
         sudo apt update
-        sudo apt-get install -y gmt gmt-dcw gmt-gshhg libgmt-dev
+        sudo apt-get install -y gmt gmt-dcw gmt-gshhg libgmt-dev pandoc
         echo "Use oq-engine branch: $TARGET_BRANCH"
         git clone --depth=1 -b "${TARGET_BRANCH}" https://github.com/gem/oq-engine.git
         cd oq-engine
