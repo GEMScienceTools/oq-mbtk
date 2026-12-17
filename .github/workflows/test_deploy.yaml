@@ -119,7 +119,8 @@ jobs:
         pip install -e ".[test]"
         pip install sphinx recommonmark sphinx_rtd_theme nbsphinx geojson
         cd docsrc
-        sphinx-apidoc -o contents/ ../openquake
+        rm -rf contents/*.rst
+        sphinx-apidoc --implicit-namespaces -f -o contents/ ../openquake
         make html
         touch _build/html/.nojekyll
 
