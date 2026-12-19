@@ -19,10 +19,26 @@
 Module defining the interface of a Context Database (ContextDB), a database of
 data capable of yielding Contexts and Observations suitable for Residual analysis
 """
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 
-from openquake.hazardlib.contexts import RuptureContext
+
+
+class _RecordContext(SimpleNamespace):
+    # ContextMaker.recarray uses length and keyed distance access.
+    src_id = 0
+    rup_id = 0
+
+    def __len__(self):
+        return len(self.sids)
+
+    def __getitem__(self, name):
+        return getattr(self, name)
+
+    def __setitem__(self, name, value):
+        setattr(self, name, value)
 
 
 class ContextDB:
@@ -42,7 +58,6 @@ class ContextDB:
      - get_observations(self, imtx, records, component="Geometric")
        (which is called only if `imts` is given in :meth:`self.get_contexts`)
     """
-    rupture_context_attrs = tuple(RuptureContext._slots_)
     distances_context_attrs = ('rrup',
                                'rx',
                                'rjb',
@@ -108,7 +123,7 @@ class ContextDB:
             ```
             {
             'EventID': evt_id,
-            'Ctx: a new :class:`openquake.hazardlib.contexts.RuptureContext`
+            'Ctx': a new context for this event
             'Observations": dict[str, list] # (each imt in imts mapped to `[]`)
             'Num. Sites': 0
             }
@@ -116,7 +131,7 @@ class ContextDB:
             NOTE: Remember 'Observations' and 'Num. Sites' are missing if `imts`
             is missing, None or an empty sequence.
         """
-        dic = {'EventID': evt_id, 'Ctx': RuptureContext()}
+        dic = {'EventID': evt_id, 'Ctx': _RecordContext()}
         if imts is not None and len(imts):
             dic["Observations"] = {imt: [] for imt in imts}
             dic["Retained"] = {imt: None for imt in imts}

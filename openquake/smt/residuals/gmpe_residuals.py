@@ -118,9 +118,9 @@ def get_gmpe_str(gmpe):
 
 def get_mean_stds(rup_ctx, gsim, imt):
     """
-    :param rup_ctx: a RuptureContext with site information
+    :param rup_ctx: an event context with site and distance information
     :param gsim: a GSIM instance
-    :param imt_str: an IMT string
+    :param imt: an IMT string
     :return: an array of shape (4, N) with mean, sig, tau, phi vectors
     """
     cmaker = contexts.simple_cmaker([gsim], [imt])
