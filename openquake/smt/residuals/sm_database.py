@@ -892,7 +892,7 @@ class GroundMotionDatabase(ContextDB):
 
     def update_context(self, ctx, records, nodal_plane_index=1):
         """
-        Updates the given RuptureContext with data from `records`.
+        Updates the given event context with data from `records`.
 
         See superclass docstring for details
         """
