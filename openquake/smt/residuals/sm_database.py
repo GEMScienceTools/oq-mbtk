@@ -479,46 +479,6 @@ class RecordSite(object):
         self.morphology = None
         self.slope = None
 
-    def to_openquake_site(self):
-        """
-        Returns the site as an instance of the :class:
-        openquake.hazardlib.site.Site
-        """
-        if self.vs30:
-            vs30 = self.vs30
-            vs30_measured = self.vs30_measured
-
-        if self.z1pt0:
-            if self.z1pt0 != -999:
-                # Error will be raised when making
-                # Site object if z1pt0 = 0 m
-                z1pt0 = np.max(1E-09, self.z1pt0)
-            else:
-                z1pt0 = self.z1pt0
-
-        if self.z2pt5:
-            if self.z2pt5 != -999:
-                # Error will be raised when making
-                # Site object if z2pt5 = 0 km
-                z2pt5 = np.max(1E-09, self.z2pt5)
-            else:
-                z2pt5 = self.z2pt5
-
-        location = Point(self.longitude,
-                         self.latitude,
-                        -self.altitude / 1000.)  # Elevation from m to km
-        
-        oq_site = Site(location,
-                       vs30,
-                       z1pt0,
-                       z2pt5,
-                       vs30measured=vs30_measured,
-                       backarc=self.backarc)
-        
-        setattr(oq_site, "id", self.id)
-        
-        return oq_site
-
     def get_ec8_class(self):
         """
         Returns the EC8 class associated with a site given a Vs30
@@ -967,7 +927,7 @@ class GroundMotionDatabase(ContextDB):
         for record in records:
             ctx.lons.append(record.site.longitude)
             ctx.lats.append(record.site.latitude)
-            if record.site.altitude:
+            if record.site.altitude is not None:
                 depth = record.site.altitude * -1.0E-3
             else:
                 depth = 0.0
@@ -1140,14 +1100,6 @@ class GroundMotionDatabase(ContextDB):
             self.site_ids.append(str_id)
         _id = np.argwhere(str_id == np.array(self.site_ids))[0]
         return _id[0]
-
-    def get_site_collection(self):
-        """
-        Returns the sites in the database as an instance of the :class:
-        openquake.hazardlib.site.SiteCollection
-        """
-        return SiteCollection([
-            rec.site.to_openquake_site() for rec in self.records])
 
     def rank_sites_by_record_count(self, threshold=0):
         """

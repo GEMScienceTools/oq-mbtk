@@ -34,19 +34,17 @@ import pandas as pd
 from linecache import getline
 
 from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
-                                                 GroundMotionRecord)
-from openquake.smt.residuals.parsers.esm_flatfile_parser import (parse_event_data,
-                                                                 parse_distances,
-                                                                 parse_site_data,
-                                                                 parse_waveform_data,
-                                                                 parse_ground_motion)
-from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  GroundMotionRecord,
                                                  Rupture,
                                                  FocalMechanism,
                                                  MECHANISM_TYPE,
                                                  DIP_TYPE,
                                                  GCMTNodalPlanes)
+from openquake.smt.residuals.parsers.esm_flatfile_parser import (parse_event_data,
+                                                                 parse_distances,
+                                                                 parse_site_data,
+                                                                 parse_waveform_data,
+                                                                 parse_ground_motion)
 from openquake.smt.residuals.parsers.base_database_parser import SMDatabaseReader
 from openquake.smt.utils import vfloat, positive_float
 

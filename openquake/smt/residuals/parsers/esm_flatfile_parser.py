@@ -476,24 +476,24 @@ def parse_distances(metadata, hypo_depth):
         rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
         r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
         ry0 = utils.positive_float(metadata["Ry0_dist"], "Ry0_dist")
-        rhypo = sqrt(repi ** 2. + hypo_depth ** 2.)
+        rhypo = sqrt(repi ** 2. + hypo_depth ** 2.) if repi is not None else None
 
         if not isinstance(rjb, float):
             # In the first case Rjb == Repi
-            rjb = copy.copy(repi)
+            rjb = repi
 
         if not isinstance(rrup, float):
             # In the first case Rrup == Rhypo
-            rrup = copy.copy(rhypo)
+            rrup = rhypo
 
         if not isinstance(r_x, float):
             # In the first case Rx == -Repi (collapse to point and turn off
             # any hanging wall effect)
-            r_x = copy.copy(-repi)
+            r_x = -repi if repi is not None else None
 
         if not isinstance(ry0, float):
             # In the first case Ry0 == Repi
-            ry0 = copy.copy(repi)
+            ry0 = repi
         
         distances = RecordDistance(repi, rhypo, rjb, rrup, r_x, ry0)
         distances.azimuth = razim
