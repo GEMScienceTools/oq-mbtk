@@ -591,8 +591,7 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         eqk.rupture, eqk.mechanism = self._parse_rupture_mechanism(metadata,
                                                                    eq_id,
                                                                    eq_name,
-                                                                   pref_mag,
-                                                                   eq_depth)
+                                                                   pref_mag)
         return eqk
 
     def _parse_magnitudes(self, metadata):
@@ -607,15 +606,20 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
 
         return pref_mag, [mag]
 
-    def _parse_rupture_mechanism(self, metadata, eq_id, eq_name, mag, depth):
+    def _parse_rupture_mechanism(self, metadata, eq_id, eq_name, mag):
         """
         If rupture data is available - parse it, otherwise return None.
         """
         # Get the SoF
         sof = metadata["fm_type_code"]
 
+        # Rupture geometry (each None if not provided)
+        length = utils.positive_float(metadata["es_length"], "es_length")
+        width = utils.positive_float(metadata["es_width"], "es_width")
+        ztor = utils.positive_float(metadata["es_z_top"], "es_z_top")
+
         # Initial rupture
-        rupture = Rupture(eq_id, eq_name, mag, None, None, depth)
+        rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
 
         # Mechanism
         mechanism = FocalMechanism(

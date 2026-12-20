@@ -111,7 +111,7 @@ class Rupture(object):
         Total rupture length (km)
     :param float width:
         Total rupture width (km)
-    :param float depth:
+    :param float ztor:
         Depth to the top of rupture (km)
     :param float area:
         Rupture area in km^2
@@ -124,7 +124,7 @@ class Rupture(object):
                  magnitude,
                  length,
                  width,
-                 depth,
+                 ztor,
                  area=None,
                  aspect=None):
         self.id = eq_id
@@ -132,7 +132,7 @@ class Rupture(object):
         self.magnitude = magnitude
         self.length = length
         self.width = width
-        self.depth = depth
+        self.ztor = ztor
         self.area = area
         self.area = self.get_area()
         self.aspect = aspect
@@ -784,41 +784,33 @@ class GroundMotionDatabase(ContextDB):
             
         return values
 
+    @staticmethod
+    def _msr_aratio_trt(trt_str):
+        """
+        Map an MBTK classifier TRT string to (msr, aratio, oq_trt).
+        Used both for reconstructing a finite rupture and for computing
+        the fallback rupture width from magnitude, so the two paths stay
+        consistent in the scaling relationship and aspect ratio assumed.
+        """
+        if trt_str in ('active_crustal', 'crustal'):
+            return scalerel.WC1994(), 2.0, TRT.ACTIVE_SHALLOW_CRUST
+        if trt_str == 'stable':
+            return scalerel.WC1994(), 2.0, TRT.STABLE_CONTINENTAL
+        if trt_str == 'slab':
+            return (scalerel.strasser2010.StrasserIntraslab(), 5.0,
+                    TRT.SUBDUCTION_INTRASLAB)
+        if trt_str == 'int':
+            return (scalerel.strasser2010.StrasserInterface(), 5.0,
+                    TRT.SUBDUCTION_INTERFACE)
+        # Unknown, missing or other TRT (e.g. deep, induced)
+        return scalerel.WC1994(), 3.0, None
+
     def get_rup(self, ctx):
         """
         Make a finite rupture for the given event information.
-        """ 
-        # Get msr and aratio based on TRT if possible
-        if hasattr(ctx, 'tectonic_region_type'):
-            # NOTE: Admitted TRTs must be mapped to MBTK classifier TRTs
-            eq_trt = ctx.tectonic_region_type
-            if eq_trt in ['active_crustal', 'crustal']:    
-                msr = scalerel.WC1994()
-                aratio = 2
-                trt = TRT.ACTIVE_SHALLOW_CRUST
-            elif eq_trt == "stable":
-                msr = scalerel.WC1994()
-                aratio = 2
-                trt = TRT.STABLE_CONTINENTAL
-            elif eq_trt == 'slab':
-                msr = scalerel.strasser2010.StrasserIntraslab()
-                aratio = 5
-                trt = TRT.SUBDUCTION_INTRASLAB
-            elif eq_trt == 'int':
-                msr = scalerel.strasser2010.StrasserInterface()
-                aratio = 5
-                trt = TRT.SUBDUCTION_INTERFACE
-            else:
-                # Has another TRT e.g. deep, induced, "unknown"
-                # so make assumptions as for if no TRT provided
-                msr = scalerel.WC1994()
-                aratio = 3.0
-                trt = None
-        else:
-            # No TRT so make some assumptions
-            msr = scalerel.WC1994()
-            aratio = 3.0
-            trt = None
+        """
+        eq_trt = getattr(ctx, 'tectonic_region_type', None)
+        msr, aratio, trt = self._msr_aratio_trt(eq_trt)
 
         # Avoid nodal plane issues
         if ctx.strike == 360.0:
@@ -931,24 +923,31 @@ class GroundMotionDatabase(ContextDB):
             ctx.dip = 90.0
             ctx.rake = record.event.mechanism.get_rake_from_mechanism_type()
 
-        # Assign a ztor if available
-        if record.event.rupture.depth is not None:
-            ctx.ztor = record.event.rupture.depth
-        else:
-            ctx.ztor = record.event.depth
-
-        # Assign a rupture width if available
-        if record.event.rupture.width is not None:
-            ctx.width = record.event.rupture.width
-        else:
-            # Use WC1994 to define area and assume aratio of 1 to get width
-            ctx.width = np.sqrt(scalerel.WC1994().get_median_area(ctx.mag, ctx.rake))
-
-        # Default hypocentre location to the middle of the rupture
+        # Hypocentre info (needed for ztor fallback)
         ctx.hypo_loc = (0.5, 0.5)
         ctx.hypo_depth = record.event.depth
         ctx.hypo_lat = record.event.latitude
         ctx.hypo_lon = record.event.longitude
+
+        # Assign a rupture width if available; otherwise derive it from the
+        # magnitude using the same MSR and aspect ratio that get_rup will
+        # use for this event's TRT, i.e. width = sqrt(area / aratio).
+        if record.event.rupture.width is not None:
+            ctx.width = record.event.rupture.width
+        else:
+            msr, aratio, _ = self._msr_aratio_trt(record.event.tectonic_region)
+            area = msr.get_median_area(ctx.mag, ctx.rake)
+            ctx.width = np.sqrt(area / aratio)
+
+        # Assign ztor if available; otherwise place the fault plane centred
+        # vertically on the hypocentre, matching PlanarSurface.from_hypocenter.
+        # Do NOT substitute the hypocentre depth directly — it biases ztor too
+        # deep since hypo_depth >= ztor.
+        if record.event.rupture.ztor is not None:
+            ctx.ztor = record.event.rupture.ztor
+        else:
+            height = ctx.width * np.sin(np.radians(ctx.dip))
+            ctx.ztor = max(0.0, ctx.hypo_depth - height / 2.0)
 
         # Aftershock flag and crjb
         ctx.is_aftershock = record.event.is_aftershock
