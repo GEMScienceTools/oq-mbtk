@@ -135,22 +135,22 @@ class BaseResidualPlot(object):
             raise ValueError("No residual data found for GMPE %s" % gmpe)
         if imt not in residuals.imts:
             raise ValueError("No residual data found for IMT %s" % imt)
-        if hasattr(residuals,'residuals') == True:
-             if not residuals.residuals[gmpe][imt]:
+        if hasattr(residuals, 'residuals'):
+            if not residuals.residuals[gmpe][imt]:
                 raise ValueError("No residuals found for %s (%s)" % (gmpe, imt))
         self.gmpe = gmpe
         self.imt = imt
         self.filename = filename
         self.num_plots = len(residuals.types[gmpe][imt])
-        
+
         # Adjust plot aspect ratio if only total residual for GMPE
-        if hasattr(residuals,'residuals') == True:
-            if 'Inter event' and 'Intra event' not in residuals.residuals[
-                    gmpe][imt] == True:
+        if hasattr(residuals, 'residuals'):
+            res_dict = residuals.residuals[gmpe][imt]
+            if 'Inter event' not in res_dict and 'Intra event' not in res_dict:
                 self.figure_size = kwargs.get("figure_size",(8,6))
             else:
                 self.figure_size = kwargs.get("figure_size",(8,8))
-        elif hasattr(residuals,'site_residuals') == True:
+        elif hasattr(residuals, 'site_residuals'):
             if 'Inter event' and 'Intra event' not in residuals.site_residuals[
                     0].residuals[gmpe][imt]:
                 self.figure_size = kwargs.get("figure_size",(8,6))

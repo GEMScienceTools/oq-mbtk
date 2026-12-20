@@ -598,8 +598,11 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         """
         NGAWest2 only provides Mw so no mag type precedence required.
         """
-        # Make Magnitude object just for Mw
-        mag = Magnitude(float(metadata["Mw"].strip()), "Mw", source=None)
+        mw = utils.vfloat(metadata["Mw"], "Mw")
+        if mw is None:
+            raise ValueError(
+                f"Missing Mw for event {metadata.get('event_id', '?')}")
+        mag = Magnitude(mw, "Mw", source=None)
 
         # Preferred magnitude inherently must be the Mw value
         pref_mag = copy.deepcopy(mag)
