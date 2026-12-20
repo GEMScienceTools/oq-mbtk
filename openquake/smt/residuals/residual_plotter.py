@@ -151,8 +151,8 @@ class BaseResidualPlot(object):
             else:
                 self.figure_size = kwargs.get("figure_size",(8,8))
         elif hasattr(residuals, 'site_residuals'):
-            if 'Inter event' and 'Intra event' not in residuals.site_residuals[
-                    0].residuals[gmpe][imt]:
+            res_dict = residuals.site_residuals[0].residuals[gmpe][imt]
+            if 'Inter event' not in res_dict and 'Intra event' not in res_dict:
                 self.figure_size = kwargs.get("figure_size",(8,6))
             else:
                 self.figure_size = kwargs.get("figure_size",(9,9))
@@ -1153,7 +1153,7 @@ class IntraEventResidualWithSite(ResidualPlot):
         mean = np.array(
             [np.mean(data[site_id]["Intra event"]) for site_id in self.residuals.site_ids])
         stddevs = np.array( # i.e. phi
-            [np.std(data[site_id]["Intra event"]) for site_id in self.residuals.site_ids])
+            [np.std(data[site_id]["Intra event"], ddof=1) for site_id in self.residuals.site_ids])
         xmean = np.array(
             [data[site_id]["x-val"][0] for site_id in self.residuals.site_ids])
 
@@ -1183,7 +1183,7 @@ class IntraEventResidualWithSite(ResidualPlot):
         ax.grid()
         ax.set_ylabel(r'$\delta W_{es}$ (%s)' % self.imt, fontsize=12)
 
-        phi = np.std(deltaW_es)
+        phi = np.std(deltaW_es, ddof=1)
         nxv = np.ones(len(xvals))
         ax.plot(xvals, phi * nxv, 'k--', linewidth=2.)
         ax.plot(xvals, -phi * nxv, 'k--', linewidth=2, label=r'+/- $\phi$') # Not strictly phi because here
