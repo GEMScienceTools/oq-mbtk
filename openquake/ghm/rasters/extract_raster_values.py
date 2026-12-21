@@ -1,3 +1,5 @@
+# processing package is dismissed, the new one is multiprocessing, there are semantic changes
+# follow documentation:  https://berlios.de/software/python-processing/
 import processing
 
 points_file_rock = '/Users/kjohnson/GEM/oq-mbtk/openquake/ghm/rasters/mosaic_pts.shp'
@@ -9,7 +11,7 @@ rasters_rock = ['pga_475_rock', 'pga_2475_rock',
            'sa02_475_rock', 'sa02_2475_rock',
            'sa10_475_rock', 'sa10_2475_rock']
 
-rasters_vs30 = ['pga_475_vs30','pga_2475_vs30', 
+rasters_vs30 = ['pga_475_vs30','pga_2475_vs30',
             'sa02_475_vs30','sa02_2475_vs30',
             'sa10_475_vs30', 'sa10_2475_vs30']
 
