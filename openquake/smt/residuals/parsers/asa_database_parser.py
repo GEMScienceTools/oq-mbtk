@@ -242,9 +242,8 @@ class ASADatabaseParser(SMDatabaseReader):
             if 'HORA EPICENTRO (GMT)' in i:
                 hour, minute, second = (get_int(metadata[i].split(":")[0]),
                                         get_int(metadata[i].split(":")[1]),
-                                        int(float(metadata[i].split(":")[2].
-                                            replace("0", "", 1).
-                                            replace(",", "."))))
+                                        int(float(metadata[i].split(":")[2]
+                                            .replace(",", "."))))
         try:
             eq_datetime = datetime(year, month, day, hour, minute, second)
         except:

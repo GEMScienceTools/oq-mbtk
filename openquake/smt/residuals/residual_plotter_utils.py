@@ -467,13 +467,17 @@ def bin_res_wrt_var(residuals, gmpe, imt, var_type, distance_type='repi'):
     # Get bin bounds
     bin_bounds, bin_mid_points, = get_binning_params(var_type, df.vals)
 
-    # Get indices for the residuals in each bin
+    # Get indices for the residuals in each bin. Half-open intervals
+    # [lower, upper) prevent boundary values from being double-counted;
+    # the last bin uses [lower, upper] so that vmax is still included.
     idx_res_per_val_bin = {idx: {} for idx in bin_bounds}
+    last_idx = max(bin_bounds) if bin_bounds else None
     for idx in bin_bounds:
+        lower, upper = bin_bounds[idx]
+        is_last = idx == last_idx
         for idx_dp, data_point in enumerate(df.vals):
-            if (data_point >= bin_bounds[idx][0]
-                and
-                data_point <= bin_bounds[idx][1]): 
+            if lower <= data_point and (
+                    data_point <= upper if is_last else data_point < upper):
                 idx_res_per_val_bin[idx][idx_dp] = data_point
 
     # Get the mean and std per res assoc with each bin of the given var

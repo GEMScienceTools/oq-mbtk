@@ -352,8 +352,7 @@ def parse_event_data(metadata, rupture_parser):
     eqk.rupture, eqk.mechanism = rupture_parser(metadata,
                                                 eq_id,
                                                 eq_name,
-                                                pref_mag,
-                                                eq_depth)
+                                                pref_mag)
     return eqk
 
 
@@ -385,18 +384,23 @@ def parse_magnitudes(metadata):
     return pref_mag, mag_list
 
 
-def parse_rupture_mechanism(metadata, eq_id, eq_name, mag, depth):
+def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
     """
     If rupture data is available - parse it, otherwise return None.
     """
     # Get SoF
     sof = metadata["fm_type_code"]
-    
+
+    # Rupture geometry (each None if not provided)
+    length = utils.positive_float(metadata["es_length"], "es_length")
+    width = utils.positive_float(metadata["es_width"], "es_width")
+    ztor = utils.positive_float(metadata["es_z_top"], "es_z_top")
+
     if not metadata["event_source_id"].strip():
 
         # No rupture model available. Mechanism is limited to a style
         # of faulting only
-        rupture = Rupture(eq_id, eq_name, mag, None, None, depth)
+        rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
         mechanism = FocalMechanism(
             eq_id, eq_name, GCMTNodalPlanes(), None,
             mechanism_type=sof)
@@ -442,9 +446,6 @@ def parse_rupture_mechanism(metadata, eq_id, eq_name, mag, depth):
     strike = utils.strike(metadata["es_strike"])
     dip = utils.dip(metadata["es_dip"])
     rake = utils.rake(metadata["es_rake"])
-    ztor = utils.positive_float(metadata["es_z_top"], "es_z_top")
-    length = utils.positive_float(metadata["es_length"], "es_length")
-    width = utils.positive_float(metadata["es_width"], "es_width")
     rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
 
     # Get mechanism type and focal mechanism
@@ -475,24 +476,24 @@ def parse_distances(metadata, hypo_depth):
         rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
         r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
         ry0 = utils.positive_float(metadata["Ry0_dist"], "Ry0_dist")
-        rhypo = sqrt(repi ** 2. + hypo_depth ** 2.)
+        rhypo = sqrt(repi ** 2. + hypo_depth ** 2.) if repi is not None else None
 
         if not isinstance(rjb, float):
             # In the first case Rjb == Repi
-            rjb = copy.copy(repi)
+            rjb = repi
 
         if not isinstance(rrup, float):
             # In the first case Rrup == Rhypo
-            rrup = copy.copy(rhypo)
+            rrup = rhypo
 
         if not isinstance(r_x, float):
             # In the first case Rx == -Repi (collapse to point and turn off
             # any hanging wall effect)
-            r_x = copy.copy(-repi)
+            r_x = -repi if repi is not None else None
 
         if not isinstance(ry0, float):
             # In the first case Ry0 == Repi
-            ry0 = copy.copy(repi)
+            ry0 = repi
         
         distances = RecordDistance(repi, rhypo, rjb, rrup, r_x, ry0)
         distances.azimuth = razim

@@ -305,8 +305,8 @@ def get_rup_pars(strike, dip, rake, aratio, trt):
 
     # Dip
     if dip == -999:
-        if rake == 0 or rake == 180:
-            dip_s = 90  # Strike slip
+        if rake == 0 or abs(rake) == 180:
+            dip_s = 90  # Strike slip (rake = 0, +/-180)
         else:
             dip_s = 45  # Reverse or normal fault
     else:

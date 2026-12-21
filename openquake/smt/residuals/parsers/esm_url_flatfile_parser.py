@@ -34,21 +34,19 @@ import pandas as pd
 from linecache import getline
 
 from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
-                                                 GroundMotionRecord)
-from openquake.smt.residuals.parsers.esm_flatfile_parser import (parse_event_data,
-                                                                 parse_distances,
-                                                                 parse_site_data,
-                                                                 parse_waveform_data,
-                                                                 parse_ground_motion)
-from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  GroundMotionRecord,
                                                  Rupture,
                                                  FocalMechanism,
                                                  MECHANISM_TYPE,
                                                  DIP_TYPE,
                                                  GCMTNodalPlanes)
+from openquake.smt.residuals.parsers.esm_flatfile_parser import (parse_event_data,
+                                                                 parse_distances,
+                                                                 parse_site_data,
+                                                                 parse_waveform_data,
+                                                                 parse_ground_motion)
 from openquake.smt.residuals.parsers.base_database_parser import SMDatabaseReader
-from openquake.smt.utils import vfloat
+from openquake.smt.utils import vfloat, positive_float
 
 
 BASE = os.path.abspath("")
@@ -154,21 +152,26 @@ def convert_bracketed_value(val):
     return float(val_str)
 
 
-def parse_rupture_mechanism(metadata, eq_id, eq_name, mag, depth):
+def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
     """
-    Parse rupture mechanism. 
+    Parse rupture mechanism.
 
     NOTE: The esm URL format flatfile does not contain necessarily provide
     an ``event_source_id`` value for each record providing finite rupture
-    information, and therefore this function differs from the same one 
+    information, and therefore this function differs from the same one
     within the esm18 parser (within which if there is an ``event_source_id``
     there is also complete finite rupture information e.g. length, width).
     """
     # Get the SoF
     sof = metadata["fm_type_code"]
 
+    # Rupture geometry (each None if not provided)
+    length = positive_float(metadata["es_length"], "es_length")
+    width = positive_float(metadata["es_width"], "es_width")
+    ztor = positive_float(metadata["es_z_top"], "es_z_top")
+
     # Initial rupture
-    rupture = Rupture(eq_id, eq_name, mag, None, None, depth)
+    rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
 
     # Mechanism
     mechanism = FocalMechanism(

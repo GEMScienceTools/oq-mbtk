@@ -102,7 +102,7 @@ class ContextDB:
                     values = self.get_observations(imtx, records, component)
                     check = pd.notnull(values)
                     dic["Observations"][imtx] = np.asarray(values, dtype=float)
-                    dic["Retained"][imtx] = np.argwhere(check==True).flatten()
+                    dic["Retained"][imtx] = np.argwhere(check).flatten()
                 dic["Num. Sites"] = len(records)
             dic['Ctx'].sids = np.arange(len(records), dtype=np.uint32)
             dic['Ctx'].custom_site_id = [sid.site.id for sid in records]

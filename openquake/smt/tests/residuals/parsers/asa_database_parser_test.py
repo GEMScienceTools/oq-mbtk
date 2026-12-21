@@ -61,7 +61,7 @@ class ASADatabaseParserTest(unittest.TestCase):
         for i in self.database.records:
             parsed_evt_ids.append(i.event.id)
         self.assertEqual(parsed_evt_ids,
-                         ['1989-03-10_05:19:51', '2010-04-04_22:40:04'])
+                         ['1989-03-10_05:19:51', '2010-04-04_22:40:40'])
 
     def test_instrument(self):
         parsed_instrument_types = []

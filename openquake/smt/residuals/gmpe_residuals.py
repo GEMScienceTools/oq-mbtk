@@ -1147,8 +1147,10 @@ class SingleStationAnalysis(object):
         # Compute mean deltaS2S_s
         mean_deltaS2S = np.mean(deltaS2S_s)
 
-        # Compute phi_S2S (stddev of deltaS2S_s amongst the stations)
-        phi_S2S = np.std(deltaS2S_s)
+        # Compute phi_S2S (stddev of deltaS2S_s amongst the stations).
+        # Sample standard deviation (ddof=1) per Rodriguez-Marek et al. (2011),
+        # consistent with how phi_ss and phi_ss,s are estimated above.
+        phi_S2S = np.std(deltaS2S_s, ddof=1)
 
         # Compute station averaged phi_ss,s (eq 10) for given gmpe and imt
         phi_ss = np.sqrt(numerator_sum / (np.sum(n_events) - 1))

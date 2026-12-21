@@ -591,31 +591,38 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         eqk.rupture, eqk.mechanism = self._parse_rupture_mechanism(metadata,
                                                                    eq_id,
                                                                    eq_name,
-                                                                   pref_mag,
-                                                                   eq_depth)
+                                                                   pref_mag)
         return eqk
 
     def _parse_magnitudes(self, metadata):
         """
         NGAWest2 only provides Mw so no mag type precedence required.
         """
-        # Make Magnitude object just for Mw
-        mag = Magnitude(float(metadata["Mw"].strip()), "Mw", source=None)
+        mw = utils.vfloat(metadata["Mw"], "Mw")
+        if mw is None:
+            raise ValueError(
+                f"Missing Mw for event {metadata.get('event_id', '?')}")
+        mag = Magnitude(mw, "Mw", source=None)
 
         # Preferred magnitude inherently must be the Mw value
         pref_mag = copy.deepcopy(mag)
 
         return pref_mag, [mag]
 
-    def _parse_rupture_mechanism(self, metadata, eq_id, eq_name, mag, depth):
+    def _parse_rupture_mechanism(self, metadata, eq_id, eq_name, mag):
         """
         If rupture data is available - parse it, otherwise return None.
         """
         # Get the SoF
         sof = metadata["fm_type_code"]
 
+        # Rupture geometry (each None if not provided)
+        length = utils.positive_float(metadata["es_length"], "es_length")
+        width = utils.positive_float(metadata["es_width"], "es_width")
+        ztor = utils.positive_float(metadata["es_z_top"], "es_z_top")
+
         # Initial rupture
-        rupture = Rupture(eq_id, eq_name, mag, None, None, depth)
+        rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
 
         # Mechanism
         mechanism = FocalMechanism(
