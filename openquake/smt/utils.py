@@ -205,7 +205,7 @@ def get_int(xval):
 
 def positive_float(value, key, verbose=False):
     """
-    Returns True if the value is positive or zero, false otherwise
+    Returns the float value if it is positive or zero, None otherwise.
     """
     value = value.strip()
     if value and float(value) >= 0.0:
@@ -242,18 +242,6 @@ def vint(value, key):
         except:
             print("Invalid int value %s for %s" % (value, key))
     return None
-
-
-def positive_int(value, key):
-    """
-    Returns True if the value is positive or zero, false otherwise
-    """
-    value = value.strip()
-    if value and int(value) >= 0.0:
-        return int(value)
-    print("Positive float value (or 0.0) is needed for %s - %s is given"
-          % (key, str(value)))
-    return False
 
 
 def longitude(value):

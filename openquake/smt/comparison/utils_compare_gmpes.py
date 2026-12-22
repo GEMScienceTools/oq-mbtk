@@ -160,8 +160,8 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
                 # Get mean, sigma components, mean plus/minus sigma
                 mean = mean[0][0]
                 std = std[0][0]
-                add_sigma = np.exp(mean+config.nstd*std[0])
-                min_sigma = np.exp(mean-config.nstd*std[0])
+                add_sigma = np.exp(mean+config.nstd*std)
+                min_sigma = np.exp(mean-config.nstd*std)
 
                 # For managing ylim
                 max_pred.append(np.max([np.exp(mean), add_sigma]))
@@ -749,7 +749,7 @@ def compute_matrix_gmpes(config, mtxs_type):
                 phi = [phi[0][0][idx]]
 
                 # If plotting percentiles check GMM has sigma model
-                if mtxs_type in ["16th_perc", "18th_perc"] and np.all(std[0]==0):
+                if mtxs_type in ["16th_perc", "84th_perc"] and np.all(std[0]==0):
                     raise ValueError(f"Cannot perform Euclidean analysis for a "
                                      f"GMPE which lacks a sigma model (GMPE {g+1})")
 

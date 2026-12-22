@@ -24,7 +24,6 @@ import numpy as np
 from datetime import datetime
 from linecache import getline
 from math import sqrt
-from copy import copy
 
 from openquake.hazardlib.geo.point import Point
 from openquake.smt.utils import convert_accel_units, get_time_vector, get_float, get_int
@@ -347,12 +346,14 @@ class ESMDatabaseParser(SMDatabaseReader):
         """
         # Get repi
         repi = get_float(metadata["EPICENTRAL_DISTANCE_KM"])
-        
+
         # No hypocentral distance in file - calculate from event
-        if eqk.depth:
+        if repi is None:
+            rhypo = None
+        elif eqk.depth:
             rhypo = sqrt(repi ** 2. + eqk.depth ** 2.)
         else:
-            rhypo = copy(repi)
+            rhypo = repi
         azimuth = Point(
             eqk.longitude, eqk.latitude, eqk.depth
             ).azimuth(
