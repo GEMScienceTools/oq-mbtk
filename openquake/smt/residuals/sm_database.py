@@ -666,6 +666,15 @@ class GroundMotionRecord(object):
         return self.distance.azimuth
 
 
+class _FixedArea:
+    # PlanarSurface.from_hypocenter takes an MSR and an aspect ratio.
+    def __init__(self, area):
+        self.area = area
+
+    def get_median_area(self, mag, rake):
+        return self.area
+
+
 class GroundMotionDatabase(ContextDB):
     """
     Class to represent a database of strong motions
@@ -748,9 +757,7 @@ class GroundMotionDatabase(ContextDB):
     def _msr_aratio_trt(trt_str):
         """
         Map an MBTK classifier TRT string to (msr, aratio, oq_trt).
-        Used both for reconstructing a finite rupture and for computing
-        the fallback rupture width from magnitude, so the two paths stay
-        consistent in the scaling relationship and aspect ratio assumed.
+        The scaling relationship and aspect ratio supply missing dimensions.
         """
         if trt_str in ('active_crustal', 'crustal'):
             return scalerel.WC1994(), 2.0, TRT.ACTIVE_SHALLOW_CRUST
@@ -770,7 +777,9 @@ class GroundMotionDatabase(ContextDB):
         Make a finite rupture for the given event information.
         """
         eq_trt = getattr(ctx, 'tectonic_region_type', None)
-        msr, aratio, trt = self._msr_aratio_trt(eq_trt)
+        _, _, trt = self._msr_aratio_trt(eq_trt)
+        msr = _FixedArea(ctx.length * ctx.width)
+        aratio = ctx.length / ctx.width
 
         # Avoid nodal plane issues
         if ctx.strike == 360.0:
@@ -889,22 +898,22 @@ class GroundMotionDatabase(ContextDB):
         ctx.hypo_lat = record.event.latitude
         ctx.hypo_lon = record.event.longitude
 
-        # Assign a rupture width if available; otherwise derive it from the
-        # magnitude using the same MSR and aspect ratio that get_rup will
-        # use for this event's TRT, i.e. width = sqrt(area / aratio).
-        if record.event.rupture.width is not None:
-            ctx.width = record.event.rupture.width
-        else:
-            msr, aratio, _ = self._msr_aratio_trt(record.event.tectonic_region)
-            area = msr.get_median_area(ctx.mag, ctx.rake)
-            ctx.width = np.sqrt(area / aratio)
+        # Resolve the dimensions once for both the GSIM and the surface.
+        rupture = record.event.rupture
+        msr, aratio, _ = self._msr_aratio_trt(record.event.tectonic_region)
+        width, length = rupture.width, rupture.length
+        if width is None or not np.isfinite(width) or width <= 0:
+            width = np.sqrt(msr.get_median_area(ctx.mag, ctx.rake) / aratio)
+        if length is None or not np.isfinite(length) or length <= 0:
+            length = width * aratio
+        ctx.width, ctx.length = width, length
 
         # Assign ztor if available; otherwise place the fault plane centred
         # vertically on the hypocentre, matching PlanarSurface.from_hypocenter.
         # Do NOT substitute the hypocentre depth directly — it biases ztor too
         # deep since hypo_depth >= ztor.
-        if record.event.rupture.ztor is not None:
-            ctx.ztor = record.event.rupture.ztor
+        if rupture.ztor is not None:
+            ctx.ztor = rupture.ztor
         else:
             height = ctx.width * np.sin(np.radians(ctx.dip))
             ctx.ztor = max(0.0, ctx.hypo_depth - height / 2.0)
