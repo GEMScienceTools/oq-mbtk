@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025]
-        python-version: ["3.13"]
+        python-version: ["3.13", "3.14"]
     steps:
       - uses: actions/checkout@v6
       - name: Set up Python ${{ matrix.python-version }}
@@ -44,9 +44,43 @@ jobs:
           Write-Host ${env:PATH}
           $Env:PATH += ";C:\programs\gmt6\bin"
           gmt.exe --version
+      - name: Resolve Target Branch of OpenQuake engine
+        id: resolve_branch
+        shell: pwsh
+        run: |
+          $inputRef = "${{ github.event.inputs.git-ref }}"
+          $eventName = "${{ github.event_name }}"
+
+          if (-not [string]::IsNullOrWhiteSpace($inputRef)) {
+            $branch = $inputRef
+          } elseif ($eventName -eq "pull_request" -or $eventName -eq "pull_request_target") {
+            $branch = "${{ github.head_ref }}"
+          } elseif ($eventName -eq "schedule") {
+            $branch = "master"
+          } else {
+            $branch = "${{ github.ref_name }}"
+          }
+
+          "TARGET_BRANCH=$branch" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Resolved branch for OQ: $branch"
+
+      - name: Install OpenQuake Engine
+        shell: pwsh
+        env:
+          TARGET_BRANCH: ${{ env.TARGET_BRANCH }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          Write-Host "Use oq-engine branch: $env:TARGET_BRANCH"
+          git clone --depth=1 -b $env:TARGET_BRANCH https://github.com/gem/oq-engine.git
+          cd oq-engine
+          python install.py --extras test devel
+          if ($LASTEXITCODE -ne 0) {
+            throw "python install.py devel fallito con codice $LASTEXITCODE"
+          }
+          cd ..
       - name: Run scripts to install on windows
         env:
-          BRANCH: ${{ github.event.inputs.git-ref }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           Write-Host ${env:PATH}
@@ -57,24 +91,10 @@ jobs:
           #
           $curDir = Get-Location
           Write-Host "Current Working Directory: $curDir"
-          Write-Host $Env:GITHUB_REF
           set PIP_DEFAULT_TIMEOUT=100
-          python -m pip install -U pip
           #
-          # use the oq-engine branch given to a workflow_dispatch run, master otherwise
-          $OQ_REF = "master"
-          if ($Env:BRANCH) { $OQ_REF = $Env:BRANCH }
-          Write-Host "Install OQ from $OQ_REF and mbtk from branch ${{ github.ref_name }}"
-          git clone --depth 1 -b $OQ_REF https://github.com/gem/oq-engine.git
-          cd oq-engine
-          python install.py devel
-          if ($LASTEXITCODE -ne 0) {
-            break
-          }
-          cd ..
           C:\Users\runneradmin\openquake\Scripts\activate.ps1
           $pythonVersion = "${{ matrix.python-version }}"
-          python -m pip install -r requirements-win64.txt
           python -m pip install -e .
           $Env:MPLBACKEND="AGG"
           $Env:PYTHONUTF8=1

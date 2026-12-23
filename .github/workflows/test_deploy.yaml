@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        python-version: ["3.13"]
+        python-version: ["3.13", "3.14"]
     env:
       MPLBACKEND: 'Agg'
       GITHUB_PULL_REQUEST: ${{ github.event.number }}
@@ -35,23 +35,35 @@ jobs:
       uses: actions/setup-python@v6
       with:
         python-version: ${{ matrix.python-version }}
-    - name: Install dependencies
+    - name: Resolve Target Branch of OpenQuake engine
+      id: resolve_branch
+      shell: bash
       run: |
+        if [ -n "${{ github.event.inputs.git-ref }}" ]; then
+          BRANCH="${{ github.event.inputs.git-ref }}"
+        elif [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "pull_request_target" ]; then
+          BRANCH="${{ github.head_ref }}"
+        elif [ "${{ github.event_name }}" = "schedule" ]; then
+          BRANCH="master"
+        else
+          BRANCH="${{ github.ref_name }}"
+        fi
+        echo "TARGET_BRANCH=${BRANCH}" >> "$GITHUB_ENV"
+        echo "Resolved branch for OQ: ${BRANCH}"
+    - name: Install OpenQuake Engine and MBTK
+      shell: bash
+      env:
+        TARGET_BRANCH: ${{ env.TARGET_BRANCH }}
+      run: |
+        set -euo pipefail
         sudo apt update
         sudo apt-get install -y gmt gmt-dcw gmt-gshhg libgmt-dev
-        #python -m pip install --upgrade pip
-        # use the oq-engine branch given to a workflow_dispatch run, master otherwise
-        OQ_REF="${GITHUB_INPUT_REF:-master}"
-        echo "Use oq-engine branch: $OQ_REF"
-        git clone --depth=1 -b "$OQ_REF" https://github.com/gem/oq-engine.git
+        echo "Use oq-engine branch: $TARGET_BRANCH"
+        git clone --depth=1 -b "${TARGET_BRANCH}" https://github.com/gem/oq-engine.git
         cd oq-engine
-        python install.py devel
-        if [[ $EXIT_CODE -ne 0 ]]; then
-             break
-        fi
-        source ~/openquake/bin/activate
+        python install.py --extras test devel
         cd ..
-        pip install -r requirements-linux.txt
+        source ~/openquake/bin/activate
         pip install -e .
         pip install pytest
     - name: Run test with pytest
