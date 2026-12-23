@@ -74,7 +74,7 @@ jobs:
           Write-Host "Use oq-engine branch: $env:TARGET_BRANCH"
           git clone --depth=1 -b $env:TARGET_BRANCH https://github.com/gem/oq-engine.git
           cd oq-engine
-          python install.py --opt-deps test devel
+          python install.py --extras test devel
           if ($LASTEXITCODE -ne 0) {
             throw "python install.py devel fallito con codice $LASTEXITCODE"
           }

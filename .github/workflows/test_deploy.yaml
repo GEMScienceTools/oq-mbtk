@@ -61,7 +61,7 @@ jobs:
         echo "Use oq-engine branch: $TARGET_BRANCH"
         git clone --depth=1 -b "${TARGET_BRANCH}" https://github.com/gem/oq-engine.git
         cd oq-engine
-        python install.py --opt-deps test devel
+        python install.py --extras test devel
         cd ..
         source ~/openquake/bin/activate
         pip install -e .
