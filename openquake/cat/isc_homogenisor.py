@@ -203,7 +203,7 @@ class MagnitudeConversionRule(object):
         '''
         if self.sigma_model:
             res = derivative(self.model, float(magnitude), preserve_shape=True)
-            deriv = res.df
+            deriv = float(np.asarray(res.df).item())
             return sqrt((self.sigma_model(magnitude) ** 2.) + (deriv ** 2.) *
                         (sigma ** 2.))
         else:
