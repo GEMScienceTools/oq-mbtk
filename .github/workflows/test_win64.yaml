@@ -95,7 +95,7 @@ jobs:
           #
           C:\Users\runneradmin\openquake\Scripts\activate.ps1
           $pythonVersion = "${{ matrix.python-version }}"
-          python -m pip install -e .
+          python -m pip install -e ".[test]"
           $Env:MPLBACKEND="AGG"
           $Env:PYTHONUTF8=1
           oq.exe engine --upgrade-db
