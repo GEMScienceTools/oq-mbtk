@@ -775,9 +775,9 @@ def compute_matrix_gmpes(config, mtxs_type):
         # Store medians for given imt
         mtxs_median[str(imt)] = matrix_medians
 
-        # Get any required weighted means now we have medians, for all mags, for each GMM
+        # Sum the weighted predictions (preds*wt) to get the weighted means, for all mags, for each GMM
         for gmm_lt in lt_preds.keys():
-            mtxs_median[f"{imt}_{gmm_lt}"] = pd.DataFrame(lt_preds[gmm_lt].values()).mean(axis=0)
+            mtxs_median[f"{imt}_{gmm_lt}"] = pd.DataFrame(lt_preds[gmm_lt].values()).sum(axis=0)
 
     # Store gmpes_list to
     mtxs_median['gmpe_list'] = config.gmpes_list.copy()

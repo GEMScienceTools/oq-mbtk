@@ -56,48 +56,48 @@ TARGET_TRT = 'active_crustal'
 TARGET_ZTOR = -999
 TARGET_EUCL = 4 # 2 GMMs (CY14, CB14), the lt made of them (gmc1) and
                 # the second lt (gmc2 - no individual GMMs considered)
-TARGET_ZMATRIX = { # Expected linkage matrix per percentile per IMT
+TARGET_ZMATRIX = { # Expected linkage distances and cluster sizes per percentile per IMT
     '16th_perc': {
-        'PGA':     np.array([[3., 2., 0.441866, 2.],
-                             [1., 0., 1.022212, 2.],
-                             [4., 5., 1.766374, 4.]]),
-        'SA(0.1)': np.array([[3., 2., 0.857754, 2.],
-                             [1., 0., 2.220543, 2.],
-                             [4., 5., 3.515941, 4.]]),
-        'SA(0.5)': np.array([[0., 1., 0.615905, 2.],
-                             [3., 2., 0.674683, 2.],
-                             [4., 5., 1.466584, 4.]]),
-        'SA(1.0)': np.array([[0., 1., 0.296970, 2.],
-                             [3., 2., 0.314437, 2.],
-                             [4., 5., 0.667950, 4.]]),
+        'PGA':     np.array([[0.511106, 2.],
+                             [0.885262, 3.],
+                             [1.082346, 4.]]),
+        'SA(0.1)': np.array([[1.110271, 2.],
+                             [1.923046, 3.],
+                             [2.101060, 4.]]),
+        'SA(0.5)': np.array([[0.307953, 2.],
+                             [0.533390, 3.],
+                             [1.652630, 4.]]),
+        'SA(1.0)': np.array([[0.148485, 2.],
+                             [0.257183, 3.],
+                             [0.770210, 4.]]),
     },
     'median': {
-        'PGA':     np.array([[3., 2., 0.871803, 2.],
-                             [1., 0., 1.701303, 2.],
-                             [4., 5., 3.025722, 4.]]),
-        'SA(0.1)': np.array([[3., 2., 1.831004, 2.],
-                             [1., 0., 3.894858, 2.],
-                             [4., 5., 6.436432, 4.]]),
-        'SA(0.5)': np.array([[0., 1., 1.273188, 2.],
-                             [3., 2., 1.469163, 2.],
-                             [4., 5., 2.759157, 4.]]),
-        'SA(1.0)': np.array([[0., 1., 0.556144, 2.],
-                             [3., 2., 0.712168, 2.],
-                             [4., 5., 1.289621, 4.]]),
+        'PGA':     np.array([[0.850652, 2.],
+                             [1.473372, 3.],
+                             [2.135473, 4.]]),
+        'SA(0.1)': np.array([[1.947429, 2.],
+                             [3.373046, 3.],
+                             [4.485026, 4.]]),
+        'SA(0.5)': np.array([[0.636594, 2.],
+                             [1.102613, 3.],
+                             [3.598700, 4.]]),
+        'SA(1.0)': np.array([[0.278072, 2.],
+                             [0.481635, 3.],
+                             [1.744448, 4.]]),
     },
     '84th_perc': {
-        'PGA':     np.array([[2., 3.,  1.929552, 2.],
-                             [1., 0.,  2.799755, 2.],
-                             [4., 5.,  5.097658, 4.]]),
-        'SA(0.1)': np.array([[2., 3.,  4.429989, 2.],
-                             [1., 0.,  6.780868, 2.],
-                             [4., 5., 11.613744, 4.]]),
-        'SA(0.5)': np.array([[0., 1.,  2.676283, 2.],
-                             [3., 2.,  3.310563, 2.],
-                             [4., 5.,  5.111418, 4.]]),
-        'SA(1.0)': np.array([[0., 1.,  1.041352, 2.],
-                             [3., 2.,  1.649890, 2.],
-                             [4., 5.,  2.459217, 4.]]),
+        'PGA':     np.array([[1.399877, 2.],
+                             [2.424659, 3.],
+                             [4.726419, 4.]]),
+        'SA(0.1)': np.array([[ 3.390434, 2.],
+                             [ 5.872404, 3.],
+                             [10.851212, 4.]]),
+        'SA(0.5)': np.array([[1.338141, 2.],
+                             [2.317729, 3.],
+                             [8.109191, 4.]]),
+        'SA(1.0)': np.array([[0.520676, 2.],
+                             [0.901837, 3.],
+                             [4.041387, 4.]]),
     },
 }
 
@@ -347,10 +347,27 @@ class ComparisonTestCase(unittest.TestCase):
                                          os.path.join(self.outdir, f'{[perc]}_Clustering.png'),
                                          mtxs_type=perc)
 
-            # Check linkage matrix matches expected
+            # Merge order is not checked (LTs are equidistant from their 2 GMMs)
             for imt in config.imt_list:
-                np.testing.assert_allclose(
-                    z_matrix[imt], TARGET_ZMATRIX[perc][imt], atol=1e-06)
+                np.testing.assert_allclose(z_matrix[imt][:, 2:],
+                                           TARGET_ZMATRIX[perc][imt],
+                                           atol=1e-06)
+
+    def test_logic_tree_weighted_mean(self):
+        """
+        Check the logic tree rows in the matrices of predictions are the
+        weighted means of the predictions of the GMMs in each logic tree.
+        """
+        config = comp.Configurations(self.config_file)
+        for perc in ["16th_perc", "median", "84th_perc"]:
+            mtxs = compute_matrix_gmpes(config, mtxs_type=perc)
+            for imt in config.imt_list:
+                # Each logic tree has two GMMs with a weight of 0.5
+                for lt, gmms in [("gmc_1", [0, 1]), ("gmc_2", [2, 3])]:
+                    np.testing.assert_allclose(
+                        mtxs[f"{imt}_lt_{lt}"],
+                        np.average(np.array(mtxs[imt])[gmms],
+                                   axis=0, weights=[0.5, 0.5]))
 
     def test_reference_depths_real_and_sentinel(self):
         """
