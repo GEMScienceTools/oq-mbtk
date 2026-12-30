@@ -61,11 +61,9 @@ output_gmclt_xml = "gmclt.xml"
 ```
 
 """
-
-try:
-    import tomllib  # Python >= 3.11
-except ImportError:  # pragma: no cover
-    import tomli as tomllib  # Python < 3.11
+# tomli is not taked in account because from this release we support
+# python 3.13 and python 3.14 that already includes tomllib
+import tomllib
 
 import numpy as np
 

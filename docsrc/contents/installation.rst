@@ -2,35 +2,29 @@ Installation
 ============
 The *oq-mbtk* is installed with the procedure described in the following.
 Note that this procedure implies the installation of the OpenQuake engine.
-It was tested on Windows, Mac OS and Linux systems.
+It was tested on Windows and Linux systems.
 
-Here we demonstrate the installation of the MBTK for a linux system and Python 3.11.
+Here we demonstrate the installation of the MBTK for a linux system and Python 3.13.
+
+.. note::
+   Currently, *oq-mbtk* supports **Python 3.13** and **Python 3.14**, which are
+   the versions currently supported by ``oq-engine``.
 
 * Open a terminal and move to the folder where you intend to install the tools;
-* Upgrade pip:
-
-.. code-block:: bash
-
-    $ python -m pip install --upgrade pip
-
 * Install the OpenQuake engine and activate its virtual environment:
 
 .. code-block:: bash
 
     $ git clone --depth=1 https://github.com/gem/oq-engine.git
     $ cd oq-engine
-    $ python3 install.py devel
+    $ python3.13 install.py devel
     $ source ~/openquake/bin/activate
 
-
 * Go to the folder where you cloned the oq-mbtk repository and complete the
-installation running the following commands,
-making sure to replace `requirements-linux.txt` with the name of
-the file corresponding to the correct python version and operating system:
+installation running the following commands:
 
 .. code-block:: bash
 
-    $ pip install -r requirements-linux.txt
     $ pip install -e .
 
 

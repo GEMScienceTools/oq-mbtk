@@ -3,9 +3,9 @@ name: Failure on Workflow
 
 on:
   workflow_run:
-    workflows: 
+    workflows:
       - "Windows Test"
-      - "Linux test and make pages"
+      - "test and make pages"
     types:
       - completed
 
