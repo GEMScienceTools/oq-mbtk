@@ -138,6 +138,18 @@ class ResponseSpectrumTestCase(BaseIMSTestCase):
             method="Nigam-Jennings")
         sa_env = ims.envelope_spectrum(sax, say)
         self._compare_sa_sets(sa_env, "TEST1/ENV/spectra")
+        self.assertEqual(sa_env["PGA"], max(sax["PGA"], say["PGA"]))
+
+    def test_newmark_beta(self):
+        # Compares the Newmark-Beta and Nigam & Jennings response spectra
+        periods = np.array([0.1, 0.5, 1.0, 2.0])
+        time = np.arange(0.0, 20.0, 0.005)
+        record = 100. * np.sin(6.0 * time) * np.exp(-time / 5.0)
+        spectra = [
+            ims.get_response_spectrum(record, 0.005, periods, method=method)[0]
+            for method in ["Newmark-Beta", "Nigam-Jennings"]]
+        for key in ["Acceleration", "Velocity", "Displacement"]:
+            np.testing.assert_allclose(spectra[0][key], spectra[1][key], rtol=0.02)
 
     def test_gmrotd50(self):
         # Tests the function to get GMRotD50
@@ -258,6 +270,15 @@ class FourierSpectrumBuildSmooth(BaseIMSTestCase):
         smoothed_fas = smoother(fas, freq)
         np.testing.assert_array_almost_equal(
             smoothed_fas, self.fle["TEST2/FAS_SMOOTHED"][:], 5)
+
+    def test_konno_ohmachi_constant_spectrum(self):
+        # Smoothing with normalised windows must not change a constant spectrum
+        freqs = np.linspace(0.0, 10.0, 50)
+        spectra = np.ones((2, 50))
+        for no_matrix in [True, False]:
+            np.testing.assert_allclose(
+                smo.konnoOhmachiSmoothing(spectra, freqs, normalize=True,
+                                          enforce_no_matrix=no_matrix), 1.0)
 
     def test_plot_fourier(self):
         x_record = self.fle["INPUTS/RECORD1/XRECORD"][:]

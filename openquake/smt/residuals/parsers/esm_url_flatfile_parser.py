@@ -26,12 +26,12 @@ Last updated 6th May 2026 (some changes were needed for column reformatting
 and how they now report the nodal plane solutions).
 """
 import os
+import shutil
 import tempfile
 import csv
 import pickle
 import numpy as np
 import pandas as pd
-from linecache import getline
 
 from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  GroundMotionRecord,
@@ -40,7 +40,8 @@ from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  MECHANISM_TYPE,
                                                  DIP_TYPE,
                                                  GCMTNodalPlanes)
-from openquake.smt.residuals.parsers.esm_flatfile_parser import (parse_event_data,
+from openquake.smt.residuals.parsers.esm_flatfile_parser import (CONV_IA_TO_MS,
+                                                                 parse_event_data,
                                                                  parse_distances,
                                                                  parse_site_data,
                                                                  parse_waveform_data,
@@ -48,8 +49,6 @@ from openquake.smt.residuals.parsers.esm_flatfile_parser import (parse_event_dat
 from openquake.smt.residuals.parsers.base_database_parser import SMDatabaseReader
 from openquake.smt.utils import vfloat, positive_float
 
-
-BASE = os.path.abspath("")
 
 HEADERS = ["event_id",
            "event_time",
@@ -311,7 +310,7 @@ def parse_esm_url(esm):
     "W_pgd":esm.w_pgd,
     "rotD50_pgd":esm.rotd50_pgd,
     "rotD100_pgd":esm.rotd100_pgd,
-    "rotD00_pgd":esm.rotd00_pgv,
+    "rotD00_pgd":esm.rotd00_pgd,
     "U_T90":esm.u_t90,
     "V_T90":esm.v_t90,
     "W_T90":esm.w_t90,
@@ -561,7 +560,7 @@ def parse_esm_url(esm):
     "rotD00_T10_000":esm.rotd00_t10_000})
     
     # Export to tmp
-    tmp = os.path.join(BASE, tempfile.mkdtemp(), 'tmp.csv')
+    tmp = os.path.join(tempfile.mkdtemp(), 'tmp.csv')
     esm_original_headers.to_csv(tmp, sep=';')
 
     return tmp
@@ -576,14 +575,13 @@ class ESMFlatfileParserURL(SMDatabaseReader):
         Parse the flatfile.
         """
         assert os.path.isfile(self.input_files)
-        headers = getline(self.input_files, 1).rstrip("\n").split(";")
-        for hdr in HEADERS:
-            if hdr not in headers:
-                raise ValueError(
-                    "Required header %s is missing in file" % hdr)
         # Read in csv
         with open(self.input_files, "r", encoding="utf-8", newline='') as f:
             reader = csv.DictReader(f, delimiter=";")
+            headers = reader.fieldnames
+            for hdr in HEADERS:
+                if hdr not in headers:
+                    raise ValueError("Required header %s is missing in file" % hdr)
             self.database = GroundMotionDatabase(self.id, self.name)
             counter = 0
             for row in reader:
@@ -592,7 +590,8 @@ class ESMFlatfileParserURL(SMDatabaseReader):
                 if record:
                     # Parse the strong motion
                     record = parse_ground_motion(os.path.join(
-                        location, "records"), row, record, headers)
+                        location, "records"), row, record, headers,
+                        ia_factor=CONV_IA_TO_MS)
                     self.database.records.append(record)
 
                 else:
@@ -621,13 +620,13 @@ class ESMFlatfileParserURL(SMDatabaseReader):
         # Handle empty fm type values
         esm['fm_type_code'] = [fm if pd.notnull(fm) else "U" for fm in esm.fm_type_code]
 
-        # Get path to tmp csv containing reformatted dataframe
-        tmp = parse_esm_url(esm)
-        
         if os.path.exists(output_location):
             raise IOError("Target database directory %s already exists!"
                           % output_location)
         os.mkdir(output_location)
+
+        # Get path to tmp csv containing reformatted dataframe
+        tmp = parse_esm_url(esm)
         
         # Add on the records folder
         os.mkdir(os.path.join(output_location, "records"))
@@ -638,7 +637,8 @@ class ESMFlatfileParserURL(SMDatabaseReader):
         # Parse the records
         print("Parsing Records ...")
         database.parse(location=output_location)
-        
+        shutil.rmtree(os.path.dirname(tmp))
+
         # Save itself to file
         metadata_file = os.path.join(output_location, "metadatafile.pkl")
         print("Storing metadata to file %s" % metadata_file)

@@ -57,10 +57,10 @@ class SMTimeSeriesReader(metaclass=abc.ABCMeta):
         """
         Instantiate and conduct folder checks.
         """
-        self.input_files = []
-        for fname in input_files:
-            if os.path.exists(fname):
-                self.input_files.append(fname)
+        # Missing files are None so that the order of the components is kept
+        self.input_files = [
+            fname if fname and os.path.exists(fname) else None
+            for fname in input_files]
         self.time_step = None
         self.number_steps = None
         self.units = units
@@ -81,10 +81,10 @@ class SMSpectraReader(metaclass=abc.ABCMeta):
         """
         Intantiate with basic file checks.
         """
-        self.input_files = []
-        for fname in input_files:
-            if os.path.exists(fname):
-               self.input_files.append(fname)
+        # Missing files are None so that the order of the components is kept
+        self.input_files = [
+            fname if fname and os.path.exists(fname) else None
+            for fname in input_files]
 
     @abc.abstractmethod
     def parse_spectra(self):

@@ -71,11 +71,8 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
     else:
         data = None
 
-    # Median, plus sigma, minus sigma per gmc for up to 4 gmc logic trees
-    gmc_p= {lt: [{}, {}, {}] for lt in config.lt_mapping.keys()}
-
     # Get lt weights
-    lt_weights = {gmc: getattr(config, config.lt_mapping[gmc]['wei']) for gmc in gmc_p}
+    lt_weights = {gmc: getattr(config, config.lt_mapping[gmc]['wei']) for gmc in config.lt_mapping}
     
     # Get config key
     cfg_key = f'vs30 = {config.vs30} m/s, GMM sigma epsilon = {config.nstd}'
@@ -127,7 +124,7 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
                 
                 # Sub dicts for median, gmm sigma, median +/- nstd * gmm sigma
                 store_per_gmpe[gmpe] = {}
-                col = colors[g]                
+                col = colors[g % len(colors)]
                 
                 # Perform gmpe check
                 gmm = gmpe_check(gmpe)
@@ -207,7 +204,6 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
                                                        key_gmc,
                                                        lt_weights[key_gmc],
                                                        lt_vals_gmc[key_gmc],
-                                                       gmc_p[key_gmc],
                                                        store_gmm_curves,
                                                        r_vals,
                                                        config.nstd,
@@ -249,8 +245,8 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
     store_gmm_curves[cfg_key]['gmm att curves per imt-mag'] = store_per_imt
     
     # Finalise plots
-    maxy = np.max(max_pred)
-    miny = np.min(min_pred)
+    maxy = np.nanmax(max_pred) # nan if a GMM does not support an IMT
+    miny = np.nanmin(min_pred)
     for ax in axs: ax.set_ylim(miny, 2*maxy) # Small buffer in log-space
     output = os.path.join(output_directory, 'TrellisPlots.png')
     if no_obs is False:
@@ -362,7 +358,7 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
 
                 # Set stores
                 rs_50p, sig, rs_ps, rs_ms = [], [], [], []
-                col = colors[g]
+                col = colors[g % len(colors)]
 
                 # Perform gmpe check
                 gmm = gmpe_check(gmpe)
@@ -570,7 +566,7 @@ def plot_ratios_util(config, output_directory):
             
             # Get baseline mean
             b_mean = results[0][0][0]
-            if np.all(b_mean) == 0:
+            if np.all(b_mean == 0):
                 # Should only occur in case of using a conditional GMPE
                 # which also does not support the requested IMT
                 assert imt not in baseline.params["conditional_gmpe"]
@@ -583,7 +579,7 @@ def plot_ratios_util(config, output_directory):
             for g, gmpe in enumerate(config.gmpes_list):        
                 
                 # Perform gmpe check
-                col = colors[g]         
+                col = colors[g % len(colors)]
                 gmm = gmpe_check(gmpe)
                 
                 # Get attenuation curves for the GMM
@@ -644,7 +640,7 @@ def plot_ratios_util(config, output_directory):
                 pyplot.grid(axis='both', which='both', alpha=0.5)
 
     # Finalise plots
-    for ax in axs: ax.set_ylim(1/2*np.min(ratio_store), 2*np.max(ratio_store)) # Small buffer in log-space
+    for ax in axs: ax.set_ylim(1/2*np.nanmin(ratio_store), 2*np.nanmax(ratio_store)) # Small buffer in log-space
     out = os.path.join(output_directory, 'RatioPlots.png')
     pyplot.legend(loc="center left", bbox_to_anchor=(1.1, 1.05), fontsize='16')
     pyplot.savefig(out, bbox_inches='tight', dpi=200, pad_inches=0.2)
@@ -673,10 +669,8 @@ def compute_matrix_gmpes(config, mtxs_type):
     mtxs_median = {}
     for i, imt in enumerate(config.imt_list): # Iterate through imt_list
 
-        # Dict for storing medians
-        matrix_medians = np.zeros(
-            (len(config.gmpes_list),
-            (len(config.mags_eucl)*int((config.maxR-config.minR)/1))))
+        # List for storing medians
+        matrix_medians = []
 
         # Need to also store GMM LT weighted medians
         lt_preds = {
@@ -770,10 +764,10 @@ def compute_matrix_gmpes(config, mtxs_type):
                     lt_preds[lt_key][gmpe] = np.append(lt_preds[lt_key][gmpe], preds*wt)
 
             # Store medians for gmm for given mag
-            matrix_medians[:][g] = medians
+            matrix_medians.append(medians)
     
         # Store medians for given imt
-        mtxs_median[str(imt)] = matrix_medians
+        mtxs_median[str(imt)] = np.array(matrix_medians)
 
         # Sum the weighted predictions (preds*wt) to get the weighted means, for all mags, for each GMM
         for gmm_lt in lt_preds.keys():
@@ -842,17 +836,17 @@ def plot_sammons_util(imt_list,
         labels = [gmm for k, gmm in zip(keep, labels) if k]
 
         # Sammon mapping
-        coo, cost = sammon(data, display=1) # NOTE: each gmm's array in coo has a structure of
-        coo_per_imt[imt] = coo              # of [idx1, idx2, dist, npoints] where idx1 and idx2
-        fig.add_subplot(nrows, 2, i+1)      # are merged at distance of dist into a cluster which
-        for g, gmpe in enumerate(labels):   # containing npoints points
+        coo, cost = sammon(data, display=1) # NOTE: coo has the x and y coordinates of each gmm
+        coo_per_imt[imt] = coo
+        fig.add_subplot(nrows, 2, i+1)
+        for g, gmpe in enumerate(labels):
 
             # Get colors and marker
-            if 'gmcLT' in gmpe:
+            if 'lt_gmc' in gmpe:
                 marker = 'x'
             else:
                 marker = 'o'
-            col = colors[g]
+            col = colors[g % len(colors)]
             
             # Plot data
             pyplot.plot(coo[g, 0], coo[g, 1], marker, markersize=9, color=col, label=gmpe)
@@ -1055,6 +1049,8 @@ def plot_matrix_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
     if len(imt_list) >= 3 and len(imt_list)/2 != int(len(imt_list)/2):
         ax = axs[np.unravel_index(i+1, (nrows, ncols))]
         ax.set_visible(False)
+    if len(imt_list) == 1:
+        axs[1].set_visible(False)
 
     # Save
     pyplot.savefig(namefig, bbox_inches='tight', dpi=200, pad_inches=0.2)
@@ -1122,7 +1118,6 @@ def trellis_logic_trees(config,
                         key_gmc,
                         gmc,
                         lt_vals_gmc,
-                        gmc_p,
                         store_gmm_curves,
                         r_vals,
                         nstd,
@@ -1139,33 +1134,29 @@ def trellis_logic_trees(config,
     """
     # If logic tree provided plot and add to attenuation curve store
     if gmc is not None:
-        median, plus_sig, minus_sig = lt_trellis_plot(config,
-                                                      r_vals,
-                                                      nstd,
-                                                      i,
-                                                      m,
-                                                      dep,
-                                                      dip, 
-                                                      rake,
-                                                      key_gmc,
-                                                      lt_vals_gmc,
-                                                      gmc_p[0],
-                                                      gmc_p[1],
-                                                      gmc_p[2])
-
-        store_gmm_curves[cfg_key][
-            'gmc logic tree curves per imt-mag'][key_gmc] = {}
-        store_gmm_curves[cfg_key][
-            'gmc logic tree curves per imt-mag'][key_gmc]['median (%s)' % unit] = median
-        
+        # Curves are stored per unit because IMTs can have different units
+        lt_store = store_gmm_curves[cfg_key][
+            'gmc logic tree curves per imt-mag'].setdefault(key_gmc, {})
+        median = lt_store.setdefault('median (%s)' % unit, {})
+        plus_sig, minus_sig = {}, {}
         if nstd > 0:
-            store_gmm_curves[
-                cfg_key]['gmc logic tree curves per imt-mag'][
-                    key_gmc]['median plus sigma (%s)' % unit] = plus_sig
-            store_gmm_curves[
-                cfg_key]['gmc logic tree curves per imt-mag'][
-                    key_gmc]['median minus sigma (%s)' % unit] = minus_sig
-    
+            plus_sig = lt_store.setdefault('median plus sigma (%s)' % unit, {})
+            minus_sig = lt_store.setdefault('median minus sigma (%s)' % unit, {})
+
+        lt_trellis_plot(config,
+                        r_vals,
+                        nstd,
+                        i,
+                        m,
+                        dep,
+                        dip,
+                        rake,
+                        key_gmc,
+                        lt_vals_gmc,
+                        median,
+                        plus_sig,
+                        minus_sig)
+
     return store_gmm_curves
 
 
@@ -1183,7 +1174,8 @@ def lt_trellis_plot(config,
                     plus_sig_gmc,
                     minus_sig_gmc):
     """
-    If required plot trellis from the given GMPE logic tree.
+    Plot trellis from the given GMPE logic tree and add the curves to the
+    given dicts of median, plus sigma and minus sigma curves.
     """
     # Get key describing mag-imt combo and some other event info  
     mk = (f'IMT = {i}, Mw = {m}, depth = {dep} km, dip = {dip} deg, rake = {rake} deg')
@@ -1217,8 +1209,6 @@ def lt_trellis_plot(config,
                         linestyle='-.',
                         zorder=100)
 
-    return median_gmc, plus_sig_gmc, minus_sig_gmc
-
 
 def update_trellis_plots(mag, imt, m, i, dep, vs30, minR, maxR, r_vals, imt_list, dist_type):
     """
@@ -1237,22 +1227,7 @@ def update_trellis_plots(mag, imt, m, i, dep, vs30, minR, maxR, r_vals, imt_list
     
     # Left row only
     if m == 0:
-        if str(imt) in ['PGD', 'SDi']:
-            pyplot.ylabel(str(imt) + ' (cm)', fontsize='16')
-        elif str(imt) in ['PGV']:
-            pyplot.ylabel(str(imt) + ' (cm/s)', fontsize='16')
-        elif str(imt) in ['IA']:
-            pyplot.ylabel(str(imt) + ' (m/s)', fontsize='16')
-        elif str(imt) in ['RSD', 'RSD595', 'RSD575', 'RSD2080', 'DRVT']:
-            pyplot.ylabel(str(imt) + ' (s)', fontsize='16')
-        elif str(imt) in ['CAV']:
-            pyplot.ylabel(str(imt) + ' (g-sec)', fontsize='16')
-        elif str(imt) in ['MMI']:
-            pyplot.ylabel(str(imt) + ' (MMI)', fontsize='16')
-        elif str(imt) in ['FAS', 'EAS']:
-            pyplot.ylabel(str(imt) + ' (Hz)')
-        else:
-            pyplot.ylabel(str(imt) + ' (g)', fontsize='16') # PGA, SA, AvgSA
+        pyplot.ylabel(f'{imt} ({get_imtl_unit(imt)})', fontsize='16')
     
     # xlims (manage because if rrup or rjb will be dependent on finiteness of rupture)
     min_r_val = min(r_vals[r_vals>=1])
@@ -1365,7 +1340,9 @@ def spectra_logic_trees(config,
     wt_per_gmpe_gmc = {
         gmpe: ltv[0][gmpe][sk] for gmpe in gmpe_list if check in str(gmpe)
         }
-    lt_median = pd.DataFrame(wt_per_gmpe_gmc, index=period).sum(axis=1).to_dict()
+    # NOTE: The LT is nan for periods not supported by all of its GMMs
+    lt_median = pd.DataFrame(
+        wt_per_gmpe_gmc, index=period).sum(axis=1, skipna=False).to_dict()
 
     # And plus/minus sigmas too if required
     if nstd > 0:
@@ -1375,39 +1352,28 @@ def spectra_logic_trees(config,
         wt_min_sig = {
             gmpe: ltv[2][gmpe][sk] for gmpe in gmpe_list if check in str(gmpe)
         }
-        lt_add_sig = pd.DataFrame.from_dict(wt_add_sig, orient='index').sum(axis=0).to_dict()
-        lt_min_sig = pd.DataFrame.from_dict(wt_min_sig, orient='index').sum(axis=0).to_dict()
+        lt_add_sig = pd.DataFrame(
+            wt_add_sig, index=period).sum(axis=1, skipna=False).to_dict()
+        lt_min_sig = pd.DataFrame(
+            wt_min_sig, index=period).sum(axis=1, skipna=False).to_dict()
     else:
         lt_add_sig = {}
         lt_min_sig = {}
 
-    # Plot median logic tree 
-    ax.plot(period,
-            list(lt_median.values()),
-            linewidth=2,
-            color=config.lt_mapping[key_gmc]["col"],
-            linestyle='--',
-            label=config.lt_mapping[key_gmc]['label'],
-            zorder=100)
-
-    # Plot plus sigma and minus sigma if required
-    if nstd > 0:
-
-        # Plus sigma
-        ax.plot(period,
-                list(lt_add_sig.values()),
-                linewidth=0.75,
-                color=config.lt_mapping[key_gmc]["col"],
-                linestyle='-.',
-                zorder=100)
-    
-        # Minus sigma
-        ax.plot(period,
-                list(lt_min_sig.values()),
-                linewidth=0.75,
-                color=config.lt_mapping[key_gmc]["col"],
-                linestyle='-.',
-                zorder=100)
+    # Plot median logic tree, and plus sigma and minus sigma if required
+    for vals, lwidth, lstyle, label in [
+            (lt_median, 2, '--', config.lt_mapping[key_gmc]['label']),
+            (lt_add_sig, 0.75, '-.', None),
+            (lt_min_sig, 0.75, '-.', None)]:
+        vals = pd.Series(vals, dtype=float).dropna()
+        if len(vals):
+            ax.plot(vals.index,
+                    vals.values,
+                    linewidth=lwidth,
+                    color=config.lt_mapping[key_gmc]["col"],
+                    linestyle=lstyle,
+                    label=label,
+                    zorder=100)
 
     return [lt_median, lt_add_sig, lt_min_sig]
 

@@ -58,9 +58,9 @@ def _get_first_point(sfc, from_point):
         idx = 0
     elif from_point == 'TR': # Get top right point
         idx = 1
-    elif from_point == 'BR': # Get bottom right
-        idx = 2
     elif from_point == 'BL': # Get bottom left
+        idx = 2
+    elif from_point == 'BR': # Get bottom right
         idx = 3
     else:
         raise ValueError('Unsupported option from first point')
@@ -81,7 +81,7 @@ def get_sites_from_rupture(rup,
     :param rup:
         Rupture object
     :param from_point:
-        A string. Options: 'TC', 'TL', 'TR', 'BR', 'BL'
+        A string. Options: 'MP', 'TC', 'BC', 'TL', 'TR', 'BR', 'BL'
     :return:
         A :class:`openquake.hazardlib.site.SiteCollection` instance
     """
@@ -223,13 +223,13 @@ def att_curves(gmpe,
              'vs30measured': False,
              'eshm20_region': eshm20_region}
 
-    # Check if site up-dip or down-dip of site
+    # Check if sites are down-dip (hanging wall) or up-dip (footwall) of rup
     if up_or_down_dip == float(1):
         direction = 'positive'
     elif up_or_down_dip == float(0):
         direction = 'negative'
     else:
-        raise ValueError('The site must be specified as up or down dip.')
+        raise ValueError('up_or_down_dip must be 1 (down-dip) or 0 (up-dip).')
 
     # Get sites
     if dist_type in ['repi', 'rhypo']:
@@ -330,6 +330,18 @@ def get_rup_pars(strike, dip, rake, aratio, trt):
     return strike_s, dip_s, aratio_s
 
 
+def _parse_gsim_arg(value):
+    """
+    Convert the string of a GMM argument to a bool or a number if it is one.
+    """
+    if value in ('true', 'false'): # TOML bools
+        return value == 'true'
+    try:
+        return ast.literal_eval(value)
+    except (ValueError, SyntaxError):
+        return value
+
+
 def construct_gsim_dict(inputs):
     """
     Build a dictionary of the arguments for a GMM.
@@ -342,19 +354,11 @@ def construct_gsim_dict(inputs):
         other = inputs.split(parts.group(0))[1]
         other = re.sub(r'\\+n', '\n', other)
         other = re.sub(r'[\\\'"]', '', other)
-        kwargs['gmpe'] = {start: dict(re.findall(r'(\w+)\s*=\s*([^\n]+)', other))}
+        kwargs['gmpe'] = {start: {
+            key: _parse_gsim_arg(val.strip())
+            for key, val in re.findall(r'(\w+)\s*=\s*([^\n]+)', other)}}
     else:
         kwargs['gmpe'] = {inputs: {}} # GMM without any additional arguments
-
-    # Force float for appropriate params
-    for gmpe in kwargs["gmpe"]:
-        params = kwargs["gmpe"][gmpe]
-        for param in params:
-            value = kwargs["gmpe"][gmpe][param]
-            try:
-                kwargs["gmpe"][gmpe][param] = float(value)
-            except:
-                pass
 
     return kwargs
 
@@ -458,12 +462,13 @@ def build_mgmpe(gmpe):
             }
 
     # Add the non-gmpe kwargs
+    gsim_kwargs, = kw_mgmpe['gmpe'].values()
     for idx_p, param in enumerate(params):
         if idx_p > 1 and idx_p not in idx_params:
             if 'lt_weight' not in param: # Skip if weight for logic tree
-                dic_key = param.split('=')[0].strip().replace('"','')
-                dic_val = param.split('=')[1].strip().replace('"','')
-                kw_mgmpe['gmpe'][base_gsim][dic_key] = dic_val
+                dic_key, dic_val = param.split('=', 1)
+                gsim_kwargs[dic_key.strip().replace('"','')] = _parse_gsim_arg(
+                    dic_val.strip().replace('"',''))
 
     # Al Atik 2015 sigma model
     if 'al_atik_2015_sigma' in gmpe:
@@ -547,13 +552,11 @@ def build_mgmpe(gmpe):
 
     # CEUS2020SiteTerm (Stewart et al. 2020)
     if 'CEUS2020SiteTerm' in gmpe:
-        try:
-            assert "_refVs30=" in gmpe
-            ref_vs30 = float(gmpe.split("refVs30=")[-1].replace("'",'').replace('"',''))
-        except:
+        ref_vs30 = re.search(r'_refVs30=([\d.]+)', gmpe)
+        if ref_vs30 is None:
             raise ValueError("If using the CEUS2020SiteTerm the user must also specify a "
                              "ref vs30 to be used for the non-linear scaling component.")
-        kw_mgmpe['ceus2020_site_term'] = {"ref_vs30": ref_vs30, 'wimp': 0.0}
+        kw_mgmpe['ceus2020_site_term'] = {"ref_vs30": float(ref_vs30.group(1)), 'wimp': 0.0}
 
     # CB14 basin term
     if 'CB14BasinTerm' in gmpe:
@@ -608,24 +611,22 @@ def get_imtl_unit(i):
     Return a string of the intensity measure type's physical units of
     measurement.
     """
-    if str(i) in ['PGD', 'SDi']:
+    name = str(i).split('(')[0] # Drop the period or frequency
+    if name in ['PGD', 'SDi']:
         unit = 'cm' # PGD, inelastic spectral displacement
-    elif str(i) in ['PGV']:
-        unit = 'cm/s' # PGV
-    elif str(i) in ['IA']:
+    elif name in ['PGV', 'FIV3']:
+        unit = 'cm/s' # PGV, filtered incremental velocity
+    elif name in ['IA']:
         unit = 'm/s' # Arias intensity
-    elif str(i) in ['RSD', 'RSD595', 'RSD575', 'RSD2080', 'DRVT']:
+    elif name in ['RSD', 'RSD595', 'RSD575', 'RSD2080', 'DRVT']:
         unit = 's' # Relative significant duration, DRVT
-    elif str(i) in ['CAV']:
-        unit = 'g-sec' # Cumulative absolute velocity
-    elif str(i) in ['MMI']:
-        unit = 'MMI' # Modified Mercalli Intensity
-    elif str(i) in ['FAS', 'EAS']:
-        unit = str(i) + ' (Hz)' # Fourier/Eff. Amp. Spectrum
+    elif name in ['CAV', 'FAS', 'EAS']:
+        unit = 'g-sec' # Cumulative absolute velocity, Fourier/Eff. Amp. Spectrum
+    elif name in ['MMI', 'JMA']:
+        unit = name # Macroseismic intensities
     else:
-        if str(i) not in ["PGA", "AvgSA"]:
-            assert "SA" in str(i)
-        unit = 'g' # PGA, SA, AvgSA
+        assert name in ['PGA', 'SA', 'AvgSA', 'Sa_avg2', 'Sa_avg3'], name
+        unit = 'g'
 
     return unit
 

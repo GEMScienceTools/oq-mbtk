@@ -27,7 +27,6 @@ import copy
 import h5py
 import pickle
 from math import sqrt
-from linecache import getline
 
 from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  GroundMotionRecord,
@@ -46,6 +45,8 @@ from openquake.smt import utils
 
 
 HDEFS = ["Geometric", "rotD00", "rotD50", "rotD100"]
+
+CONV_IA_TO_MS = 0.01 # Arias intensity is in cm/s in the ESM flatfiles
 
 HEADERS = [
            "event_id",
@@ -334,8 +335,8 @@ def parse_event_data(metadata, rupture_parser):
     eq_lat = utils.latitude(metadata["ev_latitude"])
     eq_lon = utils.longitude(metadata["ev_longitude"])
     eq_depth = utils.positive_float(metadata["ev_depth_km"], "ev_depth_km")
-    if not eq_depth:
-        raise ValueError('Depth missing an events in admitted flatfile')
+    if eq_depth is None:
+        raise ValueError(f'Depth missing for {eq_id} in admitted flatfile')
     
     eqk = Earthquake(eq_id,
                      eq_name,
@@ -380,7 +381,11 @@ def parse_magnitudes(metadata):
             if not pref_mag:
                 pref_mag = copy.deepcopy(mag)
             mag_list.append(mag)
-    
+
+    if pref_mag is None:
+        raise ValueError(
+            f"Magnitude missing for {metadata['event_id']} in admitted flatfile")
+
     return pref_mag, mag_list
 
 
@@ -389,7 +394,7 @@ def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
     If rupture data is available - parse it, otherwise return None.
     """
     # Get SoF
-    sof = metadata["fm_type_code"]
+    sof = metadata["fm_type_code"].strip() or "U"
 
     # Rupture geometry (each None if not provided)
     length = utils.positive_float(metadata["es_length"], "es_length")
@@ -431,14 +436,18 @@ def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
                                                     "dip": fm_set[1],
                                                     "rake": fm_set[2]}
 
-        if not mechanism.nodal_planes.nodal_plane_1 and not\
-            mechanism.nodal_planes.nodal_plane_2:
-            # Absolutely no information - base on style-of-faulting
-            mechanism.nodal_planes.nodal_plane_1 = {
-                "strike": 0.0,  # Basically unused
-                "dip": DIP_TYPE[sof],
-                "rake": MECHANISM_TYPE[sof]
-                }
+        if not mechanism.nodal_planes.nodal_plane_1:
+            if mechanism.nodal_planes.nodal_plane_2:
+                # Only have the second nodal plane so use it as the first
+                mechanism.nodal_planes.nodal_plane_1 = copy.deepcopy(
+                    mechanism.nodal_planes.nodal_plane_2)
+            else:
+                # Absolutely no information - base on style-of-faulting
+                mechanism.nodal_planes.nodal_plane_1 = {
+                    "strike": 0.0,  # Basically unused
+                    "dip": DIP_TYPE[sof],
+                    "rake": MECHANISM_TYPE[sof]
+                    }
         return rupture, mechanism
 
     # If there is an "event_source_id" in ESM18 flatfile, there is also
@@ -451,7 +460,7 @@ def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
     # Get mechanism type and focal mechanism
     mechanism = FocalMechanism(                  # No nodal planes, so initially is
         eq_id, eq_name, GCMTNodalPlanes(), None, # set as an eigenvalue moment tensor 
-        mechanism_type=metadata["fm_type_code"])
+        mechanism_type=sof)
     if strike is None:
         strike = 0.0
     if dip is None:
@@ -467,38 +476,20 @@ def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
 
 
 def parse_distances(metadata, hypo_depth):
-        """
-        Parse the distances.
-        """
-        repi = utils.positive_float(metadata["epi_dist"], "epi_dist")
-        razim = utils.positive_float(metadata["epi_az"], "epi_az")
-        rjb = utils.positive_float(metadata["JB_dist"], "JB_dist")
-        rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
-        r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
-        ry0 = utils.positive_float(metadata["Ry0_dist"], "Ry0_dist")
-        rhypo = sqrt(repi ** 2. + hypo_depth ** 2.) if repi is not None else None
+    """
+    Parse the distances provided in the flatfile. If not provided
+    then we can calculate by constructing a finite rupture within
+    the OpenQuake Engine.
+    """
+    repi = utils.positive_float(metadata["epi_dist"], "epi_dist")
+    razim = utils.positive_float(metadata["epi_az"], "epi_az")
+    rjb = utils.positive_float(metadata["JB_dist"], "JB_dist")
+    rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
+    r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
+    ry0 = utils.positive_float(metadata["Ry0_dist"], "Ry0_dist")
+    rhypo = sqrt(repi ** 2. + hypo_depth ** 2.) if repi is not None else None
 
-        if not isinstance(rjb, float):
-            # In the first case Rjb == Repi
-            rjb = repi
-
-        if not isinstance(rrup, float):
-            # In the first case Rrup == Rhypo
-            rrup = rhypo
-
-        if not isinstance(r_x, float):
-            # In the first case Rx == -Repi (collapse to point and turn off
-            # any hanging wall effect)
-            r_x = -repi if repi is not None else None
-
-        if not isinstance(ry0, float):
-            # In the first case Ry0 == Repi
-            ry0 = repi
-        
-        distances = RecordDistance(repi, rhypo, rjb, rrup, r_x, ry0)
-        distances.azimuth = razim
-        
-        return distances
+    return RecordDistance(repi, rhypo, rjb, rrup, r_x, ry0, azimuth=razim)
 
 
 def parse_site_data(metadata):
@@ -549,13 +540,17 @@ def parse_site_data(metadata):
     return site
     
 
-def parse_ground_motion(location, row, record, headers):
+def parse_ground_motion(location, row, record, headers, ia_factor=1.0):
     """
-    Parse the ground-motion data.
+    Parse the ground-motion data (the Arias intensity values are multiplied
+    by ia_factor to convert them to m/s).
     """
     # Get the data
     scalars, spectra = retreive_ground_motion_from_row(row, headers)
-    
+    for comp in scalars:
+        if scalars[comp].get("ia") is not None:
+            scalars[comp]["ia"] *= ia_factor
+
     # Build the hdf5 files
     filename = os.path.join(location, "{:s}.hdf5".format(record.id))
     if os.path.exists(filename):
@@ -573,12 +568,8 @@ def parse_ground_motion(location, row, record, headers):
         # Add on the scalars
         scalar_grp = comp_grp.create_group("Scalar")
         for imt in scalars[key]:
-            if imt in ["ia", "housner"]:
-                # In the smt convention it is "Ia" and "Housner"
-                ikey = imt[0].upper() + imt[1:]
-            else:
-                # Everything else to upper case (PGA, PGV, PGD, T90, CAV)
-                ikey = imt.upper()
+            # Upper case except for "Housner" (PGA, PGV, PGD, T90, CAV, IA)
+            ikey = "Housner" if imt == "housner" else imt.upper()
             dset = scalar_grp.create_dataset(ikey, (1,), dtype="f")
             dset[:] = scalars[key][imt]
     
@@ -610,12 +601,7 @@ def parse_ground_motion(location, row, record, headers):
     for htype in HDEFS:
         hcomp_scalars = hscalar.create_group(htype)
         for imt in scalars[htype]:
-            if imt in ["ia"]:
-                # In the smt convention it is "Ia" for Arias Intensity
-                key = imt[0].upper() + imt[1:]
-            else:
-                # Everything else to upper case (PGA, PGV, PGD, CAV)
-                key = imt.upper()          
+            key = imt.upper()
             dset = hcomp_scalars.create_dataset(key, (1,), dtype="f")
             dset[:] = scalars[htype][imt]
     
@@ -630,17 +616,14 @@ def parse_ground_motion(location, row, record, headers):
     hpers_dset.attrs["Number Periods"] = len(pers)
     haccel = hresponse.create_group("Acceleration")
     for htype in ["Geometric", "rotD00", "rotD50", "rotD100"]:
-        if htype != "Geometric":
-            key = htype[0].upper() + htype[1:]
-        else:
-            key = copy.deepcopy(htype)
         htype_grp = haccel.create_group(htype)
         hvals = spectra[htype]["Values"]
         hspec_dset = htype_grp.create_dataset("damping_05", hvals.shape, dtype="f")
         hspec_dset[:] = hvals
         hspec_dset.attrs["Units"] = "cm/s/s"
+    fle.close()
     record.datafile = filename
-    
+
     return record
 
 
@@ -705,7 +688,7 @@ def parse_waveform_data(metadata, wfid):
     """
     Parse the waveform data.
     """
-    if 'late_triggered_flag' in metadata:
+    if 'late_triggered_flag_01' in metadata:
         late_trigger = utils.vint(
             metadata["late_triggered_flag_01"], "late_triggered_flag_01")
     else:
@@ -754,13 +737,13 @@ class ESMFlatfileParser(SMDatabaseReader):
         Parse the flatfile.
         """
         assert os.path.isfile(self.input_files)
-        headers = getline(self.input_files, 1).rstrip("\n").split(",")
-        for hdr in HEADERS:
-            if hdr not in headers:
-                raise ValueError("Required header %s is missing in file"  % hdr)
         # Read in csv
-        with open(self.input_files, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(open(self.input_files, "r"), delimiter=",")
+        with open(self.input_files, "r", encoding="utf-8", newline='') as f:
+            reader = csv.DictReader(f, delimiter=",")
+            headers = reader.fieldnames
+            for hdr in HEADERS:
+                if hdr not in headers:
+                    raise ValueError("Required header %s is missing in file" % hdr)
             self.database = GroundMotionDatabase(self.id, self.name)
             counter = 0
             for row in reader:
@@ -769,7 +752,8 @@ class ESMFlatfileParser(SMDatabaseReader):
                 if record:
                     # Parse the strong motion
                     record = parse_ground_motion(
-                        os.path.join(location, "records"), row, record, headers)
+                        os.path.join(location, "records"), row, record, headers,
+                        ia_factor=CONV_IA_TO_MS)
                     self.database.records.append(record)
                 else:
                     print("Record with sequence number %s is null/invalid"

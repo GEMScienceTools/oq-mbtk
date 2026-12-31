@@ -23,7 +23,9 @@ import os
 import shutil
 import unittest
 import pickle
+import numpy as np
 
+from openquake.hazardlib.geo.mesh import Mesh
 from openquake.smt.residuals import gmpe_residuals as res
 from openquake.smt.residuals.parsers.esm_flatfile_parser import \
     ESMFlatfileParser
@@ -113,6 +115,21 @@ class ESMFlatfileParserTestCase(unittest.TestCase):
         # the constructed db is functioning correctly
         residuals = res.Residuals(self.gmpe_list, self.imts)
         residuals.compute_residuals(db, component="Geometric")
+
+        # Only the epicentral distances are provided in the flatfile, so the
+        # others must be from the finite rupture (and not point source values)
+        for rec in db:
+            self.assertIsNotNone(rec.distance.repi)
+            for dist in ["rjb", "rrup", "r_x", "ry0"]:
+                self.assertIsNone(getattr(rec.distance, dist))
+        for context in residuals.contexts:
+            ctx = context["Ctx"]
+            surface = db.get_rup(ctx).surface
+            mesh = Mesh(ctx.lons, ctx.lats, ctx.depths)
+            np.testing.assert_allclose(
+                ctx.rjb, surface.get_joyner_boore_distance(mesh), atol=1e-3)
+            np.testing.assert_allclose(
+                ctx.rrup, surface.get_min_distance(mesh), atol=1e-3)
 
         del parser
 

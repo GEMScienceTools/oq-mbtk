@@ -22,9 +22,11 @@ import os
 import shutil
 import unittest
 import pickle
+import pandas as pd
 
 from openquake.smt.residuals import gmpe_residuals as res
-from openquake.smt.residuals.parsers.ngawest2_flatfile_parser import NGAWest2FlatfileParser
+from openquake.smt.residuals.parsers.ngawest2_flatfile_parser import (
+    NGAWest2FlatfileParser, _get_event_time)
 
 
 BASE = os.path.join(os.path.dirname(__file__), "data")
@@ -71,12 +73,26 @@ class NGAWest2FlatfileParserTestCase(unittest.TestCase):
         # Record IDs should be equal to the specified target IDs
         self.assertListEqual([rec.id for rec in db], TARGET_IDS)
         
+        # Rrup should be the closest distance to the rupture
+        flatfile = pd.read_csv(self.ngawest2_flatfile_directory)
+        for rec in db:
+            self.assertIn(rec.distance.rrup, flatfile['ClstD (km)'].values)
+
         # Also run an arbitrary residual analysis to check
         # the constructed db is functioning correctly
         residuals = res.Residuals(self.gmpe_list, self.imts)
         residuals.compute_residuals(db, component="rotD50")
         
         del parser
+
+    def test_event_time(self):
+        # Times are given as integers so do not have leading zeros
+        for hrmn, exp in [(1838, "18:38"), (312, "03:12"), (37, "00:37"),
+                          (5, "00:05"), (0, "00:00"), (-999, "00:00")]:
+            rec = pd.Series({"YEAR": 1989, "MODY": 118, "HRMN": hrmn})
+            self.assertEqual(_get_event_time(rec), f"1989-01-18 {exp}:00")
+        rec = pd.Series({"YEAR": -999, "MODY": -999, "HRMN": -999})
+        self.assertIsNone(_get_event_time(rec))
 
     @classmethod
     def tearDownClass(cls):

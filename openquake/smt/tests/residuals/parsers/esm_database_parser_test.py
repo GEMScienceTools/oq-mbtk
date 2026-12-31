@@ -95,6 +95,28 @@ class ESMDatabaseParserTest(unittest.TestCase):
     def test_nrecords(self):
         self.assertEqual(len(self.database.records), EXP_NRECS)
         
+    def test_repeated_parsing(self):
+        # Records must not accumulate over the instances of the parser
+        parser = ESMDatabaseParser(
+            db_id='1', db_name='db',
+            input_files=os.path.join(BASE, "esm_records_and_spectra"))
+        self.assertEqual(len(parser.parse().records), EXP_NRECS)
+        self.assertEqual(len(parser.parse().records), EXP_NRECS)
+
+    def test_event_mechanism(self):
+        for rec in self.database.records:
+            self.assertIsNone(rec.event.rupture)
+            self.assertIsNotNone(rec.event.mechanism)
+
+    def test_missing_component(self):
+        # The components which are available must keep their own key
+        files = self.database.records[0].time_series_files
+        ts = ESMTimeSeriesParser([None, files[1], files[2]]).parse_record()
+        self.assertEqual(ts["X"]["Original"], {})
+        self.assertEqual(
+            ts["Y"]["Original"]["PGA"],
+            ESMTimeSeriesParser(files).parse_record()["Y"]["Original"]["PGA"])
+
     def test_time_series_parsing(self):
         for idx_rec, rec in enumerate(self.database.records):
             ts = ESMTimeSeriesParser(rec.time_series_files).parse_record()

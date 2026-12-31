@@ -23,6 +23,17 @@ import numpy as np
 import pandas as pd
 from scipy.stats import linregress
 
+from openquake.smt.residuals.gmpe_residuals import get_residual_units
+
+
+def _get_residual_label(residuals, imt):
+    """
+    Return the axis label of the residuals (Z if normalised by the GMPE's sigma).
+    """
+    if residuals.normalise:
+        return "Z (%s)" % imt
+    return "Residual (%s, %s)" % (imt, get_residual_units(residuals.normalise))
+
 
 def _get_residuals_density_distribution(residuals, gmpe, imt, bin_width=0.5):
     """
@@ -52,7 +63,7 @@ def _get_residuals_density_distribution(residuals, gmpe, imt, bin_width=0.5):
 
         plot_data[res_type] = \
             {'x': x, 'y': y, 'mean': mean, 'stddev': stddev,
-             'xlabel': "Z (%s)" % imt, 'ylabel': "Frequency"}
+             'xlabel': _get_residual_label(residuals, imt), 'ylabel': "Frequency"}
 
     return plot_data
 
@@ -181,7 +192,7 @@ def get_scatter_data(residuals, gmpe, imt, var, distance_type=None):
                                'slope': slope,
                                'intercept': intercept,
                                'pvalue': pval,
-                               'ylabel': "Z (%s)" % imt,
+                               'ylabel': _get_residual_label(residuals, imt),
                                'bin_midpoints': mean_res_df.x_data,
                                'mean_res': mean_res_df[res_type],
                                'sigma_res': sigma_res_df[res_type]
@@ -303,15 +314,15 @@ def get_ctx_vals(var_type, ctx, distance_type):
     return event_val
 
 
-def _get_residual_means_and_stds(residuals):
+def _get_residual_means_and_stds(residuals, imts):
     """
     Get the mean and sigma of the distributions of residuals
-    for each gmpe and imt.
+    for each gmpe and each of the given imts.
     """
     # Get all residuals for all GMPEs at all IMTs in a dict
     res_statistics = {}
     for gmpe in residuals.gmpe_list:
-        for imt in residuals.imts:
+        for imt in imts:
             res_statistics[gmpe, imt] =\
                   residuals.get_residual_statistics_for(gmpe, imt)
     
@@ -319,7 +330,7 @@ def _get_residual_means_and_stds(residuals):
     mean_sigma_intra, mean_sigma_inter, mean_sigma_total = {}, {}, {}
     dummy_values = {'Mean': np.nan, 'Std Dev': np.nan} # Assign if only total sigma
     for gmpe in residuals.gmpe_list:
-        for imt in residuals.imts:
+        for imt in imts:
             mean_sigma_total[gmpe, imt] = res_statistics[gmpe, imt]['Total']
             if ('Inter event' in residuals.residuals[gmpe][imt]
                 and

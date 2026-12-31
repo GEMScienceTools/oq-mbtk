@@ -108,7 +108,7 @@ class SMRecordSelector(object):
         """
         for site_id in site_ids:
             if not site_id in self.site_ids:
-                print("Site {:w is not in database" % site_id)
+                print("Site {:s} is not in database".format(site_id))
         idx = []
         for iloc, record in enumerate(self.database.records):
             if record.site.id in site_ids:
@@ -261,15 +261,15 @@ class SMRecordSelector(object):
 
         for iloc, record in enumerate(self.database.records):
             value = getattr(record.distance, distance_type)
-            if value:
+            if value is not None:
                 if (value >= shortest) and (value <= furthest):
                     idx.append(iloc)
                 else:
                     continue
             elif alternative and isinstance(alternative, tuple):
                 alt_value = getattr(record.distance, alternative[0])
-                if alt_value and (alt_value >= alternative[1]) and\
-                    (alt_value <= alternative[2]):
+                if (alt_value is not None and alt_value >= alternative[1]
+                    and alt_value <= alternative[2]):
                     idx.append(iloc)
             else:
                 print("Record {:s} is missing selected distance metric".format(
@@ -478,7 +478,7 @@ class SMRecordSelector(object):
             idx = np.where(idx)[0]
             return self.select_records(idx, as_db)
         else:
-            None
+            return None
 
     def select_within_interface_distances(self,
                                           surfaces,
@@ -528,4 +528,4 @@ class SMRecordSelector(object):
             idx = np.where(idx)[0]
             return self.select_records(idx, as_db)
         else:
-            None
+            return None

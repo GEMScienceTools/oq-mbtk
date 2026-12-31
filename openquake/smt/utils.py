@@ -56,46 +56,46 @@ GEM_FF_MAPPINGS = {
     "rhypo": "rhypo_dist",
     # IMT strings: {col, units in flatfile, conversion to OQ gsim units --> found in oq-engine.openquake.hazardlib.imt}
     "CAV": {"col": "rotD50_CAV", "unit": "cm/s", "conv_factor": CMS_TO_GSEC},
-    "IA": {"col": "rotD50_IA", "unit": "m/s", "conv_factor": 1},
+    "IA": {"col": "rotD50_ia", "unit": "m/s", "conv_factor": 1},
     "PGD": {"col": "rotD50_pgd", "unit": "cm", "conv_factor": 1},
     "PGV": {"col": "rotD50_pgv", "unit": "cm/s", "conv_factor": 1},
-    "PGA": {"col": "rotD50_pga", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.01)": {"col": "rotD50_T0_010", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.025)": {"col": "rotD50_T0_025", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.04)": {"col": "rotD50_T0_040", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.05)": {"col": "rotD50_T0_050", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.07)": {"col": "rotD50_T0_070", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.1)": {"col": "rotD50_T0_100", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.15)": {"col": "rotD50_T0_150", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.2)": {"col": "rotD50_T0_200", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.25)": {"col": "rotD50_T0_250", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.3)": {"col": "rotD50_T0_300", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.35)": {"col": "rotD50_T0_350", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.4)": {"col": "rotD50_T0_400", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.45)": {"col": "rotD50_T0_450", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.5)": {"col": "rotD50_T0_500", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.6)": {"col": "rotD50_T0_600", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.7)": {"col": "rotD50_T0_700", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.75)": {"col": "rotD50_T0_750", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.8)": {"col": "rotD50_T0_800", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.9)": {"col": "rotD50_T0_900", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.0)": {"col": "rotD50_T1_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.2)": {"col": "rotD50_T1_200", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.4)": {"col": "rotD50_T1_400", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.6)": {"col": "rotD50_T1_600", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.8)": {"col": "rotD50_T1_800", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(2.0)": {"col": "rotD50_T2_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(2.5)": {"col": "rotD50_T2_500", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(3.0)": {"col": "rotD50_T3_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(3.5)": {"col": "rotD50_T3_500", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(4.0)": {"col": "rotD50_T4_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(4.5)": {"col": "rotD50_T4_500", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(5.0)": {"col": "rotD50_T5_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(6.0)": {"col": "rotD50_T6_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(7.0)": {"col": "rotD50_T7_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(8.0)": {"col": "rotD50_T8_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(9.0)": {"col": "rotD50_T9_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(10.0)": {"col": "rotD50_T10_000", "unit": "g", "conv_factor": CMS2_TO_G}
+    "PGA": {"col": "rotD50_pga", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.01)": {"col": "rotD50_T0_010", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.025)": {"col": "rotD50_T0_025", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.04)": {"col": "rotD50_T0_040", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.05)": {"col": "rotD50_T0_050", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.07)": {"col": "rotD50_T0_070", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.1)": {"col": "rotD50_T0_100", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.15)": {"col": "rotD50_T0_150", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.2)": {"col": "rotD50_T0_200", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.25)": {"col": "rotD50_T0_250", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.3)": {"col": "rotD50_T0_300", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.35)": {"col": "rotD50_T0_350", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.4)": {"col": "rotD50_T0_400", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.45)": {"col": "rotD50_T0_450", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.5)": {"col": "rotD50_T0_500", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.6)": {"col": "rotD50_T0_600", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.7)": {"col": "rotD50_T0_700", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.75)": {"col": "rotD50_T0_750", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.8)": {"col": "rotD50_T0_800", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(0.9)": {"col": "rotD50_T0_900", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(1.0)": {"col": "rotD50_T1_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(1.2)": {"col": "rotD50_T1_200", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(1.4)": {"col": "rotD50_T1_400", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(1.6)": {"col": "rotD50_T1_600", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(1.8)": {"col": "rotD50_T1_800", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(2.0)": {"col": "rotD50_T2_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(2.5)": {"col": "rotD50_T2_500", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(3.0)": {"col": "rotD50_T3_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(3.5)": {"col": "rotD50_T3_500", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(4.0)": {"col": "rotD50_T4_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(4.5)": {"col": "rotD50_T4_500", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(5.0)": {"col": "rotD50_T5_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(6.0)": {"col": "rotD50_T6_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(7.0)": {"col": "rotD50_T7_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(8.0)": {"col": "rotD50_T8_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(9.0)": {"col": "rotD50_T9_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    "SA(10.0)": {"col": "rotD50_T10_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G}
     }
 
 
@@ -246,29 +246,22 @@ def vint(value, key):
 
 def longitude(value):
     """
-    Returns True if the longitude is valid, False otherwise
+    Returns the longitude as a float if valid, raises an error otherwise
     """
     lon = float(value.strip())
-    if not lon:
-        return False
     if (lon >= -180.0) and (lon <= 180.0):
         return lon
-    print("Longitude %s is outside of range -180 <= lon <= 180" % str(lon))
-    return False
+    raise ValueError("Longitude %s is outside of range -180 <= lon <= 180" % lon)
 
 
 def latitude(value):
     """
-    Returns True if the latitude is valid, False otherwise
+    Returns the latitude as a float if valid, raises an error otherwise
     """
     lat = float(value.strip())
-    if not lat:
-        print("Latitude is missing")
-        return False
     if (lat >= -90.0) and (lat <= 90.0):
-        return lat 
-    print("Latitude %s is outside of range -90 <= lat <= 90" % str(lat))
-    return False
+        return lat
+    raise ValueError("Latitude %s is outside of range -90 <= lat <= 90" % lat)
 
 
 def strike(value):
@@ -279,7 +272,7 @@ def strike(value):
     if not strike:
         return None
     strike = float(strike)
-    if strike and (strike >= 0.0) and (strike <= 360.0):
+    if (strike >= 0.0) and (strike <= 360.0):
         return strike
     print("Strike %s is not in range 0 - 360" % value)
     return None
@@ -293,7 +286,7 @@ def dip(value):
     if not dip:
         return None
     dip = float(dip)
-    if dip and (dip > 0.0) and (dip <= 90.0):
+    if (dip > 0.0) and (dip <= 90.0):
         return dip
     print("Dip %s is not in range 0 - 90" % value)
     return None
@@ -307,7 +300,7 @@ def rake(value):
     if not rake:
         return None
     rake = float(rake)
-    if rake and (rake >= -180.0) and (rake <= 180.0):
+    if (rake >= -180.0) and (rake <= 180.0):
         return rake
     print("Rake %s is not in range -180 - 180" % value)
     return None

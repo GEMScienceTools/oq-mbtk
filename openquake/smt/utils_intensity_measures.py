@@ -200,8 +200,7 @@ def envelope_spectrum(sax, say):
         if key == "Period":
             sa_env[key] = sax[key]
         else:
-            sa_env[key] = np.max(np.column_stack([sax[key], say[key]]),
-                                 axis=1)
+            sa_env[key] = np.maximum(sax[key], say[key])
     return sa_env
 
 
@@ -348,7 +347,8 @@ def get_hvsr(x_component,
     vsmooth = smoother.apply_smoothing(vspectrum, vfreq)
     # Get HVSR
     hvsr = hor_spec / vsmooth
-    max_loc = np.argmax(hvsr)
+    # Get peak (ignoring zero frequency, which has no period)
+    max_loc = 1 + np.argmax(hvsr[1:])
     return hvsr, xfreq, hvsr[max_loc], 1.0 / xfreq[max_loc]
 
 

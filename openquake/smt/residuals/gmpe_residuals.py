@@ -33,7 +33,7 @@ from openquake.baselib.node import Node as N
 from openquake.hazardlib.gsim_lt import GsimLogicTree
 
 from openquake.smt.residuals.sm_database_selector import SMRecordSelector
-from openquake.smt.utils import convert_accel_units, check_gsim_list
+from openquake.smt.utils import CMS_TO_GSEC, convert_accel_units, check_gsim_list
 
 
 ALL_SIGMA = frozenset({'Inter event', 'Intra event', 'Total'})
@@ -116,6 +116,13 @@ def get_gmpe_str(gmpe):
     return str(gmpe).replace('\n', '; ')
 
 
+def get_residual_units(normalise):
+    """
+    Return the units of the residuals (for labelling of the outputs).
+    """
+    return 'normalised' if normalise else 'ln units'
+
+
 def get_mean_stds(rup_ctx, gsim, imt):
     """
     :param rup_ctx: an event context with site and distance information
@@ -146,6 +153,7 @@ class Residuals(object):
         self.types = {gmpe: {} for gmpe in self.gmpe_list}
         self.residuals = []
         self.modelled = []
+        self.normalise = True # Updated when computing the residuals
         self.imts = imts
         self.unique_indices = {}
         self.gmpe_sa_limits = {}
@@ -261,7 +269,7 @@ class Residuals(object):
                           nodal_plane_index=1,
                           component="Geometric",
                           normalise=True,
-                          stations=False):
+                          event_terms=None):
         """
         Calculate the residuals for a set of ground motion records
 
@@ -273,12 +281,17 @@ class Residuals(object):
         :param normalise: If True, divide total, inter-event and intra-event
                           residuals by their corresponding standard deviations.
                           If False, return all residuals in natural-log units.
-        :param stations: Bool which if set to True prevents an error being raised
-                         if all obs values for given IMT are nans at the station,
-                         which is forbidden for a single ground-motion record in
-                         a regular residual analysis, but permitted when computing
-                         single-station residuals
+        :param event_terms: Inter-event residuals in natural-log units per event,
+                            GMPE and IMT (event id -> gmpe -> imt -> value). Only
+                            provided when computing single-station residuals, in
+                            which the inter-event residuals must be taken from the
+                            records of all of the stations. An error is not raised
+                            in this case if all obs values for given IMT are nans
+                            at the station (forbidden in a regular analysis).
         """
+        # Store if residuals are normalised or in ln units
+        self.normalise = normalise
+
         # Build initial contexts with the observed values
         contexts = ctx_database.get_contexts(nodal_plane_index,
                                              self.imts,
@@ -289,14 +302,14 @@ class Residuals(object):
             obs_check = []
             for ctx in contexts:
                 obs = ctx["Observations"][im]
-                if stations is True:
+                if event_terms is not None:
                     # In SSA should be one rec per ev
                     # given computing res per station
                     assert len(obs) == 1
                 obs_check.append(obs)
             obs_check = np.concatenate(obs_check)
             check = pd.notnull(obs_check)
-            if len(check[check]) < 1 and stations is False:
+            if len(check[check]) < 1 and event_terms is None:
                 raise ValueError(f"All observed intensity measure "
                                  f"levels for {im} are empty - "
                                  f"no residuals can be computed "
@@ -314,9 +327,13 @@ class Residuals(object):
                 context['Observations'][
                     a_imt] = convert_accel_units(
                         context['Observations'][a_imt], 'cm/s/s', 'g')
+            # CAV is admitted in cm/s, but the GMMs give it in g-sec
+            if "CAV" in self.imts:
+                context['Observations']["CAV"] = (
+                    context['Observations']["CAV"] * CMS_TO_GSEC)
             # Get the expected ground motions from GMMs
             context = self.get_exp_motions(context)
-            context = self.calculate_residuals(context, normalise)
+            context = self.calculate_residuals(context, normalise, event_terms)
             for gmpe in self.residuals.keys():
                 for imtx in self.residuals[gmpe].keys():
                     if not context["Residual"][gmpe][imtx]:
@@ -403,10 +420,11 @@ class Residuals(object):
 
         return context
 
-    def calculate_residuals(self, context, normalise=True):
+    def calculate_residuals(self, context, normalise=True, event_terms=None):
         """
         Calculate all residual terms in natural-log units, or standardised
-        by their corresponding sigma components when normalise is True.
+        by their corresponding sigma components when normalise is True. The
+        inter-event residuals are taken from event_terms if provided.
         """
         # Calculate residual
         residual = {}
@@ -427,12 +445,17 @@ class Residuals(object):
                     total_residual = total_residual / total_stddev
                 residual[gmpe][imtx]["Total"] = total_residual
                 if "Inter event" in self.residuals[gmpe][imtx].keys():
+                    if event_terms is None:
+                        event_term = None
+                    else:
+                        event_term = event_terms[context["EventID"]][gmpe][imtx]
                     inter, intra = self._get_random_effects_residuals(
                         obs,
                         mean,
                         context["Expected"][gmpe][imtx]["Inter event"],
                         context["Expected"][gmpe][imtx]["Intra event"],
-                        normalise
+                        normalise,
+                        event_term
                         )
                     residual[gmpe][imtx]["Inter event"] = inter
                     residual[gmpe][imtx]["Intra event"] = intra
@@ -446,7 +469,8 @@ class Residuals(object):
                                       mean,
                                       inter,
                                       intra,
-                                      normalise=True):
+                                      normalise=True,
+                                      event_term=None):
         """
         Calculates the random effects residuals (i.e. decomposition of the
         total residuals into inter-event and intra-event) using equation 10
@@ -462,6 +486,9 @@ class Residuals(object):
                       sigma for a given imt
         :param normalise: bool which if True normalises the residuals using
                           the corresponding GMPE sigma components
+        :param event_term: float representing the inter-event residual of the
+                           event in natural log. If None it is computed from
+                           the provided observations
         """
         # Get number of values (records for given event)
         nvals = len(mean)
@@ -474,11 +501,12 @@ class Residuals(object):
         tau = np.mean(inter)
         phi = np.mean(intra)
 
-        # Total variance for all observations combining GMPE tau and phi
-        v = nvals * (tau ** 2.) + (phi ** 2.)
-
-        # Compute the inter-event
-        inter_res = ((tau ** 2.) * np.sum(obs - mean) / v) * np.ones(len(mean))
+        # Compute the inter-event if not provided
+        if event_term is None:
+            # Total variance for all observations combining GMPE tau and phi
+            v = nvals * (tau ** 2.) + (phi ** 2.)
+            event_term = (tau ** 2.) * np.sum(obs - mean) / v
+        inter_res = event_term * np.ones(nvals)
 
         # Compute the intra-event
         intra_res = obs - (mean + inter_res)
@@ -530,8 +558,10 @@ class Residuals(object):
 
     def export_residuals(self, out_fname):
         """
-        Export the observed, predicted and residuals to a text file.
+        Export the observed, predicted and residuals to a text file (the
+        header of each event states the units of the residuals).
         """
+        units = get_residual_units(self.normalise)
         ctxs = self.contexts # List of contexts
         store = {}
         for ctx in ctxs:
@@ -588,7 +618,7 @@ class Residuals(object):
             for ev_imt, ev_imt_df in store.items():
                 ev = ev_imt.split("IMT")[0][:-1]
                 imt = ev_imt.split("IMT=")[1]
-                f.write(f"Event:{ev} IMT: {imt}\n")
+                f.write(f"Event:{ev} IMT: {imt} Residuals: {units}\n")
                 f.write(ev_imt_df.to_string(index=False))
                 f.write("\n\n")
 
@@ -619,7 +649,7 @@ class Residuals(object):
 
         # Check weight metric is valid
         if weight_metric not in score_map.keys():
-            raise ValueError(f"An invalid weight metric has been"
+            raise ValueError(f"An invalid weight metric has been "
                              f"specified for GMC XML exporting - "
                              f"must be in {list(score_map.keys())}")
         
@@ -676,6 +706,9 @@ class Residuals(object):
         Scherbaum, F., Delavaud, E., Riggelsen, C. (2009) "Model Selection in
         Seismic Hazard Analysis: An Information-Theoretic Perspective",
         Bulletin of the Seismological Society of America, 99(6), 3234-3247
+
+        The normalised total residuals are always used (including if the
+        residuals were computed in ln units).
         """
         # Iterate over the GMMs
         self.llh = {gmpe: {} for gmpe in self.gmpe_list}
@@ -688,9 +721,13 @@ class Residuals(object):
                     print("IMT %s not found in Residuals for %s" % (imtx, gmpe))
                     continue
 
+                # Get normalised total residuals
+                total = self.residuals[gmpe][imtx]["Total"]
+                if not self.normalise:
+                    total = total / self.modelled[gmpe][imtx]["Total"]
+
                 # Get log-likelihood distance for IMT
-                asll = np.log2(
-                    norm.pdf(self.residuals[gmpe][imtx]["Total"], 0., 1.0))
+                asll = np.log2(norm.pdf(total, 0., 1.0))
                 self.llh[gmpe][imtx] = -1 * (1.0 / float(len(asll))) * np.sum(asll)
             
                 # Stack
@@ -932,6 +969,7 @@ class SingleStationAnalysis(object):
         self.frozen_gmpe_list = copy.deepcopy(gmpe_list) 
         self.gmpe_list = check_gsim_list(gmpe_list)
         self.imts = imts
+        self.normalise = True # Updated when computing the residuals
         self.site_residuals = []
         self.types = {gmpe: {} for gmpe in self.gmpe_list}
         for gmpe in self.gmpe_list:
@@ -969,11 +1007,43 @@ class SingleStationAnalysis(object):
 
         return cls(site_id_list, gmpe_list, imts)
 
-    def get_site_residuals(self, database, component="Geometric"):
+    def _get_event_terms(self, database, component):
+        """
+        Get the inter-event residuals (in natural-log units) of each event using
+        the records of all of the stations in the database.
+        """
+        resid = Residuals(self.frozen_gmpe_list, self.imts)
+        resid.compute_residuals(database, component=component, normalise=False)
+        event_terms = {}
+        for ctx in resid.contexts:
+            event_terms[ctx["EventID"]] = terms = {gmpe: {} for gmpe in self.gmpe_list}
+            for gmpe in self.gmpe_list:
+                for imtx in self.imts:
+                    if "Inter event" not in resid.types[gmpe][imtx]:
+                        # GMPE has no inter-event term - skip
+                        continue
+                    inter = ctx["Residual"][gmpe][imtx]["Inter event"]
+                    # Empty if no obs values for given IMT for the event
+                    terms[gmpe][imtx] = inter[0] if len(inter) > 0 else np.nan
+
+        return event_terms
+
+    def get_site_residuals(self, database, component="Geometric", normalise=True):
         """
         Calculates the total, inter-event and within-event residuals for
-        each site.
+        each site. The inter-event residuals are computed using the records
+        of all of the stations in the database (i.e. not only those of the
+        sites considered in the single station analysis).
+
+        :param normalise: If True, divide total, inter-event and intra-event
+                          residuals by their corresponding standard deviations.
+                          If False, return all residuals in natural-log units.
+                          The site-specific components of the intra-event
+                          residual are in the same units.
         """
+        self.normalise = normalise
+        self.site_residuals = []
+        event_terms = self._get_event_terms(database, component)
         for site_id in self.site_ids:
             selector = SMRecordSelector(database)
             site_db = selector.select_from_site_id(site_id, as_db=True)
@@ -982,7 +1052,8 @@ class SingleStationAnalysis(object):
             resid = Residuals(self.frozen_gmpe_list, self.imts)
             resid.compute_residuals(site_db,
                                     component=component,
-                                    stations=True)
+                                    normalise=normalise,
+                                    event_terms=event_terms)
             setattr(
                 resid,
                 "site_analysis",
@@ -1075,6 +1146,8 @@ class SingleStationAnalysis(object):
         AND station-averaged phiS2S_s (i.e. phiS2S). 
         """
         fid = open(filename, "w") if filename else sys.stdout
+        if filename:
+            print(f"Residuals: {get_residual_units(self.normalise)}", file=fid)
         self.mean_deltaS2S = {
             gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
         self.phi_S2S = {

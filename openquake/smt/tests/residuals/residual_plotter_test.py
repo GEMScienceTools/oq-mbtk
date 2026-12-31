@@ -87,18 +87,12 @@ class ResidualsTestCase(unittest.TestCase):
         for gsim in self.gsims:
             for imt in self.imts:
                 for dist in DISTANCES.keys():
-
-                    if dist == 'r_x':
-                        # Should raise an error for r_x
-                        with self.assertRaises(AttributeError):
-                            ResidualWithDistance(self.residuals,
-                                                 gsim,
-                                                 imt,
-                                                 self.fname,
-                                                 distance_type=dist)
-                        continue
-
-                    ResidualWithDistance(self.residuals, gsim, imt, self.fname, bin_width=0.1)
+                    ResidualWithDistance(self.residuals,
+                                         gsim,
+                                         imt,
+                                         self.fname,
+                                         distance_type=dist,
+                                         bin_width=0.1)
 
     @classmethod
     def tearDownClass(cls):

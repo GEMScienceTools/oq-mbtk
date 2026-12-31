@@ -25,6 +25,8 @@ import matplotlib.colors as mcolors
 from shapely.geometry import Point
 
 from openquake.smt.utils import add_borders
+from openquake.smt.residuals.sm_database import (EC8_VS30_BOUNDARIES,
+                                                 NEHRP_VS30_BOUNDARIES)
 from openquake.smt.residuals.sm_database_selector import SMRecordSelector
 
 
@@ -33,7 +35,7 @@ DISTANCES = {
     "rhypo": lambda rec: rec.distance.rhypo,
     "rjb": lambda rec: rec.distance.rjb,
     "rrup": lambda rec: rec.distance.rrup,
-    "rx": lambda rec: rec.distance.r_x,
+    "rx": lambda rec: rec.distance.r_x
 }
 
 DISTANCE_LABEL = {
@@ -41,23 +43,11 @@ DISTANCE_LABEL = {
     "rhypo": "Hypocentral Distance (km)",
     "rjb": "Joyner-Boore Distance (km)",
     "rrup": "Rupture Distance (km)",
-    "r_x": "R-x Distance (km)"
+    "rx": "R-x Distance (km)"
 }
 
-NEHRP_BOUNDS = {
-    "A": (1500.0, np.inf),
-    "B": (760.0, 1500.0),
-    "C": (360.0, 760.),
-    "D": (180., 360.),
-    "E": (0., 180.)
-}
-
-EC8_BOUNDS = {
-    "A": (800., np.inf),
-    "B": (360.0, 800.),
-    "C": (180.0, 360.),
-    "D": (0., 360)
-}
+# Vs30 boundaries of the site classes in each classification
+SITE_BOUNDS = {"NEHRP": NEHRP_VS30_BOUNDARIES, "EC8": EC8_VS30_BOUNDARIES}
 
 
 def get_eq_and_st_coordinates(db1):
@@ -87,8 +77,9 @@ def get_eq_and_st_coordinates(db1):
 
 def get_mags_dists_vs30s(db1, dist_type):
     """
-    From the strong motion database, returns lists of magnitude
-    and distance pairs.
+    From the strong motion database, returns arrays of the magnitude,
+    distance and Vs30 (nan if missing) of each record. The rjb and rrup
+    values are at least 0.1 km as they are plotted on a log axis.
     """
     mags, dists, vs30s = [], [], []
     for record in db1.records:
@@ -96,20 +87,23 @@ def get_mags_dists_vs30s(db1, dist_type):
         vs30s.append(record.site.vs30)
         if dist_type == "rjb":
             rjb = DISTANCES[dist_type](record)
-            if rjb:
-                dists.append(rjb)
+            if rjb is not None:
+                dists.append(max(rjb, 0.1))
             else:
                 dists.append(DISTANCES["repi"](record))
         elif dist_type == "rrup":
             rrup = DISTANCES[dist_type](record)
-            if rrup:
-                dists.append(rrup)
+            if rrup is not None:
+                dists.append(max(rrup, 0.1))
             else:
                 dists.append(DISTANCES["rhypo"](record))
         else:
             dists.append(DISTANCES[dist_type](record))
 
-    return np.array(mags), np.array(dists), np.array(vs30s)
+    # dtype=float converts Nones to nans
+    return (np.array(mags, dtype=float),
+            np.array(dists, dtype=float),
+            np.array(vs30s, dtype=float))
 
 
 def db_mag_dist_vs30(db1, dist_type, filename):
@@ -120,7 +114,7 @@ def db_mag_dist_vs30(db1, dist_type, filename):
     Each record's Vs30 is colormapped.
     """
     mags, dists, vs30s = get_mags_dists_vs30s(db1, dist_type)
-    norm_vs30 = mcolors.Normalize(np.min(vs30s), np.max(vs30s))
+    norm_vs30 = mcolors.Normalize(np.nanmin(vs30s), np.nanmax(vs30s))
     cmap_vs30 = plt.get_cmap('plasma')
     plt.figure()
     sc = plt.scatter(dists, mags, c=vs30s, cmap=cmap_vs30, norm=norm_vs30,
@@ -162,63 +156,49 @@ def db_geographical_coverage(db1, filename):
 
 def _site_selection(db1, site_class, classifier):
     """
-    Select records within a particular site class and/or vs30 range.
+    Select records within a particular site class. The Vs30 is used for the
+    records without a site class.
     """
+    lower, upper = SITE_BOUNDS[classifier][site_class]
     idx = []
     for iloc, rec in enumerate(db1.records):
-        if classifier == "NEHRP":
-        
-            if rec.site.nehrp and (rec.site.nerhp == site_class):
+        rec_class = getattr(rec.site, classifier.lower())
+        if rec_class:
+            if rec_class == site_class:
                 idx.append(iloc)
-                continue
+        elif rec.site.vs30 is not None and lower <= rec.site.vs30 < upper:
+            idx.append(iloc)
 
-            if (rec.site.vs30 >= NEHRP_BOUNDS[site_class][0]) and\
-                (rec.site.vs30 < NEHRP_BOUNDS[site_class][1]):
-                idx.append(iloc)
-        
-        elif classifier == "EC8":
-            if rec.site.ec8 and (rec.site.ec8 == site_class):
-                idx.append(iloc)
-                continue
-              
-            if rec.site.vs30:
-                if (rec.site.vs30 >= EC8_BOUNDS[site_class][0]) and\
-                   (rec.site.vs30 < EC8_BOUNDS[site_class][1]):
-                    idx.append(iloc)
-        else:
-            raise ValueError("Unrecognised Site Classifier!")
-            
     return idx
 
 
 def db_mag_dist_vs30_by_site(db1,
-                                  dist_type,
-                                  filename,
-                                  classification="NEHRP"):
+                             dist_type,
+                             filename,
+                             classification="NEHRP"):
     """
     Plot magnitude-distance comparison by site NEHRP or Eurocode 8
     Site class.
     """ 
-    if classification == "NEHRP":
-        site_bounds = NEHRP_BOUNDS
-    elif classification == "EC8":
-        site_bounds = EC8_BOUNDS
-    else:
+    if classification not in SITE_BOUNDS:
         raise ValueError("Unrecognised Site Classifier!")
     selector = SMRecordSelector(db1)
     plt.figure()
     total_idx = []
-    for site_class in site_bounds.keys():
+    for site_class in SITE_BOUNDS[classification]:
         site_idx = _site_selection(db1, site_class, classification)
         if site_idx:
             site_db = selector.select_records(site_idx, as_db=True)
-            mags, dists = get_mags_dists_vs30s(site_db, dist_type)
-            plt.plot(np.array(dists), np.array(mags), "o", mec='k',
-                     mew=0.5, label="Site Class %s" % site_class)
+            mags, dists, _ = get_mags_dists_vs30s(site_db, dist_type)
+            plt.semilogx(dists, mags, "o", mec='k',
+                         mew=0.5, label="Site Class %s" % site_class)
             total_idx.extend(site_idx)
-    mag, dists = get_mags_dists_vs30s(site_db, dist_type)
-    plt.semilogx(np.array(dists), np.array(mags), "o", mfc="None", mec='k',
-                 mew=0.5, label="Unclassified", zorder=0)
+    unclassified = sorted(set(range(len(db1))) - set(total_idx))
+    if unclassified:
+        site_db = selector.select_records(unclassified, as_db=True)
+        mags, dists, _ = get_mags_dists_vs30s(site_db, dist_type)
+        plt.semilogx(dists, mags, "o", mfc="None", mec='k',
+                     mew=0.5, label="Unclassified", zorder=0)
     plt.xlabel(DISTANCE_LABEL[dist_type], fontsize=14)
     plt.ylabel("Magnitude", fontsize=14)
     plt.grid()
@@ -241,8 +221,8 @@ def db_mag_dist_vs30_by_trt(db1, dist_type, filename):
     plt.figure()
     for trt in trt_types:
         subdb = selector.select_trt_type(trt, as_db=True)
-        mag, dists = get_mags_dists_vs30s(subdb, dist_type)
-        plt.semilogx(dists, mag, "o", mec='k', mew=0.5, label=trt)
+        mags, dists, _ = get_mags_dists_vs30s(subdb, dist_type)
+        plt.semilogx(dists, mags, "o", mec='k', mew=0.5, label=trt)
     plt.xlabel(DISTANCE_LABEL[dist_type], fontsize=14)
     plt.ylabel("Magnitude", fontsize=14)
     plt.title("Magnitude vs Distance by TRT", fontsize=18)

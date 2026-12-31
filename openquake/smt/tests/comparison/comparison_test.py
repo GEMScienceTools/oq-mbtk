@@ -26,8 +26,17 @@ import numpy as np
 import pandas as pd
 import toml
 
+from scipy.spatial.distance import pdist
+
+from openquake.hazardlib.imt import from_string
 from openquake.smt.comparison import compare_gmpes as comp
-from openquake.smt.comparison.utils_gmpes import reformat_att_curves, reformat_spectra
+from openquake.smt.comparison.sammons import sammon
+from openquake.smt.comparison.utils_gmpes import (_get_first_point,
+                                                  construct_gsim_dict,
+                                                  get_imtl_unit,
+                                                  get_rup,
+                                                  reformat_att_curves,
+                                                  reformat_spectra)
 from openquake.smt.comparison.utils_compare_gmpes import (compute_matrix_gmpes,
                                                           plot_cluster_util,
                                                           plot_sammons_util,
@@ -45,7 +54,7 @@ TARGET_RMAX = 300
 TARGET_NSTD = 2
 TARGET_MAGS = [5.0, 6.0, 7.0]
 TARGET_MAG_EUC = [5., 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 5.9,
-                  6., 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.8, 6.9]
+                  6., 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.8, 6.9, 7.]
 TARGET_IMTS = ['PGA', 'SA(0.1)', 'SA(0.5)', 'SA(1.0)']
 TARGET_GMPES = ['[ChiouYoungs2014] \nlt_weight_gmc1 = 0.5',
                 '[CampbellBozorgnia2014] \nlt_weight_gmc1 = 0.5',
@@ -58,46 +67,46 @@ TARGET_EUCL = 4 # 2 GMMs (CY14, CB14), the lt made of them (gmc1) and
                 # the second lt (gmc2 - no individual GMMs considered)
 TARGET_ZMATRIX = { # Expected linkage distances and cluster sizes per percentile per IMT
     '16th_perc': {
-        'PGA':     np.array([[0.408885, 2.],
-                             [0.944279, 3.],
-                             [1.088665, 4.]]),
-        'SA(0.1)': np.array([[0.888217, 2.],
-                             [1.871403, 2.],
-                             [2.279363, 4.]]),
-        'SA(0.5)': np.array([[0.246362, 2.],
-                             [0.568949, 3.],
-                             [1.641206, 4.]]),
-        'SA(1.0)': np.array([[0.118788, 2.],
-                             [0.274329, 3.],
-                             [0.764370, 4.]]),
+        'PGA':     np.array([[0.450265, 2.],
+                             [0.999379, 2.],
+                             [1.186314, 4.]]),
+        'SA(0.1)': np.array([[1.003321, 2.],
+                             [1.941374, 2.],
+                             [2.573478, 4.]]),
+        'SA(0.5)': np.array([[0.304505, 2.],
+                             [0.703223, 3.],
+                             [1.743416, 4.]]),
+        'SA(1.0)': np.array([[0.145122, 2.],
+                             [0.335145, 3.],
+                             [0.827797, 4.]]),
     },
     'median': {
-        'PGA':     np.array([[0.680521, 2.],
-                             [1.571596, 3.],
-                             [2.139696, 4.]]),
-        'SA(0.1)': np.array([[1.557943, 2.],
-                             [3.597916, 3.],
-                             [4.490291, 4.]]),
-        'SA(0.5)': np.array([[0.509275, 2.],
-                             [1.176120, 3.],
-                             [3.568557, 4.]]),
-        'SA(1.0)': np.array([[0.222458, 2.],
-                             [0.513744, 3.],
-                             [1.731249, 4.]]),
+        'PGA':     np.array([[0.753245, 2.],
+                             [1.739545, 3.],
+                             [2.231309, 4.]]),
+        'SA(0.1)': np.array([[1.755917, 2.],
+                             [4.055117, 3.],
+                             [4.661461, 4.]]),
+        'SA(0.5)': np.array([[0.622365, 2.],
+                             [1.437289, 3.],
+                             [3.799345, 4.]]),
+        'SA(1.0)': np.array([[0.272009, 2.],
+                             [0.628179, 3.],
+                             [1.881098, 4.]]),
     },
     '84th_perc': {
-        'PGA':     np.array([[1.119902, 2.],
-                             [2.586303, 3.],
-                             [4.721579, 4.]]),
-        'SA(0.1)': np.array([[ 2.712347, 2.],
-                             [ 6.263897, 3.],
-                             [10.828921, 4.]]),
-        'SA(0.5)': np.array([[1.070513, 2.],
-                             [2.472244, 3.],
-                             [8.033970, 4.]]),
-        'SA(1.0)': np.array([[0.416541, 2.],
-                             [0.961960, 3.],
-                             [4.013201, 4.]]),
+        'PGA':     np.array([[1.248661, 2.],
+                             [2.883659, 3.],
+                             [4.901568, 4.]]),
+        'SA(0.1)': np.array([[3.049326, 2.],
+                             [7.042117, 3.],
+                             [11.179955, 4.]]),
+        'SA(0.5)': np.array([[1.287198, 2.],
+                             [2.972657, 3.],
+                             [8.582864, 4.]]),
+        'SA(1.0)': np.array([[0.508799, 2.],
+                             [1.175021, 3.],
+                             [4.377988, 4.]]),
     },
 }
 
@@ -324,6 +333,103 @@ class ComparisonTestCase(unittest.TestCase):
             # Check for each IMT we have correct number of values
             for imt in config.imt_list:
                 self.assertEqual(len(coo_per_imt[imt]), TARGET_EUCL)
+
+    def test_sammon_stress(self):
+        """
+        Check the Sammon map has a lower stress than the PCA it starts from,
+        and that the returned stress is that of the returned map.
+        """
+        def get_stress(x, y):
+            dists = pdist(x)
+            return np.sum((dists - pdist(y)) ** 2 / dists) / np.sum(dists)
+
+        rng = np.random.default_rng(0)
+        for _ in range(5):
+            x = rng.normal(size=(12, 6))
+            u, s, _ = np.linalg.svd(x)
+            y, stress = sammon(x, display=0)
+            self.assertAlmostEqual(stress, get_stress(x, y))
+            self.assertLess(stress, 0.7 * get_stress(x, u[:, :2] * s[:2]))
+
+    def test_logic_tree_spectra_missing_periods(self):
+        """
+        Check the logic tree spectrum is the weighted mean of the GMMs where
+        all of them cover the period, and is not given at the other periods.
+        """
+        tmp = toml.load(self.config_file)
+        tmp['general']['max_period'] = 5
+        tmp['models'] = {
+            gmm: {'lt_weight_gmc1': 0.5} # The second one only goes up to 3 s
+            for gmm in ['AtkinsonBoore2006', 'BindiEtAl2014Rjb']}
+        tmp['euclidean_analysis']['gmpe_labels'] = ['AB06', 'B14']
+        tmp.pop('ratios_baseline_gmm', None)
+        tmp_pth = os.path.join(tempfile.mkdtemp(), 'missing_periods.toml')
+        with open(tmp_pth, 'w', encoding='utf-8') as f:
+            toml.dump(tmp, f)
+        spectra = comp.plot_spectra(tmp_pth, self.outdir)
+        key = list(spectra['lt_gmc_1'])[0]
+        lt_mean = np.array(
+            [float(np.squeeze(x)) for x in spectra['lt_gmc_1'][key][0].values()])
+        gmms = np.array([[float(np.squeeze(x)) for x in spectra['med'][gmm][key]]
+                         for gmm in spectra['med']])
+        periods = np.array(spectra['periods'])
+        self.assertTrue(np.all(np.isnan(lt_mean[periods > 3])))
+        self.assertFalse(np.any(np.isnan(lt_mean[periods <= 3])))
+        np.testing.assert_allclose(lt_mean, gmms.mean(axis=0))
+
+    def test_matrix_min_rrup(self):
+        """
+        Check the matrices of predictions can be computed when the distances
+        are limited using a minimum Rrup.
+        """
+        tmp = toml.load(self.config_file)
+        tmp['general'].update({'dist_type': 'rrup', 'minR': 40, 'maxR': 60})
+        tmp_pth = os.path.join(tempfile.mkdtemp(), 'min_rrup.toml')
+        with open(tmp_pth, 'w', encoding='utf-8') as f:
+            toml.dump(tmp, f)
+        config = comp.Configurations(tmp_pth)
+        mtxs = compute_matrix_gmpes(config, mtxs_type='median')
+        for imt in config.imt_list:
+            self.assertEqual(np.array(mtxs[imt]).ndim, 2)
+            self.assertTrue(np.all(np.isfinite(mtxs[imt])))
+
+    def test_imt_units(self):
+        """
+        Check the units of the IMTs, including those with arguments.
+        """
+        for imt, unit in [("PGA", "g"), ("SA(1.0)", "g"), ("AvgSA", "g"),
+                          ("Sa_avg2(1.0)", "g"), ("PGV", "cm/s"),
+                          ("SDi(1.0,1.5)", "cm"), ("FIV3(1.0)", "cm/s"),
+                          ("IA", "m/s"), ("CAV", "g-sec"), ("RSD595", "s"),
+                          ("DRVT(1.0)", "s"), ("FAS(1.0)", "g-sec"),
+                          ("EAS(1.0)", "g-sec")]:
+            self.assertEqual(get_imtl_unit(from_string(imt)), unit)
+
+    def test_gmm_arguments(self):
+        """
+        Check the types of the GMM arguments specified within the toml.
+        """
+        gmm = construct_gsim_dict(
+            '[AbrahamsonEtAl2014]\nflag = false\nnum = 2\nregion = "JPN"')
+        args = gmm['gmpe']['AbrahamsonEtAl2014']
+        self.assertIs(args['flag'], False)
+        self.assertIsInstance(args['num'], int)
+        self.assertEqual(args['region'], 'JPN')
+
+    def test_rupture_corners(self):
+        """
+        Check the locations of the corners of a rupture striking north and
+        dipping to the east (i.e. the left is to the south).
+        """
+        surface = get_rup(
+            6.5, 0, 0, 10, None, 2, 0, 45, 90, 'active_crustal').surface
+        pnts = {loc: _get_first_point(surface, loc)
+                for loc in ['TL', 'TR', 'BL', 'BR']}
+        for side in ['T', 'B']:
+            self.assertLess(pnts[side + 'L'].latitude, pnts[side + 'R'].latitude)
+        for side in ['L', 'R']:
+            self.assertLess(pnts['T' + side].longitude, pnts['B' + side].longitude)
+            self.assertLess(pnts['T' + side].depth, pnts['B' + side].depth)
 
     def test_clustering(self):
         """

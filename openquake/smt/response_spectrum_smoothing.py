@@ -153,7 +153,7 @@ def calculateSmoothingMatrix(frequencies, bandwidth=40.0, normalize=False):
     sm_matrix = np.empty((len(frequencies), len(frequencies)),
                          frequencies.dtype)
     for _i, freq in enumerate(frequencies):
-        sm_matrix[_i, :] = konnoOhmachiSmoothingWindow(
+        sm_matrix[:, _i] = konnoOhmachiSmoothingWindow(
             frequencies, freq, bandwidth, normalize=normalize)
     return sm_matrix
 

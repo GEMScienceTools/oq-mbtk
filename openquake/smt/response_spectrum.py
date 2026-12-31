@@ -56,7 +56,7 @@ class ResponseSpectrum(object):
         :param float damping:
             Fractional coefficient of damping
         :param str units:
-            Units of the acceleration time history {"g", "m/s", "cm/s/s"}
+            Units of the acceleration time history {"g", "m/s/s", "cm/s/s"}
 
         """
         self.periods = periods
@@ -136,7 +136,7 @@ class NewmarkBeta(ResponseSpectrum):
         cval = self.damping * 2. * omega
         kval = ((2. * np.pi) / self.periods) ** 2.
         # Perform Newmark - Beta integration
-        accel, vel, disp, a_t = self._newmark_beta(omega, cval, kval)
+        accel, vel, disp, a_t = self._newmark_beta(cval, kval)
         self.response_spectrum = {
             'Period': self.periods,
             'Acceleration': np.max(np.fabs(a_t), axis=0),
@@ -159,8 +159,6 @@ class NewmarkBeta(ResponseSpectrum):
     def _newmark_beta(self, cval, kval):
         """
         Newmark-beta integral
-        :param numpy.ndarray omega:
-            Angular period - (2 * pi) / T
         :param numpy.ndarray cval:
             Damping * 2 * omega
         :param numpy.ndarray kval:
@@ -181,7 +179,7 @@ class NewmarkBeta(ResponseSpectrum):
         # Initial line
         accel[0, :] = (-self.acceleration[0] - (cval * vel[0, :])) - \
                       (kval * disp[0, :])
-        a_t[0, :] = accel[0, :] + accel[0, :]
+        a_t[0, :] = self.acceleration[0] + accel[0, :]
         
         # Now compute
         for j in range(1, self.num_steps):
@@ -376,8 +374,9 @@ def plot_time_series(acceleration,
     """
     acceleration = convert_accel_units(acceleration, units)
     accel_time = get_time_vector(time_step, len(acceleration))
+    vel, dspl = get_velocity_displacement(time_step, acceleration)
     if not len(velocity):
-        velocity, dspl = get_velocity_displacement(time_step, acceleration)
+        velocity = vel
     vel_time = get_time_vector(time_step, len(velocity))
     if not len(displacement):
         displacement = dspl

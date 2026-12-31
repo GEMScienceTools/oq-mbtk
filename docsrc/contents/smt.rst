@@ -17,7 +17,7 @@ Within a residual analysis, the information provided in each ground-motion recor
 
 When computing the expected ground-motions by each GMPE, the SMT leverages the OpenQuake Engine's capabilities to construct a finite rupture for each event from the available information for each earthquake, from which the distance types required for each GMPE (e.g. rjb, rrup) can be computed relative to each site (i.e. station) in the flatfile if missing for the given record. NOTE: The distance metrics in the flatfile will inherently be the result of a different finite rupture from that modelled within OpenQuake Engine for distance metric computation - if the user requires complete consistency between the considered distance metrics, the user can just remove all distance metrics provided apriori within the inputted flatfile/ground-motion database to ensure all of the metrics are computed using OpenQuake Engine instead.
 
-Parsers are provided in the smt for the most widely used flatfile formats (e.g. ESM, NGAWest2). The currently available parsers within the smt module can be found in ``oq-mbtk\openquake\smt\residuals\parsers``. Some of the parsers here can read in non-flatfile format ground-motion databases - e.g. the ``ASADatabaseMetadataReader`` (found in ``oq-mbtk\openquake\smt\residuals\parsers\asa_database_parser.py``) can be used to parse ASA format files to construct an equivalent ground-motion database.
+Parsers are provided in the smt for the most widely used flatfile formats (e.g. ESM, NGAWest2). The currently available parsers within the smt module can be found in ``oq-mbtk\openquake\smt\residuals\parsers``. Some of the parsers here can read in non-flatfile format ground-motion databases - e.g. the ``ASADatabaseParser`` (found in ``oq-mbtk\openquake\smt\residuals\parsers\asa_database_parser.py``) can be used to parse ASA format files to construct an equivalent ground-motion database.
 
 In this example, we will consider the ESM (Engineering Strong-Motion database) 2018 format parser for the parsing of a subset of the ESM 2018 flatfile comprising of active shallow crustal earthquakes from Albania and the surrounding regions. The example residual analysis considered here consequently focuses on identifying the most appropriate GMPEs for predicting ground-motions generated from active shallow crustal earthquakes in Albania.
    
@@ -145,6 +145,9 @@ We can specify the inputs to perform a residual analysis with as follows:
        > resid = res.Residuals(gmpe_list, imt_list)
        > resid.compute_residuals(sm_database, component="Geometric") # horizontal component definition can also be set to 'rotD50', rotD00','rotD100' etc
        >
+       > # The residuals are normalised by default, but they can also be computed in ln units
+       > resid.compute_residuals(sm_database, component="Geometric", normalise=False)
+       >
        > # OR compute residuals using GMPEs and intensity measures specified in .toml file
        > resid = res.Residuals.from_toml(toml_fname)
        > resid.compute_residuals(sm_database)
@@ -152,7 +155,7 @@ We can specify the inputs to perform a residual analysis with as follows:
        > # OR compute residuals using GMPEs specified in a GMC XML and intensity measures specified in a list
        > resid = res.Residuals.from_xml(xml_fname, imt_list)
        >
-       > # We can export the residuals to a text file
+       > # We can export the residuals to a text file (which states if they are normalised or in ln units)
        > resid.export_residuals(txt_fname)
        >
        > # And we can pickle the residuals too
@@ -163,7 +166,7 @@ Plotting of Residuals
 
 1. Now we have computed the residuals, we can generate various basic plots describing the residual distribution.
 
-   We can generate plots of the probability density function plots for total, inter-event and intra-event residuals to compare the residual distributions to standard normal distributions.
+   We can generate plots of the probability density function plots for total, inter-event and intra-event residuals to compare the residual distributions to standard normal distributions. The residuals are labelled as ``Z`` if they are normalised by each GMPE's sigma, and as ``Residual`` in ln units if they are not (the standard normal distribution is only plotted for normalised residuals).
 
    Probability density function plots can be generated as follows:
 
@@ -175,20 +178,20 @@ Plotting of Residuals
 Residual distribution plot for Boore et al. 2020 and PGA:
     .. image:: /contents/smt_images/residual_histogram_PGA.png
     
-2. We can also plot the means and standard deviations of the distributions of the residuals over all considered periods at once:
+2. We can also plot the means and standard deviations of the distributions of the residuals over all considered periods at once (the plot titles state if the residuals are normalised by each GMPE's sigma or in ln units):
    
     .. code-block:: ini
        
        > # Plot means and stddevs of all GMPEs residual distributions w.r.t. period:
        > rspl.plot_residual_means_and_stds_with_period(resid, fname)
        >
-       > # Generate CSV of this information
+       > # Generate CSV of this information (the first cell states if the residuals are normalised or in ln units)
        > rspl.residual_means_and_stds_table(resid, fname) 
 
 Plot of residual distributions versus spectral acceleration: 
     .. image:: /contents/smt_images/means_and_stds_vs_period.png
 
-3. Plots for residual trends (again for total, inter-event and intra-event components) with respect explanatory variables (magnitude, focal depth, distance and vs30) can also be generated in a similar manner. Here we will demonstrate for magnitude:
+3. Plots for residual trends (again for total, inter-event and intra-event components) with respect explanatory variables (magnitude, focal depth, distance and vs30) can also be generated in a similar manner (the residuals are labelled in the same way). Here we will demonstrate for distance and magnitude:
    
     .. code-block:: ini
        
@@ -217,12 +220,12 @@ The Loglikelihood Method (Scherbaum et al. 2009)
 
    The loglikelihood method is used to assess information loss between GMPEs compared to the unknown "true" model. The comparison of information loss per GMPE compared to this true model is represented by the corresponding ground-motion residuals. A GMPE with a lower LLH value provides a better fit to the observed ground-motions (less information loss occurs when using the GMPE). It should be noted that LLH is a comparative measure (i.e. the LLH values have no physical meaning), and therefore LLH is only of use to evaluate two or more GMPEs.
 
-   LLH values per GMPE aggregated over all (specified) intensity measures, LLH-based model weights and LLH per intensity measure can be computed as follows:
+   LLH values per GMPE aggregated over all (specified) intensity measures, LLH-based model weights and LLH per intensity measure can be computed as follows (the normalised residuals are always used for LLH, including if the residuals were computed in ln units):
 
     .. code-block:: ini
     
        > # Get LLH values for given GMPEs and intensity measures (gets LLH per IMT and also aggregated over IMTs)
-       > res.get_llh_values(resid, imt_list)
+       > resid.get_llh_values()
        >
        > # Generate a CSV table of LLH values per GMPE and per IMT
        > rspl.llh_table(resid, fname)
@@ -234,7 +237,7 @@ The Loglikelihood Method (Scherbaum et al. 2009)
        > rspl.plot_llh_with_period(resid, fname)
        >
        > # Write GMC XML which uses weights based on LLH
-       > res.export_gmc_xml(weight_metric="LLH", fname)
+       > resid.export_gmc_xml("LLH", fname)
 
     Loglikelihood versus period plot for considered GMPEs:
        .. image:: /contents/smt_images/llh_vs_period.png
@@ -249,10 +252,10 @@ Euclidean Distance Based Ranking (Kale and Akkar, 2013)
     .. code-block:: ini
     
        > # Get EDR, MDE Norm and MDE per GMPE aggregated over all IMTs
-       > res.get_edr_values(resid)
+       > resid.get_edr_values()
        >
        > # Get EDR, MDE Norm and MDE per GMPE per IMT
-       > res.get_edr_wrt_imt(resid)
+       > resid.get_edr_wrt_imt()
        >
        > # Generate a CSV table of EDR values per GMPE and per IMT
        > rspl.edr_table(resid, fname)
@@ -264,7 +267,7 @@ Euclidean Distance Based Ranking (Kale and Akkar, 2013)
        > rspl.plot_edr_with_period(resid, fname)
        >
        > # Write GMC XML which uses weights based on EDR
-       > res.export_gmc_xml(weight_metric="EDR", fname)
+       > resid.export_gmc_xml("EDR", fname)
 
 
     EDR rank versus period plot for considered GMPEs:
@@ -284,7 +287,7 @@ Stochastic Area Based Ranking (Sunny et al. 2021)
     .. code-block:: ini
     
        > # Get stochastic area metric per GMPE and per IMT
-       > res.get_sto_wrt_imt(resid)
+       > resid.get_sto_wrt_imt()
        >
        > # Generate a CSV table of stochastic area values per GMPE and per IMT
        > rspl.sto_table(resid, fname)
@@ -296,7 +299,7 @@ Stochastic Area Based Ranking (Sunny et al. 2021)
        > rspl.plot_sto_with_period(resid, fname)
        >
        > # Write GMC XML which uses weights based on stochastic area
-       > res.export_gmc_xml(weight_metric="STO", fname)
+       > resid.export_gmc_xml("STO", fname)
 
     Stochastic area versus period plot for considered GMPEs:
        .. image:: /contents/smt_images/sto_vs_period.png
@@ -310,18 +313,15 @@ Single Station Residual Analysis
    
     .. code-block:: ini
     
-       > # Import SMT functions required for SSA
-       > from openquake.smt.strong_motion_selector import rank_sites_by_record_count
-       >
        > # Specify threshold for min. num. records
        > threshold = 20
        >
        > # Get the sites meeting threshold (for same parsed database as above!)
-       > top_sites = rank_sites_by_record_count(sm_database, threshold)
+       > top_sites = sm_database.rank_sites_by_record_count(threshold)
        
 2. Following selection of sites using a threshold value, we can perform the SSA. For more details on the components of intra-event residuals considered in single-station residual analysis please consult Rodriguez-Marek et al. (2011), which is referenced repeatedly throughout the following section.
 
-   We can compute the intra-event residual per record associated with the selected sites :math:`\delta W_{es}`, the average intra-event residual per site :math:`\delta S2S_S` and a residual variability :math:`\delta WS_{es}` (which is computed per record by subtracting the site-average intra-event residual from the intra-event residual of each recording at the station).
+   We can compute the intra-event residual per record associated with the selected sites :math:`\delta W_{es}`, the average intra-event residual per site :math:`\delta S2S_S` and a residual variability :math:`\delta WS_{es}` (which is computed per record by subtracting the site-average intra-event residual from the intra-event residual of each recording at the station). The inter-event residuals are computed using the records of all of the stations in the database, and not only those of the selected sites.
    The :math:`\delta S2S_S` term is characteristic of each site, and should (assuming the GMM perfectly predicts) equal 0 with a standard deviation of :math:`\phi_{S2S}`. A non-zero value for :math:`\delta S2S_S` is indicative of a bias in the prediction of the observed ground-motions at the considered site.
    
    NB: The standard deviation of the :math:`\delta WS_{es}` term (:math:`\phi_{SS}`) is representative of the single-station standard deviation of the GMPE, and is an estimate of the non-ergodic standard deviation of the model.
@@ -336,13 +336,13 @@ Single Station Residual Analysis
        > # OR create SingleStationAnalysis object from .toml
        > ssa1 = res.SingleStationAnalysis.from_toml(list(top_sites.keys()), ssa_toml_fname)
        >
-       > Get the total, inter-event and intra-event residuals for each site
-       > ssa1.get_site_residuals(sm_database)
+       > # Get the total, inter-event and intra-event residuals for each site
+       > ssa1.get_site_residuals(sm_database) # Normalised by default, set normalise=False for ln units
        >
        > Get single station residual statistics for each site and export to CSV
-       > ssa1.residual_statistics(True, csv_output_fname)
+       > ssa1.station_residual_statistics(csv_output_fname)
       
-3. We can plot the computed residual statistics as follows:
+3. We can plot the computed residual statistics as follows (the axis labels state if the residuals are normalised or in ln units):
 
     .. code-block:: ini
     
@@ -389,7 +389,7 @@ Comparing GMPEs
         vs30 = 800
         z1pt0 = -999  # (m) - if -999 compute from each GMM's own vs30 to z1pt0 relationship
         z2pt5 = -999  # (km) - if -999 compute from each GMM's own vs30 to z2pt5 relationship
-        up_or_down_dip = 1 # 1 = up-dip, 0 = down-dip
+        up_or_down_dip = 1 # 1 = down-dip (hanging wall), 0 = up-dip (footwall)
         volc_back_arc = false # true or false
         eshm20_region = 0 # Residual attenuation cluster to use for KothaEtAl2020ESHM20
 
@@ -524,7 +524,7 @@ Comparing GMPEs
        > # Plot ratios of median attenuation curves for each individual GMPE/median attenuation curves for baseline GMPE
        > comp.plot_ratios(comp_toml, output_directory) 
 
-    Ratio plots for input parameters specified in toml file (note that here the baseline GMPE is ``BooreEtAl2014``):
+    Ratio plots for input parameters specified in toml file (note that here the baseline GMPE is ``BooreEtAl2020``):
         .. image:: /contents/smt_images/RatioPlots.png      
 
 7. Sammon Maps

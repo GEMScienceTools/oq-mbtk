@@ -72,29 +72,21 @@ def _get_metadata_from_file(file_str):
     the metadata corresponding to all 3 components.
     """
     metadata = {}
-    for i in range(7, 81):
-        # Exclude lines with "==", websites, and with lenghts < 42
-        exclude = ["==", "www"]
-        with open(file_str, encoding='iso-8859-1') as f:
-            lines = f.readlines()
-            if not any(x in lines[i] for x in exclude) and\
-                len(lines[i]) > 41:
-                # Delete newlines at end and split on ":"
-                row = ((lines[i]).rstrip("\n")).split(":")
-                if len(row) > 2:
-                    # The character ":" occurs somewhere in the datastring
-                    if len(row[0].strip()) != 0:
-                        metadata[row[0].strip()] = ":".join(row[1:]).strip()
-                else:
-                    # Parse as normal
-                    if len(row[0].strip()) != 0:
-                        metadata[row[0].strip()] = row[1].strip()
-                        recentkey = row[0].strip()
-                    elif len(row[0].strip()) == 0:
-                        # When values continue on a new line
-                        metadata[recentkey] = (
-                            metadata[recentkey] + ' ' + row[1].strip())
-                        
+    with open(file_str, encoding='iso-8859-1') as f:
+        lines = f.readlines()
+    for line in lines[7:81]:
+        # Exclude lines with "==", websites, and with lengths < 42
+        if "==" in line or "www" in line or len(line) < 42:
+            continue
+        # Split on the first ":" (it can also occur in the value)
+        key, value = [x.strip() for x in line.split(":", 1)]
+        if key:
+            metadata[key] = value
+            recentkey = key
+        else:
+            # When values continue on a new line
+            metadata[recentkey] = metadata[recentkey] + ' ' + value
+
     return metadata
 
 
@@ -103,16 +95,14 @@ class ASADatabaseParser(SMDatabaseReader):
     Parser for extracting metadata from UNAM and CICESE
     (ASA format) records.
     """
-    ORGANIZER = []
-
     def parse(self):
         """
         Parse the time series
         """
         self.database = GroundMotionDatabase(self.id, self.name)
-        self._sort_files()
-        assert (len(self.ORGANIZER) > 0)
-        for file_dict in self.ORGANIZER:
+        organizer = self._sort_files()
+        assert (len(organizer) > 0)
+        for file_dict in organizer:
             # Metadata for all components comes from the same file
             metadata = _get_metadata_from_file(file_dict["Time-Series"]["X"])
             self.database.records.append(self.parse_metadata(metadata, file_dict))
@@ -122,8 +112,10 @@ class ASADatabaseParser(SMDatabaseReader):
     def _sort_files(self):
         """
         Searches through the directory and organise the files associated
-        with a particular recording into a dictionary.
+        with a particular recording into a dictionary. Returns the list of
+        the dictionaries.
         """
+        organizer = []
         for file_str in sorted(os.listdir(self.input_files)):
 
             file_dict = {"Time-Series": {"X": None, "Y": None, "Z": None},
@@ -138,7 +130,9 @@ class ASADatabaseParser(SMDatabaseReader):
             file_dict["Time-Series"]["Y"] = file_loc
             file_dict["Time-Series"]["Z"] = file_loc
 
-            self.ORGANIZER.append(file_dict)
+            organizer.append(file_dict)
+
+        return organizer
 
     def parse_metadata(self, metadata, file_dict):
         """
@@ -197,7 +191,7 @@ class ASADatabaseParser(SMDatabaseReader):
                   'JULIO': 7,
                   'AGOSTO': 8,
                   'SEPTIEMBRE': 9,
-                  'OCTUBURE': 10,
+                  'OCTUBRE': 10,
                   'NOVIEMBRE': 11,
                   'DICIEMBRE': 12}
 
@@ -331,6 +325,7 @@ class ASADatabaseParser(SMDatabaseReader):
                                   mechanism_type=None)
 
         # Get depths, naming is not consistent so allow for variation
+        evtdepth = None
         for i in metadata:
                 if 'PROFUNDIDAD ' in i:
                     # assume <5km = 5km
@@ -347,7 +342,7 @@ class ASADatabaseParser(SMDatabaseReader):
             get_float(metadata["COORDENADAS DEL EPICENTRO"].split(" ")[0]),
             evtdepth,
             pref_mag,
-            foc_mech)
+            focal_mechanism=foc_mech)
 
         eqk.magnitude_list = mag_list
 
@@ -475,12 +470,10 @@ class ASATimeSeriesParser(SMTimeSeriesReader):
 
         target_names = list(time_series.keys())
         for iloc, ifile in enumerate(self.input_files):
-            if not os.path.exists(ifile):
-                continue
-            else:
+            if ifile is not None:
                 time_series[target_names[iloc]][
                     "Original"] = self._parse_time_history(ifile, target_names[iloc])
-                
+
         return time_series 
 
     def _parse_time_history(self, ifile, component2parse):
@@ -498,8 +491,8 @@ class ASATimeSeriesParser(SMTimeSeriesReader):
                       'V': ['ENZ', 'V', 'V;+', '+V', 'Z', 'VERT']}
 
         # Read component names, which are given on line 107
-        o = open(ifile, "r", encoding='iso-8859-1')
-        r = o.readlines()
+        with open(ifile, "r", encoding='iso-8859-1') as f:
+            r = f.readlines()
         components = list(r[107].split())
 
         # Check if any component names are repeated

@@ -252,7 +252,7 @@ class FocalMechanism(object):
         if self.tensor is None:
             return None
         else:
-            return self.tensor.to_list() 
+            return self.tensor.tolist()
 
 
 class Earthquake(object):
@@ -333,6 +333,8 @@ class RecordDistance(object):
     :param float rcdpp:
         Direct point parameter for directivity effect centered on the site-
         and earthquake-specific average DPP used
+    :param float azimuth:
+        Epicentre to station azimuth (degrees)
     """
     def __init__(self,
                  repi=None,
@@ -342,7 +344,8 @@ class RecordDistance(object):
                  r_x=None,
                  ry0=None,
                  rvolc=None,
-                 rcdpp=None):
+                 rcdpp=None,
+                 azimuth=None):
         
         self.repi = repi
         self.rhypo = rhypo
@@ -352,6 +355,7 @@ class RecordDistance(object):
         self.ry0 = ry0
         self.rvolc = rvolc
         self.rcdpp = rcdpp
+        self.azimuth = azimuth
 
 
 # Eurocode 8 Site Class Vs30 boundaries
@@ -655,9 +659,7 @@ class GroundMotionRecord(object):
         """
         If the azimuth is missing, returns the epicentre to station azimuth
         """
-        if self.distance.azimuth:
-            return self.distance.azimuth
-        else:
+        if self.distance.azimuth is None:
             self.distance.azimuth = geodetic.azimuth(
                 self.event.longitude,
                 self.event.latitude,
@@ -701,7 +703,7 @@ class GroundMotionDatabase(ContextDB):
         self.directory = db_directory
         self.records = list(records) if records is not None else []
         self.site_ids = list(site_ids) if site_ids is not None else []
-        self.scalar_imts = ["PGA", "PGV", "PGD", "Ia", "CAV"]
+        self.scalar_imts = ["PGA", "PGV", "PGD", "IA", "CAV"]
 
     def __iter__(self):
         """
@@ -737,20 +739,19 @@ class GroundMotionDatabase(ContextDB):
         values = []
         selection_string = "IMS/H/Spectra/Response/Acceleration/"
         for record in records:
-            fle = h5py.File(record.datafile, "r")
-            if imtx in self.scalar_imts:
-                values.append(self.get_scalar(fle, imtx, component))
-            elif "SA(" in imtx:
-                spectrum = fle[selection_string + component + "/damping_05"][:]
-                periods = fle["IMS/H/Spectra/Response/Periods"][:]
-                target_period = imt.from_string(imtx).period
-                values.append(
-                    utils_imts.get_interpolated_period(
-                        target_period, periods, spectrum))
-            else:
-                raise ValueError("IMT %s is unsupported!" % imtx)
-            fle.close()
-            
+            with h5py.File(record.datafile, "r") as fle:
+                if imtx in self.scalar_imts:
+                    values.append(self.get_scalar(fle, imtx, component))
+                elif imtx.startswith("SA("):
+                    spectrum = fle[selection_string + component + "/damping_05"][:]
+                    periods = fle["IMS/H/Spectra/Response/Periods"][:]
+                    target_period = imt.from_string(imtx).period
+                    values.append(
+                        utils_imts.get_interpolated_period(
+                            target_period, periods, spectrum))
+                else:
+                    raise ValueError("IMT %s is unsupported!" % imtx)
+
         return values
 
     @staticmethod
@@ -781,11 +782,11 @@ class GroundMotionDatabase(ContextDB):
         msr = _FixedArea(ctx.length * ctx.width)
         aratio = ctx.length / ctx.width
 
-        # Avoid nodal plane issues
+        # Use the equivalent angles within the ranges accepted by OQ
         if ctx.strike == 360.0:
-            ctx.strike = 359.0
-        if ctx.rake in {-180.0, 180.0}:
-            ctx.rake = -179 if ctx.rake == -180.0 else 179
+            ctx.strike = 0.0
+        if ctx.rake == -180.0:
+            ctx.rake = 180.0
 
         # Make rupture from admitted event info
         rup = utils.make_rup(ctx.hypo_lon,

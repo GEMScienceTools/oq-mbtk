@@ -73,7 +73,7 @@ def sammon(x, n=2, display=2, inputdist='raw', maxhalves=20, maxiter=500,
 
     # Remaining initialisation
     N = X.shape[0]  # hmmm, shape[1]?
-    scale = 0.5 / xD.sum()
+    scale = 1. / xD.sum()
 
     if init == 'pca':
         [UU, DD, _] = np.linalg.svd(X)
@@ -94,7 +94,7 @@ def sammon(x, n=2, display=2, inputdist='raw', maxhalves=20, maxiter=500,
     np.fill_diagonal(yDinv, 0)
 
     xDinv[np.isnan(xDinv)] = 0
-    yDinv[np.isnan(xDinv)] = 0
+    yDinv[np.isnan(yDinv)] = 0
     xDinv[np.isinf(xDinv)] = 0
     yDinv[np.isinf(yDinv)] = 0  # Fix by replacing inf with 0 (default Matlab)
 
@@ -120,14 +120,14 @@ def sammon(x, n=2, display=2, inputdist='raw', maxhalves=20, maxiter=500,
         # Use step-halving procedure to ensure progress is made
         for j in range(maxhalves):
 
-            # s_reshape = s.reshape(2, len(s)/2).T
-            s_reshape = s.reshape(2, int(np.ceil(len(s)/2))).T
+            s_reshape = s.reshape(n, N).T
 
             y = y_old + s_reshape
             d = cdist(y, y) + np.eye(N)
             dinv = 1 / d  # Returns inf where D = 0.
             # Fix by replacing inf with 0 (default Matlab behaviour).
             dinv[np.isinf(dinv)] = 0
+            np.fill_diagonal(dinv, 0)
             delta = xD - d
             E_new = ((delta**2)*xDinv).sum()
             if E_new < E:
@@ -135,11 +135,15 @@ def sammon(x, n=2, display=2, inputdist='raw', maxhalves=20, maxiter=500,
             else:
                 s = np.dot(0.5, s)
 
-        # Bomb out if too many halving steps are required
-        if j == maxhalves:
-            tmps = 'Warning: maxhalves exceeded. '
-            tmps = 'Sammon mapping may not converge...'
-            print(tmps)
+        # Stop at the previous map if no step reduces the stress
+        else:
+            if display:
+                print('maxhalves exceeded: Optimisation terminated')
+            break
+
+        # Update the map
+        Y = y
+        yDinv = dinv
 
         # Evaluate termination criterion
         if np.abs((E - E_new) / E) < tolfun:
@@ -154,4 +158,4 @@ def sammon(x, n=2, display=2, inputdist='raw', maxhalves=20, maxiter=500,
 
     # Fiddle stress to match the original Sammon paper
     E = E * scale
-    return [y, E]
+    return [Y, E]

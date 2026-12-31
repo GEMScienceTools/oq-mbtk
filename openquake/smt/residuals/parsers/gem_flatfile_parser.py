@@ -20,12 +20,10 @@ Parse the GEM globally homogenised flatfile into SMT metadata.
 """
 import os
 import csv
-import numpy as np
 import pandas as pd
 import copy
 import pickle
 from math import sqrt
-from linecache import getline
 
 from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  GroundMotionRecord,
@@ -48,6 +46,7 @@ HDEFS = ["Geometric", "rotD00", "rotD50", "rotD100"]
 
 HEADERS = ["event_id",
            "event_time",
+           "event_trt_from_classifier",
            "ISC_ev_id",
            "ev_latitude",
            "ev_longitude",
@@ -101,30 +100,31 @@ class GEMFlatfileParser(SMDatabaseReader):
         Parse the dataset.
         """
         assert os.path.isfile(self.input_files)
-        headers = getline(self.input_files, 1).rstrip("\n").split(",")
-        for hdr in HEADERS:
-            if hdr not in headers:
-                raise ValueError("Required header %s is missing in file" % hdr)
 
         # Read in csv
-        reader = csv.DictReader(open(self.input_files, "r"), delimiter=",")
-        self.database = GroundMotionDatabase(self.id, self.name)
-        counter = 0
-        for row in reader:
-            # Build the metadata
-            record = self._parse_record(row)
-            if record:
-                # Parse the strong motion
-                record = parse_ground_motion(
-                    os.path.join(location, "records"), row, record, headers)
-                self.database.records.append(record)
-            else:
-                print("Record with sequence number %s is null/invalid"
-                      % "{:s}-{:s}".format(row["event_id"], row["station_code"]))
-            if (counter % 100) == 0:
-                print("Processed record %s - %s" % (str(counter), record.id))
-                
-            counter += 1
+        with open(self.input_files, "r", encoding="utf-8", newline='') as f:
+            reader = csv.DictReader(f, delimiter=",")
+            headers = reader.fieldnames
+            for hdr in HEADERS:
+                if hdr not in headers:
+                    raise ValueError("Required header %s is missing in file" % hdr)
+            self.database = GroundMotionDatabase(self.id, self.name)
+            counter = 0
+            for row in reader:
+                # Build the metadata
+                record = self._parse_record(row)
+                if record:
+                    # Parse the strong motion
+                    record = parse_ground_motion(
+                        os.path.join(location, "records"), row, record, headers)
+                    self.database.records.append(record)
+                else:
+                    print("Record with sequence number %s is null/invalid"
+                          % "{:s}-{:s}".format(row["event_id"], row["station_code"]))
+                if (counter % 100) == 0:
+                    print("Processed record %s - %s" % (str(counter), record.id))
+
+                counter += 1
 
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, flatfile_directory):
@@ -203,7 +203,7 @@ class GEMFlatfileParser(SMDatabaseReader):
         eq_lat = utils.latitude(metadata["ev_latitude"])
         eq_lon = utils.longitude(metadata["ev_longitude"])
         eq_depth = utils.positive_float(metadata["ev_depth_km"], "ev_depth_km")
-        if not eq_depth:
+        if eq_depth is None:
             raise ValueError(f'Depth missing for {eq_id} in admitted flatfile')
 
         # Aftershock flag 
@@ -234,7 +234,7 @@ class GEMFlatfileParser(SMDatabaseReader):
     def _parse_magnitudes(self, metadata):
         """
         An order of precedence is required and the preferred magnitude
-        will bethe highest found.
+        will be the highest found.
         """
         pref_mag = None
         mag_list = []
@@ -246,7 +246,11 @@ class GEMFlatfileParser(SMDatabaseReader):
                 if not pref_mag:
                     pref_mag = copy.deepcopy(mag)
                 mag_list.append(mag)
-                
+
+        if pref_mag is None:
+            raise ValueError(
+                f"Magnitude missing for {metadata['event_id']} in admitted flatfile")
+
         return pref_mag, mag_list
 
     def _parse_rupture_mechanism(self, metadata, eq_id, eq_name, mag):
@@ -254,9 +258,7 @@ class GEMFlatfileParser(SMDatabaseReader):
         Parse rupture mechanism.
         """
         # Get the SoF
-        sof = metadata["fm_type_code"]
-        if pd.isnull(sof):
-            sof = "U"
+        sof = metadata["fm_type_code"].strip() or "U"
 
         # Rupture geometry (each None if not provided)
         length = utils.positive_float(metadata["es_length"], "es_length")

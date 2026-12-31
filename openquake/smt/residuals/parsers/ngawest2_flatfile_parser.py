@@ -20,6 +20,7 @@ Parser for the NGAWest2 flatfile.
 """
 import pandas as pd
 import os
+import shutil
 import tempfile
 import csv
 import numpy as np
@@ -27,7 +28,6 @@ import copy
 import h5py
 import pickle
 from math import sqrt
-from linecache import getline
 
 from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  GroundMotionRecord,
@@ -45,9 +45,7 @@ from openquake.smt.residuals.parsers.base_database_parser import SMDatabaseReade
 from openquake.smt import utils
 
 
-BASE = os.path.abspath("")
-
-CONV_TO_CMS2 = 981
+CONV_TO_CMS2 = 980.665
 
 HDEFS = ["rotD50"]
 
@@ -87,6 +85,20 @@ HEADERS = ["event_id",
            "CJB_dist"]
 
 
+def _get_event_time(rec):
+    """
+    Get the event time from the YEAR, MODY and HRMN values (e.g. 312 is the
+    12th of March or 03:12). Returns None if the date is missing, and assumes
+    midnight if only the time is missing.
+    """
+    if rec.YEAR == -999 or rec.MODY == -999:
+        return None
+    month, day = divmod(int(rec.MODY), 100)
+    hour, minute = divmod(int(rec.HRMN), 100) if rec.HRMN != -999 else (0, 0)
+    return (f"{int(rec.YEAR):04d}-{month:02d}-{day:02d} "
+            f"{hour:02d}:{minute:02d}:00")
+
+
 def _parse_ngawest2(ngawest2, ngawest2_vert, Initial_ngawest2_size):    
     """
     Convert NGAWest2 flatfile into an ESM format flatfile which
@@ -117,33 +129,8 @@ def _parse_ngawest2(ngawest2, ngawest2_vert, Initial_ngawest2_size):
     for idx, rec in ngawest2.iterrows():
         
         # Event time
-        event_time_year = str(rec.YEAR)
-        event_time_month_and_day = str(rec.MODY)
-        
-        if len(event_time_month_and_day) == 3:
-            month = str('0') + str(event_time_month_and_day[0])
-            day = event_time_month_and_day[1:3]     
-        
-        if len(event_time_month_and_day) == 4:
-            month = str(event_time_month_and_day[:2])
-            day = event_time_month_and_day[2:4]
-        
-        yyyy_mm_dd = str(event_time_year) + '-' + month + '-' + day
-        
-        event_time_hr_and_min = str(rec.HRMN)
-        
-        if len(event_time_hr_and_min) == 3:
-            hour = str('0') + str(event_time_hr_and_min[0])
-            minute = event_time_hr_and_min[1:3]
-        
-        if len(event_time_hr_and_min) == 4:
-            hour = str(event_time_hr_and_min[:2])
-            minute = event_time_hr_and_min[2:4]
-            
-        hh_mm_ss = str(hour) + ':' + str(minute) + ':' + '00'
-        
-        ngawest2.loc[idx, 'event_time'] = yyyy_mm_dd + ' ' + hh_mm_ss
-    
+        ngawest2.loc[idx, 'event_time'] = _get_event_time(rec)
+
         # Reformat event id
         delimited_event_id = str(rec['Earthquake Name'])
         delimited_event_id = delimited_event_id.replace(',','')
@@ -212,7 +199,7 @@ def _parse_ngawest2(ngawest2, ngawest2_vert, Initial_ngawest2_size):
     "epi_dist":ngawest2['EpiD (km)'],
     'epi_az':ngawest2['Source to Site Azimuth (deg)'],
     "JB_dist":ngawest2['Joyner-Boore Dist. (km)'],
-    "rup_dist":ngawest2['Campbell R Dist. (km)'],
+    "rup_dist":ngawest2['ClstD (km)'],
     "Rx_dist":ngawest2['Rx'],
  
     "U_channel_code":"H1",
@@ -393,7 +380,7 @@ def _parse_ngawest2(ngawest2, ngawest2_vert, Initial_ngawest2_size):
     "W_T10_000":ngawest2_vert['T10.000S'] * CONV_TO_CMS2})
     
     # Make tmp file 
-    tmp = os.path.join(BASE, tempfile.mkdtemp(), 'tmp.csv')
+    tmp = os.path.join(tempfile.mkdtemp(), 'tmp.csv')
     
     # Export to tmp
     rfmt.to_csv(tmp, sep=';')
@@ -415,31 +402,32 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         Parse the metadata.
         """
         assert os.path.isfile(self.input_files)
-        headers = getline(self.input_files, 1).rstrip("\n").split(";")
-        for hdr in HEADERS:
-            if hdr not in headers:
-                raise ValueError("Required header %s is missing in file" % hdr)
-            
-        # Read in csv
-        reader = csv.DictReader(open(self.input_files, "r"), delimiter=";")
-        self.database = GroundMotionDatabase(self.id, self.name)
-        counter = 0
-        for row in reader:
-            # Build the metadata
-            record = self._parse_record(row)
-            if record:
-                # Parse the strong motion
-                record = self._parse_ground_motion(
-                    os.path.join(location, "records"), row, record, headers)
-                self.database.records.append(record)
-            else:
-                print("Record with sequence number %s is null/invalid"
-                      % "{:s}-{:s}".format(
-                          row["event_id"], row["station_code"]))
-            if (counter % 100) == 0:
-                print("Processed record %s - %s" % (str(counter), record.id))
 
-            counter += 1
+        # Read in csv
+        with open(self.input_files, "r", encoding="utf-8", newline='') as f:
+            reader = csv.DictReader(f, delimiter=";")
+            headers = reader.fieldnames
+            for hdr in HEADERS:
+                if hdr not in headers:
+                    raise ValueError("Required header %s is missing in file" % hdr)
+            self.database = GroundMotionDatabase(self.id, self.name)
+            counter = 0
+            for row in reader:
+                # Build the metadata
+                record = self._parse_record(row)
+                if record:
+                    # Parse the strong motion
+                    record = self._parse_ground_motion(
+                        os.path.join(location, "records"), row, record, headers)
+                    self.database.records.append(record)
+                else:
+                    print("Record with sequence number %s is null/invalid"
+                          % "{:s}-{:s}".format(
+                              row["event_id"], row["station_code"]))
+                if (counter % 100) == 0:
+                    print("Processed record %s - %s" % (str(counter), record.id))
+
+                counter += 1
 
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, ngaw2_horz,  ngaw2_vert):
@@ -482,18 +470,11 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         ngawest2 = ngawest2.drop(idx_rake).reset_index(drop=True)
         ngawest2_vert = ngawest2_vert.drop(idx_rake).reset_index(drop=True)
 
-        # Replace missing year/month/day/hour/minute, cast to string first
-        ngawest2['YEAR'] = ngawest2['YEAR'].astype(str)
-        ngawest2.loc[ngawest2['YEAR'] == '-999', 'YEAR'] = '0000'
-        ngawest2['MODY'] = ngawest2['MODY'].astype(str)
-        ngawest2.loc[ngawest2['MODY'] == '-999', 'MODY'] = '000'
-        ngawest2['HRMN'] = ngawest2['HRMN'].astype(str)
-        ngawest2.loc[ngawest2['HRMN'] == '-999', 'HRMN'] = '000'
-
         # Replace -999 with None for certain columns
         none_cols = ['Depth to Top Of Fault Rupture Model',
                      'Joyner-Boore Dist. (km)',
-                     'Campbell R Dist. (km)',
+                     'ClstD (km)',
+                     'CRjb',
                      'Rx',
                      'Ry 2',
                      "Northern CA/Southern CA - H11 Z1 (m)",
@@ -509,17 +490,19 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         ngawest2['T4.500S'] = (ngawest2['T4.400S'] + ngawest2['T4.600S']) / 2
         ngawest2_vert['T4.500S'] = (ngawest2_vert['T4.400S'] + ngawest2_vert['T4.600S']) / 2
 
-        # Get path to tmp csv containing reformatted dataframe
-        tmp = _parse_ngawest2(ngawest2, ngawest2_vert, initial_ngaw2_size)
         if os.path.exists(output_location):
             raise IOError(f"Target database directory {output_location} already exists!")
         os.mkdir(output_location)
         os.mkdir(os.path.join(output_location, "records"))
 
+        # Get path to tmp csv containing reformatted dataframe
+        tmp = _parse_ngawest2(ngawest2, ngawest2_vert, initial_ngaw2_size)
+
         # Create an instance of the parser class
         database = cls(dbid, dbname, tmp)
         print("Parsing Records ...")
         database.parse(location=output_location)
+        shutil.rmtree(os.path.dirname(tmp))
 
         # Save itself to file
         metadata_file = os.path.join(output_location, "metadatafile.pkl")
@@ -569,8 +552,8 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         eq_lat = utils.latitude(metadata["ev_latitude"])
         eq_lon = utils.longitude(metadata["ev_longitude"])
         eq_depth = utils.positive_float(metadata["ev_depth_km"], "ev_depth_km")
-        if not eq_depth:
-            raise ValueError('Depth missing an events in admitted flatfile')
+        if eq_depth is None:
+            raise ValueError(f'Depth missing for {eq_id} in admitted flatfile')
 
         # Aftershock flag
         is_aftershock = metadata['mainshock_aftershock_flag_from_db'] == 'aftershock'
@@ -757,13 +740,7 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
             # Add on the scalars
             scalar_grp = comp_grp.create_group("Scalar")
             for imt in scalars[key]:
-                if imt in ["ia"]:
-                    # In the smt convention it is "Ia" for Arias Intensity
-                    ikey = imt[0].upper() + imt[1:]
-                else:
-                    # Everything else to upper case (PGA, PGV, PGD, CAV)
-                    ikey = imt.upper()
-                dset = scalar_grp.create_dataset(ikey, (1,), dtype="f")
+                dset = scalar_grp.create_dataset(imt.upper(), (1,), dtype="f")
                 dset[:] = scalars[key][imt]
             
             # Add on the spectra
@@ -794,13 +771,7 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         for htype in HDEFS:
             hcomp_scalars = hscalar.create_group(htype)
             for imt in scalars[htype]:
-                if imt in ["ia"]:
-                    # In the smt convention it is "Ia" for Arias Intensity
-                    key = imt[0].upper() + imt[1:]
-                else:
-                    # Everything else to upper case (PGA, PGV, PGD, CAV)
-                    key = imt.upper()          
-                dset = hcomp_scalars.create_dataset(key, (1,), dtype="f")
+                dset = hcomp_scalars.create_dataset(imt.upper(), (1,), dtype="f")
                 dset[:] = scalars[htype][imt]
         
         # Spectra
@@ -818,8 +789,9 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         hspec_dset = htype_grp.create_dataset("damping_05", hvals.shape, dtype="f")
         hspec_dset[:] = hvals
         hspec_dset.attrs["Units"] = "cm/s/s"
+        fle.close()
         record.datafile = filename
-        
+
         return record
 
     def _retreive_ground_motion_from_row(self, row, header_list):

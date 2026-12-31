@@ -68,7 +68,7 @@ def _get_filename_info(filename):
     ESMD follows a specific naming convention. Return this information
     in a dictionary.
     """
-    file_info = filename.split(".") # Sometimes are consecutive dots in delimiter
+    file_info = os.path.basename(filename).split(".") # Sometimes are consecutive dots in delimiter
     return {FILE_INFO_KEY[i]: file_info[i] for i in range(len(file_info))}
 
 
@@ -112,15 +112,14 @@ class ESMDatabaseParser(SMDatabaseReader):
     """
     Parser for extracting metadata from ESM format records.
     """
-    ORGANIZER = []
     def parse(self):
         """
         Parses the record
         """
         self.database = GroundMotionDatabase(self.id, self.name)
-        self._sort_files()
-        assert (len(self.ORGANIZER) > 0)
-        for file_dict in self.ORGANIZER:
+        organizer = self._sort_files()
+        assert (len(organizer) > 0)
+        for file_dict in organizer:
             metadata = _get_xyz_metadata(file_dict)
             self.database.records.append(self.parse_metadata(metadata, file_dict))
         return self.database
@@ -128,8 +127,10 @@ class ESMDatabaseParser(SMDatabaseReader):
     def _sort_files(self):
         """
         Searches through the directory and organise the files associated
-        with a particular recording into a dictionary.
+        with a particular recording into a dictionary. Returns the list of
+        the dictionaries.
         """
+        organizer = []
         skip_files = []
         for file_str in sorted(os.listdir(self.input_files)):
             if (file_str in skip_files) or ("ds_store" in file_str.lower()) or\
@@ -181,8 +182,9 @@ class ESMDatabaseParser(SMDatabaseReader):
                         skip_files.append(os.path.split(psv_filename)[-1])
                         
                     for y_term in ["N", "1", "3"]:
-                        y_filename = fname.replace(
-                            x_term, "{:s}{:s}".format(x_term[:2], y_term))
+                        y_filename = os.path.join(
+                            self.input_files, "{:s}.{:s}{:s}.{:s}.ASC".format(
+                                code1, x_term[:2], y_term, code2))
                         if os.path.exists(y_filename):
         
                             # Get y-component time series
@@ -211,7 +213,9 @@ class ESMDatabaseParser(SMDatabaseReader):
                                     os.path.split(psv_filename)[-1])
                     
                     # Get vertical files
-                    v_filename = fname.replace(x_term, "{:s}Z".format(x_term[:2]))
+                    v_filename = os.path.join(
+                        self.input_files, "{:s}.{:s}Z.{:s}.ASC".format(
+                            code1, x_term[:2], code2))
 
                     if os.path.exists(v_filename):
                         # Get z-component time series
@@ -232,7 +236,14 @@ class ESMDatabaseParser(SMDatabaseReader):
                         if os.path.exists(psv_filename):
                             file_dict["PSV"]["Z"] = psv_filename
                             skip_files.append(os.path.split(psv_filename)[-1])
-            self.ORGANIZER.append(file_dict)
+
+            # Both of the horizontal components are required
+            if file_dict["Time-Series"]["X"] and file_dict["Time-Series"]["Y"]:
+                organizer.append(file_dict)
+            else:
+                print("Skipping %s (horizontal component missing)" % file_str)
+
+        return organizer
 
     def parse_metadata(self, metadata, file_dict):
         """
@@ -334,7 +345,7 @@ class ESMDatabaseParser(SMDatabaseReader):
             get_float(metadata["EVENT_LATITUDE_DEGREE"]),
             get_float(metadata["EVENT_DEPTH_KM"]),
             pref_mag,
-            foc_mech)
+            focal_mechanism=foc_mech)
         eqk.magnitude_list = mag_list
         
         return eqk
@@ -388,7 +399,7 @@ class ESMDatabaseParser(SMDatabaseReader):
         
         # Only an estimate of site class is provided
         elif metadata["SITE_CLASSIFICATION_EC8"]:
-            site.ec8 = metadata["SITE_CLASSIFICATION_EC8"][:-1]
+            site.ec8 = metadata["SITE_CLASSIFICATION_EC8"].rstrip("*")
             site.vs30=site.vs30_from_ec8()
             site.vs30_measured = False
         else:
@@ -437,7 +448,7 @@ class ESMDatabaseParser(SMDatabaseReader):
                 DATA_TYPE_KEYS[data_type] + metadata["UNITS"].upper()])}
         else:
             # Unknown
-            pass
+            intensity_measures = None
         component = Component(wfid,
                               metadata["STREAM"],
                               ims=intensity_measures,
@@ -466,9 +477,7 @@ class ESMTimeSeriesParser(SMTimeSeriesReader):
             }    
         target_names = list(time_series)
         for iloc, ifile in enumerate(self.input_files):
-            if not os.path.exists(ifile):
-                continue
-            else:
+            if ifile is not None:
                 time_series[target_names[iloc]][
                     "Original"] = self._parse_time_history(ifile)
         
@@ -522,7 +531,7 @@ class ESMSpectraParser(SMSpectraReader):
             }
         target_names = list(sm_record)
         for iloc, ifile in enumerate(self.input_files):
-            if not os.path.exists(ifile):
+            if ifile is None:
                 continue
             metadata = _get_metadata_from_file(ifile)
             data = np.genfromtxt(ifile, skip_header=64)

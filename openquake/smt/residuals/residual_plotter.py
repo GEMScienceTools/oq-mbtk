@@ -29,8 +29,11 @@ from scipy.stats import norm
 
 from openquake.hazardlib.imt import from_string
 from openquake.smt.utils import COLORS, MARKERS
-from openquake.smt.residuals.gmpe_residuals import Residuals, SingleStationAnalysis
+from openquake.smt.residuals.gmpe_residuals import (Residuals,
+                                                    SingleStationAnalysis,
+                                                    get_residual_units)
 from openquake.smt.residuals.residual_plotter_utils import (
+                                                    _get_residual_label,
                                                     _get_residuals_density_distribution,
                                                     residuals_with_magnitude,
                                                     residuals_with_vs30,
@@ -42,25 +45,14 @@ from openquake.smt.residuals.residual_plotter_utils import (
 ### General Utils
 def manage_imts(residuals):
     """
-    Removes the non-acceleration IMTs from the imts attribute of the residuals
-    object and create an array of the remaining IMTs. This is a utility function
-    used for plotting of GMM ranking metrics vs period.
+    Get a dataframe of the PGA and SA IMTs of the residuals object sorted by
+    period (the other IMTs cannot be plotted versus period).
     """
-    # Preserve original residuals.imts
-    preserve_imts = deepcopy(residuals.imts)
-
-    # Remove IMTs if they are not PGA or (non-average) SA
-    idx_to_drop = []
-    for imt_idx, imt in enumerate(preserve_imts):
-        if imt != 'PGA' and 'SA' not in imt or imt == "AvgSA":
-            idx_to_drop.append(imt_idx)
-    residuals.imts = pd.Series(preserve_imts).drop(idx_to_drop).values
-
-    # Get ordinals for original IMTs
     x_with_imt = pd.DataFrame(
-    [(from_string(imt).period, imt) for imt in preserve_imts], columns=['imt_float', 'imt_str']
-    )
-    return residuals, x_with_imt
+        [(from_string(imt).period, imt) for imt in residuals.imts
+         if imt == 'PGA' or imt.startswith('SA(')],
+        columns=['imt_float', 'imt_str'])
+    return x_with_imt.sort_values('imt_float', ignore_index=True)
 
 
 def get_sigma_label(res_type):
@@ -298,7 +290,9 @@ class ResidualHistogramPlot(BaseResidualPlot):
     def draw(self, ax, res_data, res_type):
         bin_width = self.bin_width
         x, y = res_data['x'], res_data['y']
-        ax.bar(x, y, width=0.95 * bin_width, color="LightSteelBlue", edgecolor="k")
+        # x is the lower edge of each bin
+        ax.bar(x + bin_width / 2, y, width=0.95 * bin_width, color="LightSteelBlue",
+               edgecolor="k")
 
 
 class ResidualPlot(ResidualHistogramPlot):
@@ -317,21 +311,23 @@ class ResidualPlot(ResidualHistogramPlot):
         stddev = res_data["stddev"]
         x = res_data['x']
         xdata = np.arange(x[0], x[-1] + self.bin_width + 0.01, 0.01)
-        xdata_norm_pdf = np.arange(-3,3,0.01)
         ax.plot(xdata,
                 norm.pdf(xdata, mean, stddev),
                 linestyle='-',
                 color="LightSlateGrey",
                 linewidth=2.0,
                 label='Empirical')
-        ax.plot(xdata_norm_pdf,
-                norm.pdf(xdata_norm_pdf, 0.0, 1.0),
-                linestyle='-',
-                color='k',
-                linewidth=2.0, 
-                label='Standard. Norm. Dist.')
+        # Only normalised residuals are comparable to the standard normal
+        if self.residuals.normalise:
+            xdata_norm_pdf = np.arange(-3,3,0.01)
+            ax.plot(xdata_norm_pdf,
+                    norm.pdf(xdata_norm_pdf, 0.0, 1.0),
+                    linestyle='-',
+                    color='k',
+                    linewidth=2.0,
+                    label='Standard. Norm. Dist.')
         ax.legend(loc='best', fontsize='xx-small')
-        x_limit = max(abs(x))
+        x_limit = max(abs(x[0]), abs(x[-1] + self.bin_width))
         ax.set_xlim(x_limit*-1,x_limit)
 
     def get_axis_title(self, res_data, res_type):
@@ -516,13 +512,13 @@ def plot_llh_with_period(residuals, filename):
         raise ValueError('Cannot plot w.r.t. period (only 1 IMT).')
                 
     # Manage IMTs
-    residuals, x_llh = manage_imts(residuals)
+    x_llh = manage_imts(residuals)
 
     # Plot LLH values w.r.t. period
-    llh_with_imt = pd.DataFrame(residuals.llh).drop('all')
+    llh_with_imt = pd.DataFrame(residuals.llh).loc[x_llh.imt_str]
     fig_llh, ax_llh = plt.subplots(figsize=(10, 8))
     for i, gmpe in enumerate(residuals.gmpe_list):
-        color = COLORS[i]
+        color = COLORS[i % len(COLORS)]
         y_llh = np.array(llh_with_imt[gmpe])
         ax_llh.scatter(x_llh.imt_float, y_llh, color=color)
         tmp = get_gmpe_label(residuals.gmpe_list[gmpe])
@@ -551,15 +547,14 @@ def plot_edr_with_period(residuals, filename):
         raise ValueError('Cannot plot w.r.t. period (only 1 IMT).')
     
     # Manage IMTs
-    residuals, x_with_imt = manage_imts(residuals)
+    x_with_imt = manage_imts(residuals)
 
     # Plot EDR w.r.t. period
-    EDR_with_imt = {}
     fig_EDR, ax_EDR = plt.subplots(figsize=(10, 8))
     for i, gmpe in enumerate(residuals.gmpe_list):
-        color = COLORS[i]
+        color = COLORS[i % len(COLORS)]
         EDR_with_imt = pd.DataFrame(residuals.edr_values_wrt_imt[gmpe])
-        y_EDR = EDR_with_imt.EDR
+        y_EDR = EDR_with_imt.EDR.loc[x_with_imt.imt_str]
         tmp = get_gmpe_label(residuals.gmpe_list[gmpe])
         ax_EDR.scatter(x_with_imt.imt_float, y_EDR, color=color)
         ax_EDR.plot(x_with_imt.imt_float, y_EDR, color=color, label=tmp)
@@ -569,17 +564,16 @@ def plot_edr_with_period(residuals, filename):
     ax_EDR.legend(loc='center left', bbox_to_anchor=(1.02, 0.5),
                   ncol=1, fontsize=12, borderaxespad=0.)
     ax_EDR.grid()
-    parts = filename.split(".")
-    plt.savefig(parts[0] + "_value." + parts[1], bbox_inches='tight')
+    base, ext = os.path.splitext(filename)
+    plt.savefig(base + "_value" + ext, bbox_inches='tight')
     plt.close()
 
     # Plot median pred. correction factor w.r.t. period
-    kappa_with_imt = {}
     fig_kappa, ax_kappa = plt.subplots(figsize=(10, 8))
     for i, gmpe in enumerate(residuals.gmpe_list):
-        color = COLORS[i]
+        color = COLORS[i % len(COLORS)]
         kappa_with_imt = pd.DataFrame(residuals.edr_values_wrt_imt[gmpe])
-        y_kappa = kappa_with_imt["sqrt Kappa"]
+        y_kappa = kappa_with_imt["sqrt Kappa"].loc[x_with_imt.imt_str]
         tmp = get_gmpe_label(residuals.gmpe_list[gmpe])
         ax_kappa.scatter(x_with_imt.imt_float, y_kappa, color=color)
         ax_kappa.plot(x_with_imt.imt_float, y_kappa, color=color, label=tmp)
@@ -589,16 +583,15 @@ def plot_edr_with_period(residuals, filename):
     ax_kappa.legend(loc='center left', bbox_to_anchor=(1.02, 0.5),
                     ncol=1, fontsize=12, borderaxespad=0.)
     ax_kappa.grid()
-    plt.savefig(parts[0] + "_kappa." + parts[1], bbox_inches='tight')
+    plt.savefig(base + "_kappa" + ext, bbox_inches='tight')
     plt.close()
 
     # Plot MDE w.r.t. period
-    MDE_with_imt = {}
     fig_MDE, ax_MDE = plt.subplots(figsize=(10, 8))
     for i, gmpe in enumerate(residuals.gmpe_list):
-        color = COLORS[i]
+        color = COLORS[i % len(COLORS)]
         MDE_with_imt = pd.DataFrame(residuals.edr_values_wrt_imt[gmpe])
-        y_MDE = MDE_with_imt["MDE Norm"]
+        y_MDE = MDE_with_imt["MDE Norm"].loc[x_with_imt.imt_str]
         tmp = get_gmpe_label(residuals.gmpe_list[gmpe])
         ax_MDE.scatter(x_with_imt.imt_float, y_MDE, color=color)
         ax_MDE.plot(x_with_imt.imt_float, y_MDE, color=color, label=tmp)
@@ -608,7 +601,7 @@ def plot_edr_with_period(residuals, filename):
     ax_MDE.legend(loc='center left', bbox_to_anchor=(1.02, 0.5),
                   ncol=1, fontsize=12, borderaxespad=0.)
     ax_MDE.grid()
-    plt.savefig(parts[0] + "_MDE." + parts[1], bbox_inches='tight')
+    plt.savefig(base + "_MDE" + ext, bbox_inches='tight')
     plt.close()
 
 
@@ -626,15 +619,14 @@ def plot_sto_with_period(residuals, filename):
         raise ValueError('Cannot plot w.r.t. period (only 1 IMT).')
     
     # Manage IMTs
-    residuals, x_with_imt = manage_imts(residuals)
+    x_with_imt = manage_imts(residuals)
     
     # Plot stochastic area w.r.t. period
-    sto_with_imt = {}
     fig_sto, ax_sto = plt.subplots(figsize=(10, 8))
     for i, gmpe in enumerate(residuals.gmpe_list):
-        color = COLORS[i]
+        color = COLORS[i % len(COLORS)]
         sto_with_imt = pd.Series(residuals.stoch_areas_wrt_imt[gmpe])
-        y_sto = sto_with_imt.values
+        y_sto = sto_with_imt.loc[x_with_imt.imt_str]
         tmp = get_gmpe_label(residuals.gmpe_list[gmpe])
         ax_sto.scatter(x_with_imt.imt_float, y_sto, color=color)
         ax_sto.plot(x_with_imt.imt_float, y_sto, color=color, label=tmp)
@@ -684,8 +676,8 @@ def llh_weights(residuals, filename=None):
     llh_weights = pd.DataFrame(residuals.llh_weights)
     llh_weights = llh_weights.T  # GMMs as cols, IMTs as index
 
-    # Get weight per GMM averaged over the IMTs
-    llh_weights.loc['Avg over imts'] = llh_weights.mean(axis=0)
+    # Get weight per GMM averaged over the IMTs ("all" is all IMTs pooled together)
+    llh_weights.loc['Avg over imts'] = llh_weights.drop('all').mean(axis=0)
     llh_weights.columns = llh_weights.columns + ' LLH-based weight'
     assert np.abs(llh_weights.loc['Avg over imts'].sum() - 1.0) < 1E-09
 
@@ -826,12 +818,13 @@ def _set_residuals_means_and_stds_plots(residuals, res_dists, imts_to_plot):
     # Create figure
     fig, ax = plt.subplots(nrows=3, ncols=2, figsize=(14, 14)) 
 
-    # Plot mean of zero and sigma of 1 for standard normal dist
+    # Plot mean of zero and (if normalised residuals) sigma of 1 for standard normal dist
     for ax_idx in range(0, 3):
         ax[ax_idx, 0].plot(imts_to_plot.imt_float, np.zeros(len(imts_to_plot)),
                           color = 'k', linestyle = '--')
-        ax[ax_idx, 1].plot(imts_to_plot.imt_float, np.ones(len(imts_to_plot)),
-                          color = 'k', linestyle = '--')
+        if residuals.normalise:
+            ax[ax_idx, 1].plot(imts_to_plot.imt_float, np.ones(len(imts_to_plot)),
+                              color = 'k', linestyle = '--')
     
     # Compute some ylims and set some axis labels
     all_means = np.concatenate([res_dists[0].loc['Mean'].values,
@@ -841,18 +834,23 @@ def _set_residuals_means_and_stds_plots(residuals, res_dists, imts_to_plot):
                                  res_dists[1].loc['Std Dev'].values,
                                  res_dists[2].loc['Std Dev'].values])
     mean_bound = np.max([np.abs(np.nanmin(all_means)), np.abs(np.nanmax(all_means))])
-    sig_dev = np.nanmax(np.abs(all_sigmas - 1))
+    if residuals.normalise:
+        sig_dev = np.nanmax(np.abs(all_sigmas - 1))
+        sig_lims = (1 - sig_dev - 0.1, 1 + sig_dev + 0.1) # Centre on 1
+    else:
+        sig_lims = (0, np.nanmax(all_sigmas) + 0.1)
     for ax_index in range(0, 3):
         ax[ax_index, 0].set_ylim(-mean_bound - 0.5, mean_bound + 0.5)
-        ax[ax_index, 1].set_ylim(1 - sig_dev - 0.1, 1 + sig_dev + 0.1)
+        ax[ax_index, 1].set_ylim(*sig_lims)
         ax[ax_index, 0].set_xlabel('Period (s)', fontsize=12)
         ax[ax_index, 1].set_xlabel('Period (s)', fontsize=12)
     for ax_index in range(0, 2):
         ax[2, ax_index].set_ylabel('Within-Event', fontsize=12)
         ax[1, ax_index].set_ylabel('Between-Event', fontsize=12)
         ax[0, ax_index].set_ylabel('Total', fontsize=12)
-    ax[0, 0].set_title('Mean of GMPE Residuals', fontsize=12)
-    ax[0, 1].set_title('Std Dev of GMPE Residuals', fontsize=12)
+    units = get_residual_units(residuals.normalise)
+    ax[0, 0].set_title(f'Mean of GMPE Residuals ({units})', fontsize=12)
+    ax[0, 1].set_title(f'Std Dev of GMPE Residuals ({units})', fontsize=12)
 
     return fig, ax
 
@@ -905,17 +903,18 @@ def plot_residual_means_and_stds(
 def plot_residual_means_and_stds_with_period(residuals, filename):
     """
     Create a simple plot of means and standard deviations of each
-    GMPE (y-axis) versus period (x-axis).
+    GMPE (y-axis) versus period (x-axis). The titles state if the
+    residuals are normalised by the GMPE sigma or in ln units.
     """
     # Check enough IMTs to plot w.r.t. period
     if len(residuals.imts) == 1:
         raise ValueError('Cannot plot w.r.t. period (only 1 IMT).')
         
     # Manage IMTs
-    residuals, imts_to_plot = manage_imts(residuals)
+    imts_to_plot = manage_imts(residuals)
             
     # Get distributions of residuals per gmm and imt 
-    res_dists = _get_residual_means_and_stds(residuals)
+    res_dists = _get_residual_means_and_stds(residuals, imts_to_plot.imt_str)
 
     # Set plots
     fig, ax = _set_residuals_means_and_stds_plots(residuals, res_dists, imts_to_plot)
@@ -957,7 +956,8 @@ def plot_residual_means_and_stds_with_period(residuals, filename):
 def residual_means_and_stds_table(residuals, filename):
     """
     Create a table of mean and standard deviation for total,
-    inter-event and intra-event residual distributions.
+    inter-event and intra-event residual distributions (the
+    first cell states the units of the residuals).
     """
     # Retrieve mean and stddev for each 
     stats = {}
@@ -987,6 +987,8 @@ def residual_means_and_stds_table(residuals, filename):
     combined_df.index = ['Total Mean', 'Total Std Dev',
                          'Inter-Event Mean', 'Inter-Event Std Dev',
                          'Intra-Event Mean', 'Intra-Event Std Dev']
+    units = get_residual_units(residuals.normalise)
+    combined_df.columns.names = [f'Residuals ({units})', None]
     
     combined_df.to_csv(filename, sep=',')
 
@@ -1056,7 +1058,7 @@ class ResidualWithSite(ResidualPlot):
 
         ylim = np.ceil(np.max(np.fabs(yvals))) + 1.0
         ax.set_ylim(-ylim, ylim)
-        ax.set_ylabel("%s" % sigma_label, fontsize=12)
+        ax.set_ylabel(_get_residual_label(self.residuals, self.imt), fontsize=12)
         ax.grid()
 
     def _get_site_data(self):
@@ -1071,20 +1073,16 @@ class ResidualWithSite(ResidualPlot):
             n_events = resid.site_analysis[self.gmpe][self.imt]["events"]
             
             total_res = resid.site_analysis[self.gmpe][self.imt]["Total"]
-            total_exp = resid.site_analysis[self.gmpe][self.imt]["Expected total"]
-            
-            data[site_id]["Total"] = np.array(total_res) / np.array(total_exp)
+            data[site_id]["Total"] = np.array(total_res)
             
             if "Intra event" in resid.site_analysis[self.gmpe][self.imt].keys():
                 
                 inter_res = resid.site_analysis[self.gmpe][self.imt]["Inter event"] 
                 intra_res = resid.site_analysis[self.gmpe][self.imt]["Intra event"] 
-                inter_exp = resid.site_analysis[self.gmpe][self.imt]["Expected inter"]
-                intra_exp = resid.site_analysis[self.gmpe][self.imt]["Expected intra"]
 
-                keep = pd.notnull(inter_res) # Dropping NaN idxs will realign with exp
-                data[site_id]["Inter event"] = np.array(inter_res)[keep] / np.array(inter_exp)
-                data[site_id]["Intra event"] = np.array(intra_res) / np.array(intra_exp)
+                keep = pd.notnull(inter_res) # Dropping NaN idxs will realign with total
+                data[site_id]["Inter event"] = np.array(inter_res)[keep]
+                data[site_id]["Intra event"] = np.array(intra_res)
             
             data[site_id]["ID"] = list(self.residuals.site_ids)[iloc]
             data[site_id]["N"] = n_events
@@ -1181,7 +1179,8 @@ class IntraEventResidualWithSite(ResidualPlot):
         ylim = np.ceil(np.max(np.fabs(deltaW_es))) + 1.0
         ax.set_ylim(-ylim, ylim)
         ax.grid()
-        ax.set_ylabel(r'$\delta W_{es}$ (%s)' % self.imt, fontsize=12)
+        units = get_residual_units(self.residuals.normalise)
+        ax.set_ylabel(r'$\delta W_{es}$ (%s, %s)' % (self.imt, units), fontsize=12)
 
         phi = np.std(deltaW_es, ddof=1)
         nxv = np.ones(len(xvals))
@@ -1213,7 +1212,7 @@ class IntraEventResidualWithSite(ResidualPlot):
         
         ax.plot(
             xmean, mean_deltaS2S * nxm,
-            "k-", linewidth=2, label=r'Mean $\phi_{S2S}$'
+            "k-", linewidth=2, label=r'Mean $\delta S2S_S$'
             )
         
         ax.set_xlim(0, len(self.residuals.site_ids))
@@ -1223,7 +1222,7 @@ class IntraEventResidualWithSite(ResidualPlot):
         ylim = np.ceil(np.max(np.fabs(deltaS2S_s))) + 1.0
         ax.set_ylim(-ylim, ylim)
         ax.grid()
-        ax.set_ylabel(r'$\delta S2S_S$ (%s)' % self.imt, fontsize=12)
+        ax.set_ylabel(r'$\delta S2S_S$ (%s, %s)' % (self.imt, units), fontsize=12)
         
         title_string = r'%s - %s ($\phi_{S2S}$ = %8.5f)' % (str(
             self.residuals.gmpe_list[self.gmpe]).split('(')[0].replace(
@@ -1246,7 +1245,8 @@ class IntraEventResidualWithSite(ResidualPlot):
         ylim = np.ceil(np.max(np.fabs(deltaWS_es))) + 1.0
         ax.set_ylim(-ylim, ylim)
         ax.grid()
-        ax.set_ylabel(r'$\delta WS_{es} = \delta W_{es} - \delta S2S_S$', fontsize=12)
+        ax.set_ylabel(r'$\delta WS_{es} = \delta W_{es} - \delta S2S_S$' +
+                      '\n(%s, %s)' % (self.imt, units), fontsize=12)
         
         title_string = r'%s - %s ($\phi_{SS}$ = %8.5f)' % (str(
             self.residuals.gmpe_list[self.gmpe]).split('(')[0].replace(

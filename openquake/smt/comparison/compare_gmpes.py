@@ -88,7 +88,7 @@ class Configurations(object):
             lt_labels = ast.literal_eval(config_file["custom_plotting"]["custom_lt_labels"])
             for lt in lt_labels:
                 if lt not in self.lt_mapping:
-                    raise ValueError("custom_lt_labels must be a dict with keys such as 'lt_gmc_1'"
+                    raise ValueError("custom_lt_labels must be a dict with keys such as 'lt_gmc_1' "
                                      "(going up to 'lt_gmc_4' if desired) with the value for each " \
                                      "key being a string representing the corresponding logic tree in "
                                      "the outputted plots.")
@@ -139,7 +139,7 @@ class Configurations(object):
         "z1pt0": -999, # Compute param using each GMM's vs30 to z1pt0
         "z2pt5": -999, # Compute param using each GMM's vs30 to z2pt5
         "z1pt4": -999, # Compute param using each GMM's vs30 to z1pt4
-        "up_or_down_dip": 1, # Assume site is up-dip
+        "up_or_down_dip": 1, # Assume site is down-dip (hanging wall)
         "volc_back_arc": False, # Asssume site is not in back-arc
         "eshm20_region": 0} # Assume default region for ESHM version of K20 GMM
 
@@ -334,8 +334,8 @@ class Configurations(object):
         if "plot_lt_only" in xml_dic:
             plot_lt_only = xml_dic['plot_lt_only']
             if plot_lt_only not in [True, False]:
-                raise ValueError(f"Plotting of individual GMMs from GMC"
-                                 f"XML can only be set to true or false")
+                raise ValueError("Plotting of individual GMMs from GMC "
+                                 "XML can only be set to true or false")
             if plot_lt_only is True:
                 add = "_plot_lt_only"
 
@@ -383,9 +383,10 @@ class Configurations(object):
         # Get eucl params
         eucl_params = config_file['euclidean_analysis']
 
-        # Make array of magnitudes
+        # Make array of magnitudes (always includes the largest one)
         mags = np.array([m[0] for m in eucl_params['mags_depths']])
-        mags_eucl = np.arange(mags.min(), mags.max(), eucl_params['mag_spacing'])
+        mags_eucl = np.append(np.arange(
+            mags.min(), mags.max() - 1e-6, eucl_params['mag_spacing']), mags.max())
 
         # Get depths per mag value
         depth_per_mag = pd.DataFrame(eucl_params['mags_depths'], columns=['mag','depth'])
