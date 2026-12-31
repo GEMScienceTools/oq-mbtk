@@ -157,7 +157,8 @@ def get_scatter_data(residuals, gmpe, imt, var, distance_type=None):
     """
     plot_data = {}
     
-    mean_res_df, sigma_res_df = bin_res_wrt_var(residuals, gmpe, imt, var)
+    mean_res_df, sigma_res_df = bin_res_wrt_var(
+        residuals, gmpe, imt, var, distance_type)
     
     data = residuals.residuals[gmpe][imt]
     for res_type in data.keys():
@@ -247,13 +248,15 @@ def residuals_with_vs30(residuals, gmpe, imt):
     return get_scatter_data(residuals, gmpe, imt, "vs30")
 
 
-def residuals_with_distance(residuals, gmpe, imt, distance_type="rjb"):
+def residuals_with_distance(residuals, gmpe, imt, distance_type="rrup"):
     """
     Returns the residuals of the given gmpe and imt vs. distance.
 
     :param residuals: instance of :class: openquake.smt.gmpe_residuals.Residuals
     :param gmpe: (string) the gmpe/gsim
     :param imt: (string) the intensity measure type
+    :param distance_type: (string) the distance type of the scatter points
+    and of the bins of the mean residuals (it defaults to 'rrup')
 
     :return: a dict mapping each residual type (e.g. 'Intra event') to
     a dict with (at least) the mandatory keys 'x', 'y', 'xlabel', 'ylabel'
@@ -453,13 +456,15 @@ def get_res_df(var_type, residuals, gmpe, imt, distance_type):
     return pd.concat(store).sort_values(by="vals")
 
 
-def bin_res_wrt_var(residuals, gmpe, imt, var_type, distance_type='repi'):
+def bin_res_wrt_var(residuals, gmpe, imt, var_type, distance_type=None):
     """
     Compute mean total, inter-event and inter-event residual within bins
     for a given explanatory variable. These binned residuals are plotted
     within the scatter plots of residuals (y-axis) w.r.t. the given
     explanatory var (x-axis).
     :param var_type: Specifies variable which residuals are plotted against
+    :param distance_type: Specifies distance type which residuals are plotted
+        against (only required if var_type is 'distance')
     """
     # Get residuals and the variable (per record) in a dataframe
     df = get_res_df(var_type, residuals, gmpe, imt, distance_type)

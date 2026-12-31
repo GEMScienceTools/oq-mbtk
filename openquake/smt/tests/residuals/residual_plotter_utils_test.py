@@ -35,6 +35,7 @@ from openquake.smt.residuals.residual_plotter_utils import (
                                                     residuals_with_magnitude,
                                                     residuals_with_vs30,
                                                     residuals_with_distance,
+                                                    get_binning_params,
                                                     _nanlinregress)
 
 
@@ -88,6 +89,22 @@ class ResidualsTestCase(unittest.TestCase):
     def _scatter_data_check(self, residuals, gsim, imt, plot_data):
         for res_type, res_data in plot_data.items():
             assert len(residuals.residuals[gsim][imt][res_type]) == len(res_data['x'])
+
+    def _binned_means_check(self, plot_data):
+        """
+        Check that the binned means are for the distance type of the x-axis.
+        """
+        for res_data in plot_data.values():
+            x, y = res_data['x'], np.asarray(res_data['y'])
+            bounds, midpoints = get_binning_params("distance", x)
+            expected = []
+            for idx, (lower, upper) in bounds.items():
+                in_bin = (x >= lower) & (
+                    x <= upper if idx == max(bounds) else x < upper)
+                expected.append(y[in_bin].mean() if in_bin.any() else np.nan)
+            np.testing.assert_allclose(
+                res_data['bin_midpoints'], list(midpoints.values()))
+            np.testing.assert_allclose(res_data['mean_res'], expected)
 
     def test_residual_density_distribution(self):
         """
@@ -147,7 +164,8 @@ class ResidualsTestCase(unittest.TestCase):
     def test_residuals_vs_distance(self):
         """
         Tests basic execution of Resiuals vs distances plot
-        data - does not test correctness of values.
+        data, and that the residuals are binned with respect
+        to the distance type which is plotted.
         """
         residuals = res.Residuals(self.gsims, self.imts)
         residuals.compute_residuals(self.database, component="Geometric")
@@ -162,6 +180,14 @@ class ResidualsTestCase(unittest.TestCase):
 
                     # Assert histogram data is ok
                     self._scatter_data_check(residuals, gsim, imt, data1)
+
+                    # Assert binned means are ok
+                    self._binned_means_check(data1)
+
+                # Rrup is used if no distance type is given
+                default = residuals_with_distance(residuals, gsim, imt)
+                self._plot_data_check(
+                    default, "rrup (km)", "Z (%s)" % imt, additional_keys)
 
     def test_nanlinregress(self):
         self._assert_linreg([1, 2], [3.5, -4], [1, 2], [3.5, -4])

@@ -421,7 +421,7 @@ class ResidualWithDistance(ResidualScatterPlot):
                  imt,
                  filename,
                  plot_type='linear',
-                 distance_type="rjb",
+                 distance_type="rrup",
                  **kwargs):
         """
         Initializes a ResidualWithDistance object.
@@ -431,7 +431,7 @@ class ResidualWithDistance(ResidualScatterPlot):
         default.
 
         :param distance_type: string denoting the distance type to be
-            used - it defaults to 'rjb'
+            used - it defaults to 'rrup'
         """
         self.distance_type = distance_type
         super(ResidualWithDistance, self).__init__(residuals, gmpe, imt,
