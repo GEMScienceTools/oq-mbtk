@@ -164,13 +164,10 @@ def konnoOhmachiSmoothing(spectra, frequencies, bandwidth=40, count=1,
                           normalize=False):
     """
     Smoothes a matrix containing one spectra per row with the Konno-Ohmachi
-    smoothing window. The algorithm itself is taken from the Obspy
-    implementation by Lion Krischer.
-
-    NOTE: This was modified by GEM in December 2026. The windows are the columns
-    of the smoothing matrix, whereas they are the rows in Obspy. This gives the
-    same results if normalize is False (the matrix is symmetric), but the rows
-    give incorrect results if normalize is True.
+    smoothing window. This is based on the Obspy implementation by Lion Krischer
+    (github.com/obspy/obspy) and was modified by GEM in December 2026 as follows:
+        - Use the windows as the columns of the smoothing matrix, so that they
+          are applied correctly if normalize is True
 
     All spectra need to have frequency bins corresponding to the same
     frequencies.
