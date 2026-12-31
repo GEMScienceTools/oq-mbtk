@@ -48,6 +48,17 @@ def sammon(x, n=2, display=2, inputdist='raw', maxhalves=20, maxiter=500,
 
     Copyright   : (c) Dr Gavin C. Cawley, November 2007.
 
+    Modified    : This file was modified by GEM in March 2023 and December
+                  2026. It is based on the June 2015 version of sammon.py
+                  (github.com/tompollard/sammon, commit 2c0298e1), which was
+                  reverted in that repository in 2019. The changes are:
+                  - Update the map at each iteration (each iteration of the
+                    2015 version restarted from the initial map)
+                  - Stop at the previous map if no step reduces the stress
+                  - Permit maps which are not two-dimensional
+                  - Scale the stress as in [1] (the original gives half of it)
+                  - Fix the check for nans in the inverse distances of the map
+
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
     the Free Software Foundation; either version 2 of the License, or
@@ -137,8 +148,10 @@ def sammon(x, n=2, display=2, inputdist='raw', maxhalves=20, maxiter=500,
 
         # Stop at the previous map if no step reduces the stress
         else:
-            if display:
-                print('maxhalves exceeded: Optimisation terminated')
+            if not np.isfinite(E_new):
+                print('Warning: Non-finite step, stopped at the previous map')
+            elif display:
+                print('No step reduces the stress: Optimisation terminated')
             break
 
         # Update the map

@@ -111,6 +111,22 @@ TARGET_ZMATRIX = { # Expected linkage distances and cluster sizes per percentile
 }
 
 
+def get_stress(x, y):
+    """
+    Get the Sammon stress of the map y of the data x.
+    """
+    dists = pdist(x)
+    return np.sum((dists - pdist(y)) ** 2 / dists) / np.sum(dists)
+
+
+def get_pca_stress(x):
+    """
+    Get the Sammon stress of the PCA which the Sammon map of x starts from.
+    """
+    u, s, _ = np.linalg.svd(x, full_matrices=False)
+    return get_stress(x, u[:, :2] * s[:2])
+
+
 class ComparisonTestCase(unittest.TestCase):
     """
     Core test case for the comparison module.
@@ -330,26 +346,28 @@ class ComparisonTestCase(unittest.TestCase):
             # Check Sammons computing correct number of IMTs
             self.assertEqual(list(coo_per_imt.keys()), [imt for imt in TARGET_IMTS])
             
-            # Check for each IMT we have correct number of values
             for imt in config.imt_list:
+                # Check for each IMT we have correct number of values
                 self.assertEqual(len(coo_per_imt[imt]), TARGET_EUCL)
+
+                # Check the map is an improvement on the PCA it starts from
+                data = np.vstack([mtxs[imt][:2], # Only the LT is plotted for gmc2
+                                  mtxs[f"{imt}_lt_gmc_1"],
+                                  mtxs[f"{imt}_lt_gmc_2"]])
+                self.assertLess(
+                    get_stress(data, coo_per_imt[imt]), get_pca_stress(data))
 
     def test_sammon_stress(self):
         """
         Check the Sammon map has a lower stress than the PCA it starts from,
         and that the returned stress is that of the returned map.
         """
-        def get_stress(x, y):
-            dists = pdist(x)
-            return np.sum((dists - pdist(y)) ** 2 / dists) / np.sum(dists)
-
         rng = np.random.default_rng(0)
         for _ in range(5):
             x = rng.normal(size=(12, 6))
-            u, s, _ = np.linalg.svd(x)
             y, stress = sammon(x, display=0)
             self.assertAlmostEqual(stress, get_stress(x, y))
-            self.assertLess(stress, 0.7 * get_stress(x, u[:, :2] * s[:2]))
+            self.assertLess(stress, 0.7 * get_pca_stress(x))
 
     def test_logic_tree_spectra_missing_periods(self):
         """

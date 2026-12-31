@@ -127,7 +127,8 @@ def konnoOhmachiSmoothingWindow(frequencies, center_frequency, bandwidth=40.0,
 def calculateSmoothingMatrix(frequencies, bandwidth=40.0, normalize=False):
     """
     Calculates a len(frequencies) x len(frequencies) matrix with the Konno &
-    Ohmachi window for each frequency as the center frequency.
+    Ohmachi window for each frequency as the center frequency (one window per
+    column).
 
     Any spectrum with the same frequency bins as this matrix can later be
     smoothed by a simple matrix multiplication with this matrix:
@@ -163,8 +164,13 @@ def konnoOhmachiSmoothing(spectra, frequencies, bandwidth=40, count=1,
                           normalize=False):
     """
     Smoothes a matrix containing one spectra per row with the Konno-Ohmachi
-    smoothing window. The algorithm itself is taken directly from the Obspy
+    smoothing window. The algorithm itself is taken from the Obspy
     implementation by Lion Krischer.
+
+    NOTE: This was modified by GEM in December 2026. The windows are the columns
+    of the smoothing matrix, whereas they are the rows in Obspy. This gives the
+    same results if normalize is False (the matrix is symmetric), but the rows
+    give incorrect results if normalize is True.
 
     All spectra need to have frequency bins corresponding to the same
     frequencies.
