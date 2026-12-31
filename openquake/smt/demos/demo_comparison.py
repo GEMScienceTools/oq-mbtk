@@ -57,7 +57,7 @@ def main(input_toml=INPUT, out_dir=OUT):
         shutil.rmtree(out_dir)
     os.makedirs(out_dir)
 
-    # Parse flatfile into metadata
+    # Generate the GMM comparison plots
     att_curves, spectra = run_comparison(input_toml, out_dir)
 
     # Reformat the att_curves dictionary into a csv

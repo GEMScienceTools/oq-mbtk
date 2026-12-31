@@ -1,5 +1,6 @@
 import os
 import unittest
+import numpy as np
 
 from openquake.smt.residuals.parsers.asa_database_parser import ASADatabaseParser, ASATimeSeriesParser
 from openquake.hazardlib import valid
@@ -77,6 +78,14 @@ class ASADatabaseParserTest(unittest.TestCase):
             parsed_morphology, ['ARENA - LIMO - ARCILLA  ',
                                 'Rocas graniticas no diferenciadas'])
         
+    def test_time_series_units(self):
+        # The PGA must have the same units as the acceleration
+        files = self.database.records[0].time_series_files
+        for units in ["cm/s/s", "g"]:
+            ts = ASATimeSeriesParser(files, units=units).parse_record()["X"]["Original"]
+            self.assertEqual(ts["Units"], "cm/s/s")
+            self.assertEqual(ts["PGA"], np.max(np.abs(ts["Acceleration"])))
+
     def test_time_series_parsing(self):
         for idx_rec, rec in enumerate(self.database.records):
             ts = ASATimeSeriesParser(rec.time_series_files).parse_record()

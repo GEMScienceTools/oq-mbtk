@@ -24,10 +24,13 @@ import shutil
 import tempfile
 import unittest
 import pickle
+import numpy as np
+import matplotlib.pyplot as plt
 
 from openquake.smt.residuals.parsers.esm_url_flatfile_parser import ESMFlatfileParserURL
 import openquake.smt.residuals.gmpe_residuals as res
 from openquake.smt.residuals.sm_database_visualiser import DISTANCES
+from openquake.smt.residuals.residual_plotter_utils import residuals_with_distance
 from openquake.smt.residuals.residual_plotter import (ResidualPlot,
                                                       ResidualWithMagnitude,
                                                       ResidualWithDepth,
@@ -93,6 +96,21 @@ class ResidualsTestCase(unittest.TestCase):
                                          self.fname,
                                          distance_type=dist,
                                          bin_width=0.1)
+
+    def test_log_distance_of_zero(self):
+        """
+        Check records with a distance of zero are shown using a log axis.
+        """
+        data = residuals_with_distance(self.residuals, self.gsims[0], "PGA", "rjb")
+        data["Total"]["x"][0] = 0.0
+        plot = ResidualWithDistance(self.residuals, self.gsims[0], "PGA",
+                                    self.fname, plot_type="log", distance_type="rjb")
+        _, ax = plt.subplots()
+        plot.draw(ax, data["Total"], "Total")
+        xdata = ax.lines[0].get_xdata()
+        plt.close()
+        self.assertEqual(xdata[0], 0.1)
+        np.testing.assert_array_equal(xdata[1:], data["Total"]["x"][1:])
 
     @classmethod
     def tearDownClass(cls):

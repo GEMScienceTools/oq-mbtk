@@ -53,7 +53,7 @@ def single_station_analysis(sm_database, gmms_imts, out_dir, threshold):
     """
     Perform the analysis using the demo files.
     """
-    # Print that workflow has begund
+    # Print that workflow has begun
     print("Single station residual analysis workflow has begun...")
 
     # Find sites with threshold minimum for number of records

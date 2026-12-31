@@ -121,11 +121,11 @@ class ResidualsTestCase(unittest.TestCase):
                 data1 = _get_residuals_density_distribution(
                     residuals, gsim, imt, bin_width=bin_w1)
                 self._plot_data_check(
-                    data1, "Z (%s)" % imt, "Frequency", additional_keys)
+                    data1, "Z (%s)" % imt, "Probability Density", additional_keys)
                 data2 = _get_residuals_density_distribution(
                     residuals, gsim, imt, bin_width=bin_w2)
                 self._plot_data_check(
-                    data2, "Z (%s)" % imt, "Frequency", additional_keys)
+                    data2, "Z (%s)" % imt, "Probability Density", additional_keys)
 
                 # assert histogram data is ok:
                 self._hist_data_check(residuals, gsim, imt, data1, bin_w1)

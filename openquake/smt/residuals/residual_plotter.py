@@ -52,6 +52,11 @@ def manage_imts(residuals):
         [(from_string(imt).period, imt) for imt in residuals.imts
          if imt == 'PGA' or imt.startswith('SA(')],
         columns=['imt_float', 'imt_str'])
+
+    # Check enough IMTs to plot w.r.t. period
+    if len(x_with_imt) < 2:
+        raise ValueError('Cannot plot w.r.t. period (less than 2 PGA/SA IMTs).')
+
     return x_with_imt.sort_values('imt_float', ignore_index=True)
 
 
@@ -423,7 +428,7 @@ class ResidualWithDistance(ResidualScatterPlot):
         Initializes a ResidualWithDistance object.
 
         All arguments not listed below are described in
-        `ResidualScatterPlot.__init__`. Note that `plot_type` is 'log' by
+        `ResidualScatterPlot.__init__`. Note that `plot_type` is 'linear' by
         default.
 
         :param distance_type: string denoting the distance type to be
@@ -440,6 +445,13 @@ class ResidualWithDistance(ResidualScatterPlot):
                                        self.gmpe,
                                        self.imt,
                                        self.distance_type)
+
+    def draw(self, ax, res_data, res_type):
+        x = res_data['x']
+        if self.plot_type == "log":
+            # Plot distances of 0 to 0.1 km at the lower limit of the axis
+            x = np.where((x >= 0) & (x < 0.1), 0.1, x)
+        super().draw(ax, {**res_data, 'x': x}, res_type)
 
     def get_subplots_rowcols(self):
         # Inter-event residual is not plotted against distance, so drop the
@@ -507,10 +519,6 @@ def plot_llh_with_period(residuals, filename):
     if not hasattr(residuals, "llh"):
         raise ValueError("The user must first compute LLH.")
 
-    # Check enough IMTs to plot w.r.t. period
-    if len(residuals.imts) == 1:
-        raise ValueError('Cannot plot w.r.t. period (only 1 IMT).')
-                
     # Manage IMTs
     x_llh = manage_imts(residuals)
 
@@ -542,10 +550,6 @@ def plot_edr_with_period(residuals, filename):
     if not hasattr(residuals, "edr_values_wrt_imt"):
         raise ValueError("The user must first compute EDR.")
 
-    # Check enough IMTs to plot w.r.t. period
-    if len(residuals.imts) == 1:
-        raise ValueError('Cannot plot w.r.t. period (only 1 IMT).')
-    
     # Manage IMTs
     x_with_imt = manage_imts(residuals)
 
@@ -614,10 +618,6 @@ def plot_sto_with_period(residuals, filename):
     if not hasattr(residuals, "stoch_areas_wrt_imt"):
         raise ValueError("The user must first compute Stochastic Area.")
 
-    # Check enough IMTs to plot w.r.t. period
-    if len(residuals.imts) == 1:
-        raise ValueError('Cannot plot w.r.t. period (only 1 IMT).')
-    
     # Manage IMTs
     x_with_imt = manage_imts(residuals)
     
@@ -701,10 +701,7 @@ def edr_table(residuals, filename):
     # Get Kale and Akkar (2013) ranking metrics
     edr_dfs = []
     for gmpe in residuals.gmpe_list:
-        col = {'MDE Norm':str(gmpe) + ' MDE Norm',
-               'sqrt Kappa':str(gmpe) + ' sqrt Kappa',
-               'EDR': str(gmpe) + ' EDR'}
-        edr = pd.DataFrame(residuals.edr_values_wrt_imt[gmpe]).rename(col)
+        edr = pd.DataFrame(residuals.edr_values_wrt_imt[gmpe])
         means = []
         for metric in edr.columns: # Get average values over IMTs
             mean = edr[metric].mean()
@@ -906,10 +903,6 @@ def plot_residual_means_and_stds_with_period(residuals, filename):
     GMPE (y-axis) versus period (x-axis). The titles state if the
     residuals are normalised by the GMPE sigma or in ln units.
     """
-    # Check enough IMTs to plot w.r.t. period
-    if len(residuals.imts) == 1:
-        raise ValueError('Cannot plot w.r.t. period (only 1 IMT).')
-        
     # Manage IMTs
     imts_to_plot = manage_imts(residuals)
             
@@ -1032,8 +1025,7 @@ class ResidualWithSite(ResidualPlot):
         """
         Plot residuals per site.
         """
-        xmean = np.array([data[site_id]["x-val"][0]
-                          for site_id in self.residuals.site_ids])
+        xmean = np.arange(len(self.residuals.site_ids)) + 0.5
 
         yvals = np.array([])
         xvals = np.array([])
@@ -1148,19 +1140,17 @@ class IntraEventResidualWithSite(ResidualPlot):
         ax = fig.add_subplot(311)
         
         # Plot intra-event residuals for given site
-        mean = np.array(
-            [np.mean(data[site_id]["Intra event"]) for site_id in self.residuals.site_ids])
-        stddevs = np.array( # i.e. phi
-            [np.std(data[site_id]["Intra event"], ddof=1) for site_id in self.residuals.site_ids])
-        xmean = np.array(
-            [data[site_id]["x-val"][0] for site_id in self.residuals.site_ids])
+        # NOTE: the mean is deltaS2S_s and the std is phi_ss,s
+        stddevs = np.array(
+            [data[site_id]["phi_ss,s"] for site_id in self.residuals.site_ids])
+        xmean = np.arange(len(self.residuals.site_ids)) + 0.5
 
         ax.plot(xvals, deltaW_es,
                 'x', markeredgecolor='k', markerfacecolor='k', markersize=8,
                 zorder=-32, label=r'$\delta W_{es}$')
         
         ax.errorbar(xmean,
-                    mean,
+                    deltaS2S_s,
                     yerr=stddevs,
                     ecolor="r",
                     elinewidth=3.0,
@@ -1219,7 +1209,7 @@ class IntraEventResidualWithSite(ResidualPlot):
         ax.set_xticks(xmean)
         ax.set_xticklabels(xtick_label, rotation="vertical")
         
-        ylim = np.ceil(np.max(np.fabs(deltaS2S_s))) + 1.0
+        ylim = np.ceil(np.nanmax(np.fabs(deltaS2S_s))) + 1.0
         ax.set_ylim(-ylim, ylim)
         ax.grid()
         ax.set_ylabel(r'$\delta S2S_S$ (%s, %s)' % (self.imt, units), fontsize=12)

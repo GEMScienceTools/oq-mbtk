@@ -23,6 +23,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import h5py
 import numpy as np
 
 from openquake.smt import utils
@@ -57,6 +58,13 @@ class DatabaseTestCase(unittest.TestCase):
             "rjb", 0.0, 10.0)
         self.assertEqual([rec.id for rec in selected],
                          [self.database.records[0].id])
+
+    def test_scalar_from_components(self):
+        # Without the horizontal values the X and Y components are combined
+        with h5py.File(os.path.join(self.tmp, "rec.hdf5"), "w") as fle:
+            fle["IMS/X/Scalar/PGA"] = np.array([4.0])
+            fle["IMS/Y/Scalar/PGA"] = np.array([9.0])
+            self.assertAlmostEqual(self.database.get_scalar(fle, "PGA"), 6.0)
 
     def test_site_selection(self):
         # The stated site class is used first and then the vs30

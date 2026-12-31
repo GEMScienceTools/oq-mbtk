@@ -366,7 +366,7 @@ class ESMDatabaseParser(SMDatabaseReader):
         else:
             rhypo = repi
         azimuth = Point(
-            eqk.longitude, eqk.latitude, eqk.depth
+            eqk.longitude, eqk.latitude
             ).azimuth(
                 Point(
                 get_float(metadata["STATION_LONGITUDE_DEGREE"]),

@@ -1,4 +1,5 @@
 import os
+import copy
 import unittest
 import numpy as np
 
@@ -107,6 +108,20 @@ class ESMDatabaseParserTest(unittest.TestCase):
         for rec in self.database.records:
             self.assertIsNone(rec.event.rupture)
             self.assertIsNotNone(rec.event.mechanism)
+
+    def test_missing_depth(self):
+        # The epicentral distance is used if the event has no depth
+        parser = ESMDatabaseParser(
+            db_id='1', db_name='db',
+            input_files=os.path.join(BASE, "esm_records_and_spectra"))
+        metadata = {"EPICENTRAL_DISTANCE_KM": "10.0",
+                    "STATION_LONGITUDE_DEGREE": "11.0",
+                    "STATION_LATITUDE_DEGREE": "45.0"}
+        event = copy.deepcopy(self.database.records[0].event)
+        event.longitude, event.latitude, event.depth = 11.0, 44.0, None
+        dists = parser._parse_distance_data(metadata, None, event)
+        self.assertEqual(dists.rhypo, 10.0)
+        self.assertAlmostEqual(dists.azimuth, 0.0)
 
     def test_missing_component(self):
         # The components which are available must keep their own key

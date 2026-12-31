@@ -941,7 +941,7 @@ def plot_cluster_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
             ax = axs[np.unravel_index(i, (nrows, ncols))]       
         
         # Plot dendrogram
-        dn1 = hierarchy.dendrogram(
+        hierarchy.dendrogram(
             matrix_z[imt], ax=ax, orientation='right', labels=labels)
         ax.set_xlabel('Euclidean Distance', fontsize='12')
         if mtxs_type == 'median':

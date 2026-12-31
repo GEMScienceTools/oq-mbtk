@@ -63,7 +63,7 @@ def _get_residuals_density_distribution(residuals, gmpe, imt, bin_width=0.5):
 
         plot_data[res_type] = \
             {'x': x, 'y': y, 'mean': mean, 'stddev': stddev,
-             'xlabel': _get_residual_label(residuals, imt), 'ylabel': "Frequency"}
+             'xlabel': _get_residual_label(residuals, imt), 'ylabel': "Probability Density"}
 
     return plot_data
 

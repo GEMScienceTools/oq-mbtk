@@ -478,9 +478,17 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
                      'Rx',
                      'Ry 2',
                      "Northern CA/Southern CA - H11 Z1 (m)",
-                     'Northern CA/Southern CA - H11 Z2.5 (m)',]
+                     'Northern CA/Southern CA - H11 Z2.5 (m)',
+                     'H1 azimth (degrees)',
+                     'H2 azimith (degrees)',
+                     'HP-H1 (Hz)',
+                     'HP-H2 (Hz)',
+                     'LP-H1 (Hz)',
+                     'LP-H2 (Hz)']
         for col in none_cols:
             ngawest2.loc[ngawest2[col] == -999, col] = None
+        for col in ['HP-V (Hz)', 'LP-V (Hz)']:
+            ngawest2_vert.loc[ngawest2_vert[col] == -999, col] = None
 
         # Replace -999 in 'Owner' with unknown network code
         ngawest2.loc[ngawest2['Owner'] == '-999', 'Owner'] = 'NoNetworkCode'

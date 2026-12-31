@@ -151,6 +151,23 @@ class ResponseSpectrumTestCase(BaseIMSTestCase):
         for key in ["Acceleration", "Velocity", "Displacement"]:
             np.testing.assert_allclose(spectra[0][key], spectra[1][key], rtol=0.02)
 
+    def test_gmrotdpp_newmark_beta(self):
+        # The rotated spectra must not depend on the integration method
+        periods = np.array([0.1, 0.5, 1.0, 2.0])
+        time = np.arange(0.0, 20.0, 0.005)
+        x_rec = 100. * np.sin(6.0 * time) * np.exp(-time / 5.0)
+        y_rec = 80. * np.sin(9.0 * time) * np.exp(-time / 4.0)
+        gmrotd = [
+            ims.gmrotdpp(x_rec, 0.005, y_rec, 0.005, periods, 50.0, method=method)
+            for method in ["Newmark-Beta", "Nigam-Jennings"]]
+        np.testing.assert_allclose(
+            gmrotd[0]["GMRotDpp"], gmrotd[1]["GMRotDpp"], rtol=0.02)
+
+        # The time-steps of the components must be equal
+        for func in [ims.gmrotdpp, ims.gmrotdpp_slow]:
+            with self.assertRaises(ValueError):
+                func(x_rec, 0.005, y_rec, 0.01, periods, 50.0)
+
     def test_gmrotd50(self):
         # Tests the function to get GMRotD50
         gmrotd50 = ims.gmrotdpp(

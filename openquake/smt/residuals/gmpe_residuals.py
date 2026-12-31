@@ -72,7 +72,7 @@ def get_gmm_from_toml(key, config):
     """
     # ModifiableGMPE is not implemented for use in res module
     if key == "ModifiableGMPE":
-        raise ValueError("The use of ModifiableGMPE is not"
+        raise ValueError("The use of ModifiableGMPE is not "
         "supported within the residuals module.")
 
     # If the key contains a number we take the second part
@@ -151,20 +151,14 @@ class Residuals(object):
         gmpe_list = copy.deepcopy(gmpe_list)
         self.gmpe_list = check_gsim_list(gmpe_list)
         self.types = {gmpe: {} for gmpe in self.gmpe_list}
-        self.residuals = []
-        self.modelled = []
         self.normalise = True # Updated when computing the residuals
         self.imts = imts
-        self.unique_indices = {}
         self.gmpe_sa_limits = {}
         self.gmpe_scalars = {}
 
         sa = any("SA(" in imtx for imtx in self.imts)
         for gmpe in self.gmpe_list:
-            gmpe_dict_1 = {}
-            gmpe_dict_2 = {}
-            self.unique_indices[gmpe] = {}
-            
+
             # If evaluting GMMs for SA then get the min/max periods
             gmpe_i = self.gmpe_list[gmpe]
             coeff_atts = [att for att in dir(gmpe_i) if "COEFFS" in att]
@@ -188,7 +182,7 @@ class Residuals(object):
                 min_per, max_per = (min(pers), max(pers))
                 self.gmpe_sa_limits[gmpe] = (min_per, max_per)
 
-            # Add stores for each IMT
+            # Get the residual types for each IMT
             for imtx in self.imts:
                 if "SA(" in imtx:
                     period = imt.from_string(imtx).period
@@ -197,34 +191,37 @@ class Residuals(object):
                             f"IMT {imtx} outside period range for {gmpe} "
                             f"(min GMM period = {min_per} s, "
                             f"max GMM period = {max_per} s)")
-                gmpe_dict_1[imtx] = {}
-                gmpe_dict_2[imtx] = {}
-                self.unique_indices[gmpe][imtx] = []
-                self.types[gmpe][imtx] = []
 
                 # If mixed effects GMPE fix res_type order
                 if gmpe_i.DEFINED_FOR_STANDARD_DEVIATION_TYPES == ALL_SIGMA:
-                    for res_type in ['Total','Inter event', 'Intra event']:
-                        gmpe_dict_1[imtx][res_type] = []
-                        gmpe_dict_2[imtx][res_type] = []
-                        self.types[gmpe][imtx].append(res_type)
-                    gmpe_dict_2[imtx]["Mean"] = []
-           
+                    self.types[gmpe][imtx] = ['Total', 'Inter event', 'Intra event']
+
                 # For handling of GMPEs with total sigma only
                 else:
-                    for res_type in gmpe_i.DEFINED_FOR_STANDARD_DEVIATION_TYPES:
-                        gmpe_dict_1[imtx][res_type] = []
-                        gmpe_dict_2[imtx][res_type] = []
-                        self.types[gmpe][imtx].append(res_type)
-                    gmpe_dict_2[imtx]["Mean"] = []
-            
-            self.residuals.append([gmpe, gmpe_dict_1])
-            self.modelled.append([gmpe, gmpe_dict_2])
+                    self.types[gmpe][imtx] = list(
+                        gmpe_i.DEFINED_FOR_STANDARD_DEVIATION_TYPES)
 
-        self.residuals = dict(self.residuals)
-        self.modelled = dict(self.modelled)
         self.number_records = None
+        self._reset_stores()
+
+    def _reset_stores(self):
+        """
+        Empty the stores of the residuals and drop the ranking metrics computed
+        from them (the residuals can be recomputed using the same object).
+        """
         self.contexts = None
+        self.residuals, self.modelled, self.unique_indices = {}, {}, {}
+        for gmpe in self.gmpe_list:
+            types = self.types[gmpe]
+            self.residuals[gmpe] = {
+                imtx: {res_type: [] for res_type in types[imtx]} for imtx in self.imts}
+            self.modelled[gmpe] = {
+                imtx: {res_type: [] for res_type in types[imtx] + ["Mean"]}
+                for imtx in self.imts}
+            self.unique_indices[gmpe] = {imtx: [] for imtx in self.imts}
+        for metric in ["llh", "llh_weights", "edr_values", "edr_values_wrt_imt",
+                       "edr_weights", "stoch_areas_wrt_imt", "sto_weights"]:
+            self.__dict__.pop(metric, None)
 
     @classmethod
     def from_toml(cls, filename):
@@ -289,7 +286,8 @@ class Residuals(object):
                             in this case if all obs values for given IMT are nans
                             at the station (forbidden in a regular analysis).
         """
-        # Store if residuals are normalised or in ln units
+        # Empty the stores and store if residuals are normalised or in ln units
+        self._reset_stores()
         self.normalise = normalise
 
         # Build initial contexts with the observed values
@@ -558,36 +556,39 @@ class Residuals(object):
 
     def export_residuals(self, out_fname):
         """
-        Export the observed, predicted and residuals to a text file (the
-        header of each event states the units of the residuals).
+        Export the observed and (median) predicted ground motions, the sigma
+        components of each GMM and the residuals to a text file (the header of
+        each event states the units of the residuals).
         """
         units = get_residual_units(self.normalise)
         ctxs = self.contexts # List of contexts
         store = {}
         for ctx in ctxs:
-            for imt in self.imts:
+            for imtx in self.imts:
                 ctx_and_imt = {} # One df per imt and ctx
                 for gmpe in self.gmpe_list:                
                     gmpe_str = get_gmpe_str(gmpe)
 
                     # Get the expected values and the residuals
-                    res = ctx["Residual"][gmpe][imt]
-                    exp = ctx["Expected"][gmpe][imt]
-                    for comp in res:
-                        
-                        # Make a key
-                        key = f"GMM={gmpe_str}_IMT={imt}_{comp}"
-                        key = key.replace(" ", "_")
-                        key = key.replace(";", "")
+                    res = ctx["Residual"][gmpe][imtx]
+                    exp = ctx["Expected"][gmpe][imtx]
 
-                        # Store each set of values
-                        ctx_and_imt[key+"_Residuals"] = res[comp]
-                        ctx_and_imt[key+"_Predicted"] = exp[comp]
+                    # Make a key
+                    key = f"GMM={gmpe_str}_IMT={imtx}"
+                    key = key.replace(" ", "_")
+                    key = key.replace(";", "")
+
+                    # Store each set of values
+                    ctx_and_imt[f"{key}_Median_Predicted"] = np.exp(exp["Mean"])
+                    for comp in res:
+                        comp_key = f"{key}_{comp.replace(' ', '_')}"
+                        ctx_and_imt[f"{comp_key}_Residuals"] = res[comp]
+                        ctx_and_imt[f"{comp_key}_Sigma"] = exp[comp]
 
                 # Get observed with the NaNs (empty recs for IMT) removed
-                obs = ctx["Observations"][imt]
-                keep = ctx["Retained"][imt]
-                key_obs = f"IMT={imt}_Observations"
+                obs = ctx["Observations"][imtx]
+                keep = ctx["Retained"][imtx]
+                key_obs = f"IMT={imtx}_Observations"
                 ctx_and_imt[key_obs] = obs[keep]
 
                 # Get the event info
@@ -598,6 +599,8 @@ class Residuals(object):
                 # Get the station info
                 for par in ST_PAR:
                     val = np.array(getattr(ctx["Ctx"], par))[keep]
+                    if par == "depths": # Depth in km to elevation in m
+                        val = -1000.0 * val + 0.0 # Prevents elevations of -0
                     ctx_and_imt[par] = val
 
                 # Into a dataframe and rename some columns
@@ -611,15 +614,15 @@ class Residuals(object):
                         )
 
                 # Store the DataFrame for the event
-                store[f"{ctx['EventID']}_IMT={imt}"] = ctx_df
+                store[f"{ctx['EventID']}_IMT={imtx}"] = ctx_df
 
         # Now write results for the event to a text file
         with open(out_fname, 'w') as f:
             for ev_imt, ev_imt_df in store.items():
                 ev = ev_imt.split("IMT")[0][:-1]
-                imt = ev_imt.split("IMT=")[1]
-                f.write(f"Event:{ev} IMT: {imt} Residuals: {units}\n")
-                f.write(ev_imt_df.to_string(index=False))
+                imtx = ev_imt.split("IMT=")[1]
+                f.write(f"Event:{ev} IMT: {imtx} Residuals: {units}\n")
+                f.write(ev_imt_df.to_string(index=False, float_format="%.8g"))
                 f.write("\n\n")
 
     def pickle_residuals(self, out_fname):
@@ -920,39 +923,6 @@ class Residuals(object):
         # Add to residuals object
         self.stoch_areas_wrt_imt = stoch_area_store
 
-    def cdf(self, data):
-        """
-        Get the cumulative distribution function (cdf).
-        """
-        x1 = np.sort(data)
-        x = x1.tolist()
-        n = len(x)
-        p = 1/n
-        pvalues = list(np.linspace(p,1,n))
-        
-        return x, pvalues
-    
-    def step_data(self, x,y):
-        """
-        Step the cdf to obtain the ecdf.
-        """
-        xx, yy = x*2, y*2
-        xx.sort()
-        yy.sort()
-        return xx, [0.]+yy[:-1]
-    
-    def get_cdf_data(self, data, step_flag=False):
-        """
-        Get the cdf (for the predicted ground-motions) or the ecdf (for the
-        observed ground-motions).
-        """
-        x, p = self.cdf(data)
-        if step_flag is True:
-            xx, yy = self.step_data(x, p)
-            return np.array(xx), np.array(yy)
-        else:
-            return np.array(x), np.array(p)
-    
 
 class SingleStationAnalysis(object):
     """
@@ -1109,15 +1079,15 @@ class SingleStationAnalysis(object):
 
                     # Get deltaS2S_s (avg within-event for the station - eq 8)
                     # NOTE: the std of deltaS2S_s over the stations is phi_S2S
-                    deltaS2S_s = np.sum(deltaW_es)/n_events
+                    # NOTE: it is nan if no obs values for given IMT at the station
+                    deltaS2S_s = np.mean(deltaW_es) if n_events > 0 else np.nan
                     
                     # Get deltaWS_es (within-site residual - eq 9)
                     deltaWS_es = deltaW_es - deltaS2S_s
                     
                     # Get phi_ss,s for given station (i.e. std of deltaWS_es- eq 11)
-                    phi_ss_s = np.sqrt(
-                        np.sum((deltaWS_es) ** 2.) / float(n_events - 1)
-                        )
+                    # NOTE: it is nan if there are less than two records
+                    phi_ss_s = np.std(deltaWS_es, ddof=1) if n_events > 1 else np.nan
                     
                     # Store 
                     resid.site_analysis[gmpe][imtx]["deltaS2S_s"] = deltaS2S_s
@@ -1217,13 +1187,13 @@ class SingleStationAnalysis(object):
                     file=fid
                 )
 
-        # Compute mean deltaS2S_s
-        mean_deltaS2S = np.mean(deltaS2S_s)
+        # Compute mean deltaS2S_s (stations without obs values for IMT are nan)
+        mean_deltaS2S = np.nanmean(deltaS2S_s)
 
         # Compute phi_S2S (stddev of deltaS2S_s amongst the stations).
         # Sample standard deviation (ddof=1) per Rodriguez-Marek et al. (2011),
         # consistent with how phi_ss and phi_ss,s are estimated above.
-        phi_S2S = np.std(deltaS2S_s, ddof=1)
+        phi_S2S = np.nanstd(deltaS2S_s, ddof=1)
 
         # Compute station averaged phi_ss,s (eq 10) for given gmpe and imt
         phi_ss = np.sqrt(numerator_sum / (np.sum(n_events) - 1))
@@ -1239,7 +1209,7 @@ class SingleStationAnalysis(object):
             print("\nSSA RESULTS PER GMPE", file=fid)
         for gmpe in self.gmpe_list:
             gmm_str = get_gmpe_str(gmpe)
-            gmm_sigmas = valid.gsim(gmm_str).DEFINED_FOR_STANDARD_DEVIATION_TYPES
+            gmm_sigmas = self.gmpe_list[gmpe].DEFINED_FOR_STANDARD_DEVIATION_TYPES
             if fid is not None and fid is not sys.stdout:
                 print(gmm_str, file=fid)
             for imtx in self.imts:

@@ -1064,8 +1064,8 @@ class GroundMotionDatabase(ContextDB):
             Horizontal component of IM
         """
         if not ("H" in fle["IMS"].keys()):
-            x_im = fle[f"IMS/X/Scalar/{component}/{i_m}"][0]
-            y_im = fle[f"IMS/Y/Scalar/{component}/{i_m}"][0]
+            x_im = fle[f"IMS/X/Scalar/{i_m}"][0]
+            y_im = fle[f"IMS/Y/Scalar/{i_m}"][0]
             return utils_imts.SCALAR_XY[component](x_im, y_im)
         else:
             if i_m in fle[f"IMS/H/Scalar/{component}"].keys():

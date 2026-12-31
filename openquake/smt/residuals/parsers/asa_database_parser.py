@@ -558,12 +558,13 @@ class ASATimeSeriesParser(SMTimeSeriesReader):
         self.number_steps = len(accel)
 
         # Into dict of timeseries info
+        accel = convert_accel_units(accel, self.units)
         output = {
-            "Acceleration": convert_accel_units(accel, self.units),
+            "Acceleration": accel,
             "Time": get_time_vector(self.time_step, self.number_steps),
             "Time-step": self.time_step,
             "Number Steps": self.number_steps,
-            "Units": self.units,
+            "Units": "cm/s/s",
             "PGA": max(abs(accel)),
         }
 

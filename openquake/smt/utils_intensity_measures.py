@@ -519,6 +519,8 @@ def gmrotdpp(acceleration_x,
     """
     if (percentile > 100. + 1E-9) or (percentile < 0.):
         raise ValueError("Percentile for GMRotDpp must be between 0. and 100.")
+    if np.fabs(time_step_x - time_step_y) > 1E-10:
+        raise ValueError("Record pair must have the same time-step!")
     # Get the time-series corresponding to the SDOF
     sax, _, x_a, _, _ = get_response_spectrum(acceleration_x,
                                               time_step_x,
@@ -577,6 +579,8 @@ def gmrotdpp_slow(acceleration_x, # No QA
 
     if (percentile > 100. + 1E-9) or (percentile < 0.):
         raise ValueError("Percentile for GMRotDpp must be between 0. and 100.")
+    if np.fabs(time_step_x - time_step_y) > 1E-10:
+        raise ValueError("Record pair must have the same time-step!")
     accel_x, accel_y = equalise_series(acceleration_x, acceleration_y)
     angles = np.arange(0., 90., 1.)
 

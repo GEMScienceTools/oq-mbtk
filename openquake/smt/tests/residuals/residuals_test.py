@@ -18,6 +18,7 @@
 """
 Core test suite for the database and residuals construction.
 """
+import io
 import os
 import sys
 import ast
@@ -32,6 +33,7 @@ import pandas as pd
 from numpy.testing import assert_allclose
 from scipy.stats import norm
 
+from openquake.hazardlib import valid
 import openquake.smt.residuals.gmpe_residuals as res
 import openquake.smt.residuals.residual_plotter as rspl
 from openquake.smt.residuals.parsers.esm_url_flatfile_parser import (
@@ -292,6 +294,55 @@ class ResidualsTestCase(unittest.TestCase):
             assert_allclose(line.get_ydata(), [metric["PGA"], metric["SA(1.0)"]])
         rspl.plot_residual_means_and_stds_with_period(residuals, TMP_FIG)
         self.assertEqual(list(residuals.imts), imts)
+
+        # At least two IMTs with a period are required
+        residuals = res.Residuals(GSIMS, ["PGV", "PGA"])
+        residuals.compute_residuals(self.database)
+        with self.assertRaises(ValueError):
+            rspl.plot_residual_means_and_stds_with_period(residuals, TMP_FIG)
+
+    def test_recompute_residuals(self):
+        """
+        Check the residuals can be recomputed using the same object, and that
+        the ranking metrics of the previous residuals are not retained.
+        """
+        residuals = res.Residuals(GSIMS, self.imts)
+        residuals.compute_residuals(self.database)
+        residuals.get_llh_values()
+        residuals.compute_residuals(self.database, normalise=False)
+        self.assertFalse(hasattr(residuals, "llh"))
+        expected = res.Residuals(GSIMS, self.imts)
+        expected.compute_residuals(self.database, normalise=False)
+        for gmpe in GSIMS:
+            for imt in self.imts:
+                for res_type, exp in expected.residuals[gmpe][imt].items():
+                    assert_allclose(residuals.residuals[gmpe][imt][res_type], exp)
+
+    def test_export_values(self):
+        """
+        Check the predicted ground motions, sigmas and station elevations
+        within the exported residuals.
+        """
+        residuals = res.Residuals(GSIMS, ["PGA"])
+        residuals.compute_residuals(self.database)
+        residuals.export_residuals(TMP_TAB)
+        with open(TMP_TAB) as f:
+            event = f.read().split("\n\n")[0].split("\n")[1:]
+        table = pd.read_csv(io.StringIO("\n".join(event)), sep=r"\s+")
+        ctx = residuals.contexts[0]
+        keep = ctx["Retained"]["PGA"]
+        altitudes = {rec.site.id: rec.site.altitude for rec in self.database.records}
+        for code, elevation in zip(table["st_code"], table["st_elevation"]):
+            assert_allclose(elevation, altitudes[code], atol=1e-3)
+        for gmpe in GSIMS:
+            key = f"GMM={gmpe}_IMT=PGA"
+            exp = ctx["Expected"][gmpe]["PGA"]
+            pred, sigma = table[f"{key}_Median_Predicted"], table[f"{key}_Total_Sigma"]
+            assert_allclose(pred, np.exp(exp["Mean"]), rtol=1e-6)
+            assert_allclose(sigma, exp["Total"], rtol=1e-6)
+            obs = ctx["Observations"]["PGA"][keep]
+            assert_allclose(table[f"{key}_Total_Residuals"],
+                            (np.log(obs) - exp["Mean"]) / exp["Total"], rtol=1e-6)
 
     def test_llh_weights_average(self):
         """
@@ -557,6 +608,28 @@ class ResidualsTestCase(unittest.TestCase):
                     norm_site.site_analysis[gmpe][imt][res_type],
                     ln_site.site_analysis[gmpe][imt][res_type] /
                     ln_site.site_analysis[gmpe][imt][sigma])
+
+    def test_single_station_missing_values(self):
+        """
+        Check a station without values for an IMT does not affect the statistics
+        of the other stations, and that the results can be exported for a GMM
+        which has arguments.
+        """
+        gmm, imt = '[AbrahamsonEtAl2014]\nregion = "JPN"', "PGA"
+        sites = self.database.rank_sites_by_record_count(self.st_rec_min)
+        ssa = res.SingleStationAnalysis(sites, [valid.gsim(gmm)], [imt])
+        gmpe = list(ssa.gmpe_list)[0]
+        ssa.get_site_residuals(self.database)
+        for store in (ssa.site_residuals[0].residuals, ssa.site_residuals[0].modelled):
+            for key in store[gmpe][imt]:
+                store[gmpe][imt][key] = np.array([])
+        ssa.station_residual_statistics(TMP_TAB)
+        site_terms = [np.mean(site.residuals[gmpe][imt]["Intra event"])
+                      for site in ssa.site_residuals[1:]]
+        assert_allclose(ssa.mean_deltaS2S[gmpe][imt], np.mean(site_terms))
+        assert_allclose(ssa.phi_S2S[gmpe][imt], np.std(site_terms, ddof=1))
+        rspl.ResidualWithSite(ssa, gmpe, imt, TMP_FIG)
+        rspl.IntraEventResidualWithSite(ssa, gmpe, imt, TMP_FIG)
 
     def test_single_station_execution_from_toml(self):
         """

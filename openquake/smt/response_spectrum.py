@@ -136,7 +136,7 @@ class NewmarkBeta(ResponseSpectrum):
         cval = self.damping * 2. * omega
         kval = ((2. * np.pi) / self.periods) ** 2.
         # Perform Newmark - Beta integration
-        accel, vel, disp, a_t = self._newmark_beta(cval, kval)
+        _, vel, disp, a_t = self._newmark_beta(cval, kval)
         self.response_spectrum = {
             'Period': self.periods,
             'Acceleration': np.max(np.fabs(a_t), axis=0),
@@ -154,7 +154,7 @@ class NewmarkBeta(ResponseSpectrum):
             'PGA': np.max(np.fabs(self.acceleration)),
             'PGV': np.max(np.fabs(self.velocity)),
             'PGD': np.max(np.fabs(self.displacement))}
-        return self.response_spectrum, time_series, accel, vel, disp
+        return self.response_spectrum, time_series, a_t, vel, disp
 
     def _newmark_beta(self, cval, kval):
         """
@@ -165,10 +165,10 @@ class NewmarkBeta(ResponseSpectrum):
             ((2. * pi) / T) ** 2.
 
         :returns:
-            accel - Acceleration time series
+            accel - Acceleration relative to the ground of a SDOF oscillator
             vel - Velocity response of a SDOF oscillator
             disp - Displacement response of a SDOF oscillator
-            a_t - Acceleration response of a SDOF oscillator
+            a_t - (Absolute) acceleration response of a SDOF oscillator
         """
         # Pre-allocate arrays
         accel = np.zeros([self.num_steps, self.num_per], dtype=float)
@@ -332,7 +332,7 @@ def plot_response_spectra(spectra, filename, axis_type="loglog"):
     from a particular ground motion record.
     """
     fig = plt.figure()
-    fig.set_tight_layout(True)
+    fig.set_layout_engine('tight')
     ax = plt.subplot(2, 2, 1)
     # Acceleration
     PLOT_TYPE[axis_type](ax, spectra["Period"], spectra["Acceleration"])
@@ -382,7 +382,7 @@ def plot_time_series(acceleration,
         displacement = dspl
     disp_time = get_time_vector(time_step, len(displacement))
     fig = plt.figure()
-    fig.set_tight_layout(True)
+    fig.set_layout_engine('tight')
     ax = plt.subplot(3, 1, 1)
     # Accleration
     ax.plot(accel_time, acceleration, 'k-')

@@ -155,7 +155,8 @@ We can specify the inputs to perform a residual analysis with as follows:
        > # OR compute residuals using GMPEs specified in a GMC XML and intensity measures specified in a list
        > resid = res.Residuals.from_xml(xml_fname, imt_list)
        >
-       > # We can export the residuals to a text file (which states if they are normalised or in ln units)
+       > # We can export the residuals, observations, predicted medians and sigmas to a text file (which
+       > # states if the residuals are normalised or in ln units)
        > resid.export_residuals(txt_fname)
        >
        > # And we can pickle the residuals too

@@ -454,7 +454,7 @@ def check_gsim_list(gsim_list):
     """
     Check the GSIM models or strings in `gsim_list`, and return a dict of
     gsim names (str) mapped to their :class:`openquake.hazardlib.Gsim`.
-    Raises error if any Gsim in the list is supported in OpenQuake.
+    Raises error if any Gsim in the list is not supported in OpenQuake.
 
     If a Gsim is passed as instance, its string representation is inferred
     from the class name and optional arguments. If a Gsim is passed as string,
