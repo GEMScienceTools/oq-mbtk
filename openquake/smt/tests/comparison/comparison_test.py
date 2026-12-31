@@ -58,46 +58,46 @@ TARGET_EUCL = 4 # 2 GMMs (CY14, CB14), the lt made of them (gmc1) and
                 # the second lt (gmc2 - no individual GMMs considered)
 TARGET_ZMATRIX = { # Expected linkage distances and cluster sizes per percentile per IMT
     '16th_perc': {
-        'PGA':     np.array([[0.511106, 2.],
-                             [0.885262, 3.],
-                             [1.082346, 4.]]),
-        'SA(0.1)': np.array([[1.110271, 2.],
-                             [1.923046, 3.],
-                             [2.101060, 4.]]),
-        'SA(0.5)': np.array([[0.307953, 2.],
-                             [0.533390, 3.],
-                             [1.652630, 4.]]),
-        'SA(1.0)': np.array([[0.148485, 2.],
-                             [0.257183, 3.],
-                             [0.770210, 4.]]),
+        'PGA':     np.array([[0.408885, 2.],
+                             [0.944279, 3.],
+                             [1.088665, 4.]]),
+        'SA(0.1)': np.array([[0.888217, 2.],
+                             [1.871403, 2.],
+                             [2.279363, 4.]]),
+        'SA(0.5)': np.array([[0.246362, 2.],
+                             [0.568949, 3.],
+                             [1.641206, 4.]]),
+        'SA(1.0)': np.array([[0.118788, 2.],
+                             [0.274329, 3.],
+                             [0.764370, 4.]]),
     },
     'median': {
-        'PGA':     np.array([[0.850652, 2.],
-                             [1.473372, 3.],
-                             [2.135473, 4.]]),
-        'SA(0.1)': np.array([[1.947429, 2.],
-                             [3.373046, 3.],
-                             [4.485026, 4.]]),
-        'SA(0.5)': np.array([[0.636594, 2.],
-                             [1.102613, 3.],
-                             [3.598700, 4.]]),
-        'SA(1.0)': np.array([[0.278072, 2.],
-                             [0.481635, 3.],
-                             [1.744448, 4.]]),
+        'PGA':     np.array([[0.680521, 2.],
+                             [1.571596, 3.],
+                             [2.139696, 4.]]),
+        'SA(0.1)': np.array([[1.557943, 2.],
+                             [3.597916, 3.],
+                             [4.490291, 4.]]),
+        'SA(0.5)': np.array([[0.509275, 2.],
+                             [1.176120, 3.],
+                             [3.568557, 4.]]),
+        'SA(1.0)': np.array([[0.222458, 2.],
+                             [0.513744, 3.],
+                             [1.731249, 4.]]),
     },
     '84th_perc': {
-        'PGA':     np.array([[1.399877, 2.],
-                             [2.424659, 3.],
-                             [4.726419, 4.]]),
-        'SA(0.1)': np.array([[ 3.390434, 2.],
-                             [ 5.872404, 3.],
-                             [10.851212, 4.]]),
-        'SA(0.5)': np.array([[1.338141, 2.],
-                             [2.317729, 3.],
-                             [8.109191, 4.]]),
-        'SA(1.0)': np.array([[0.520676, 2.],
-                             [0.901837, 3.],
-                             [4.041387, 4.]]),
+        'PGA':     np.array([[1.119902, 2.],
+                             [2.586303, 3.],
+                             [4.721579, 4.]]),
+        'SA(0.1)': np.array([[ 2.712347, 2.],
+                             [ 6.263897, 3.],
+                             [10.828921, 4.]]),
+        'SA(0.5)': np.array([[1.070513, 2.],
+                             [2.472244, 3.],
+                             [8.033970, 4.]]),
+        'SA(1.0)': np.array([[0.416541, 2.],
+                             [0.961960, 3.],
+                             [4.013201, 4.]]),
     },
 }
 
@@ -331,8 +331,15 @@ class ComparisonTestCase(unittest.TestCase):
         median, 16th percentile and 84th percentiles of the distributions of
         predicted ground-motion from the considered GMPEs.
         """
-        # Load config
-        config = comp.Configurations(self.config_file)
+        # Use unequal weights because an LT which is equidistant from its 2 GMMs
+        # is a tie, so rounding would decide which one it is merged with first
+        tmp = toml.load(self.config_file)
+        tmp['models']['ChiouYoungs2014']['lt_weight_gmc1'] = 0.6
+        tmp['models']['CampbellBozorgnia2014']['lt_weight_gmc1'] = 0.4
+        tmp_pth = os.path.join(tempfile.mkdtemp(), 'unequal_weights.toml')
+        with open(tmp_pth, 'w', encoding='utf-8') as f:
+            toml.dump(tmp, f)
+        config = comp.Configurations(tmp_pth)
 
         # For each percentile test the clustering plots
         for perc in ["16th_perc", "median", "84th_perc"]:
@@ -347,7 +354,7 @@ class ComparisonTestCase(unittest.TestCase):
                                          os.path.join(self.outdir, f'{[perc]}_Clustering.png'),
                                          mtxs_type=perc)
 
-            # Merge order is not checked (LTs are equidistant from their 2 GMMs)
+            # Check merge distances and cluster sizes match expected
             for imt in config.imt_list:
                 np.testing.assert_allclose(z_matrix[imt][:, 2:],
                                            TARGET_ZMATRIX[perc][imt],
