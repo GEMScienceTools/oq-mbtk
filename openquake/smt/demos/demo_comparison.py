@@ -25,14 +25,14 @@ OUT = os.path.join(BASE, 'outputs_demo_comparison')
 
 def run_comparison(file, out_dir):
     """
-    Run the GMM comparison the provided toml and return a dictionary
-    storing the median attenuation curves.
-    
+    Run the GMM comparison for the provided toml and return a dictionary
+    storing the attenuation curves and a dictionary storing the spectra.
+
     The att_curves variable stores the attenuation curves for each
     imt-mag-depth combo per gmpe for the given input scenario.
-    
-    The user can examine the keys of the att_curves variable to
-    better understand the additional information stored within.
+
+    The user can examine the keys of each dictionary to better
+    understand the additional information stored within.
     """
     # Generate plots and retrieve attenuation curve data from config object
     att_curves = comp.plot_trellis(file, out_dir)

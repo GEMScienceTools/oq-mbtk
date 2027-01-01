@@ -530,40 +530,44 @@ class GroundMotionDatabase(ContextDB):
 
     def get_event_and_records(self):
         """
-        Yield (event, records) tuples. See superclass docstring for details.
+        Yield (event ID, records) tuples. See superclass docstring for details.
         """
         data = {}
         for record in self.records:
-            evt_id = record.event.id
-            if evt_id not in data:
-                data[evt_id] = []
-            data[evt_id].append(record)
+            data.setdefault(record.event.id, []).append(record)
 
-        for evt_id, records in data.items():
-            yield evt_id, records
+        yield from data.items()
 
-    def get_observations(self, imtx, records, component="Geometric"):
+    def get_observations(self, imts, records, component="Geometric"):
         """
-        Return observed values for the given imt, as numpy array.
-        See superclass docstring for details
+        Return a dict with the list of observed values for each of the given
+        imts. See superclass docstring for details
         """
-        values = []
-        selection_string = "IMS/H/Spectra/Response/Acceleration/"
+        values = {imtx: [] for imtx in imts}
         for record in records:
-            with h5py.File(record.datafile, "r") as fle:
-                if imtx in self.scalar_imts:
-                    values.append(self.get_scalar(fle, imtx, component))
-                elif imtx.startswith("SA("):
-                    spectrum = fle[selection_string + component + "/damping_05"][:]
-                    periods = fle["IMS/H/Spectra/Response/Periods"][:]
-                    target_period = imt.from_string(imtx).period
-                    values.append(
-                        utils.get_interpolated_period(
-                            target_period, periods, spectrum))
-                else:
-                    raise ValueError("IMT %s is unsupported!" % imtx)
+            with h5py.File(record.datafile, "r") as fle: # Only open each file once
+                for imtx in values:
+                    values[imtx].append(self._get_observation(fle, imtx, component))
 
         return values
+
+    def _get_observation(self, fle, imtx, component):
+        """
+        Return the observed value of the given imt from the file of a record.
+        """
+        if component not in fle["IMS/H/Scalar"]:
+            raise ValueError(
+                f"The {component} component is not available in the database (the "
+                f"components are {', '.join(fle['IMS/H/Scalar'])})")
+        if imtx in self.scalar_imts:
+            return self.get_scalar(fle, imtx, component)
+        if imtx.startswith("SA("):
+            response = fle["IMS/H/Spectra/Response"]
+            return utils.get_interpolated_period(
+                imt.from_string(imtx).period,
+                response["Periods"][:],
+                response[f"Acceleration/{component}/damping_05"][:])
+        raise ValueError("IMT %s is unsupported!" % imtx)
 
     @staticmethod
     def _msr_aratio_trt(trt_str):
@@ -600,24 +604,22 @@ class GroundMotionDatabase(ContextDB):
             ctx.rake = 180.0
 
         # Make rupture from admitted event info
-        rup = utils.make_rup(ctx.hypo_lon,
-                             ctx.hypo_lat,
-                             ctx.hypo_depth,
-                             msr,
-                             ctx.mag,
-                             aratio,
-                             ctx.strike,
-                             ctx.dip,
-                             ctx.rake,
-                             trt,
-                             ctx.ztor
-                             )
-        
-        return rup
+        return utils.make_rup(ctx.hypo_lon,
+                              ctx.hypo_lat,
+                              ctx.hypo_depth,
+                              msr,
+                              ctx.mag,
+                              aratio,
+                              ctx.strike,
+                              ctx.dip,
+                              ctx.rake,
+                              trt,
+                              ctx.ztor)
 
-    def make_oq_ctx(self, ctx, rup, idx_site):
+    def make_oq_ctx(self, ctx, rup):
         """
-        Make regular OQ context maker for computing missing distance metrics.
+        Make regular OQ context for computing missing distance metrics. It
+        has the distances of each of the sites within the given context.
 
         NOTE: The user should be mindful that there will be inconsistencies
               between the distances obtained from reconstructing the ruptures
@@ -628,37 +630,14 @@ class GroundMotionDatabase(ContextDB):
               distance metrics required for the GMMs they wish to consider.
          
         NOTE: This is tested within:
-              `openquake.smt.tests.residuals.parsers.gem_flatfile_parser_test`
+              `openquake.smt.tests.residuals.parsers.flatfile_parsers_test`
               which contains a row with completely empty distance metric cols.
-        """  
-        # Make site collection for given station
-        pnt = Point(
-            ctx.lons[idx_site], ctx.lats[idx_site], ctx.depths[idx_site])
-        
-        if ctx.z1pt0[idx_site] != -999:
-            # Error will be raised when making
-            # Site object if z1pt0 = 0 m
-            z1pt0 = np.max([1E-09, ctx.z1pt0[idx_site]])
-        else:
-            z1pt0 = ctx.z1pt0[idx_site]
+        """
+        # Make site collection (only the locations are needed for the distances)
+        sites = SiteCollection([
+            Site(Point(*loc)) for loc in zip(ctx.lons, ctx.lats, ctx.depths)])
 
-        if ctx.z2pt5[idx_site] != -999:
-            # Error will be raised when making
-            # Site object if z2pt5 = 0 km
-            z2pt5 = np.max([1E-09, ctx.z2pt5[idx_site]])
-        else:
-            z2pt5 = ctx.z2pt5[idx_site]
-
-        site = SiteCollection([
-                    Site(
-                        pnt,
-                        ctx.vs30[idx_site],
-                        z1pt0,
-                        z2pt5
-                        )
-                        ])
-        
-        # Make the ctx for given station which contains all distances
+        # Make the ctx which contains all distances
         mag_str = [f'{rup.mag:.2f}']
         oqp = {'imtls': {"PGA": []}, 'mags': mag_str,
                # Use large max dist to avoid filtering out very
@@ -667,9 +646,10 @@ class GroundMotionDatabase(ContextDB):
                    [(0.0, 20000.), (10.2, 20000.)])}
         ctxm = ContextMaker(
             rup.tectonic_region_type, [utils.full_dtype_gmm()], oqp)
-        ctxs = list(ctxm.get_ctxs([rup], site))
+        oq_ctx, = ctxm.get_ctxs([rup], sites)
+        assert len(oq_ctx) == len(ctx.lons) # One value per record
 
-        return ctxs[0]
+        return oq_ctx
 
     def update_context(self, ctx, records, nodal_plane_index=1):
         """
@@ -762,26 +742,14 @@ class GroundMotionDatabase(ContextDB):
         for record in records:
             ctx.lons.append(record.site.longitude)
             ctx.lats.append(record.site.latitude)
-            if record.site.altitude is not None:
-                depth = record.site.altitude * -1.0E-3
-            else:
-                depth = 0.0
-            ctx.depths.append(depth)
+            altitude = record.site.altitude
+            ctx.depths.append(0.0 if altitude is None else altitude * -1.0E-3)
             ctx.vs30.append(record.site.vs30)
             ctx.vs30measured.append(record.site.vs30_measured)
-            if record.site.z1pt0 is not None:
-                z1pt0 = record.site.z1pt0
-            else:
-                z1pt0 = int(-999)
-            ctx.z1pt0.append(z1pt0)
-            if record.site.z2pt5 is not None:
-                z2pt5 = record.site.z2pt5
-            else:
-                z2pt5 = int(-999)
-            ctx.z2pt5.append(z2pt5)
             # Use the defaults if missing so there is one value per record
             # NOTE: 0 is the default region of the ESHM20 version of K20
-            for attname, default in (("backarc", False), ("region", 0)):
+            for attname, default in (("z1pt0", -999), ("z2pt5", -999),
+                                     ("backarc", False), ("region", 0)):
                 attval = getattr(record.site, attname, None)
                 getattr(ctx, attname).append(
                     default if attval is None else attval)
@@ -812,79 +780,28 @@ class GroundMotionDatabase(ContextDB):
         then the SMT takes it from a finite rupture reconstructed
         within the engine.
         """
-        # Set distance types in the "SMT" ctx
-        for attname in self.distances_context_attrs:
-            setattr(ctx, attname, [])
-    
-        # Get rupture for event
-        rup = self.get_rup(ctx)
+        # Get the distances from the finite rupture
+        oq_ctx = self.make_oq_ctx(ctx, self.get_rup(ctx))
 
-        # For each record manage the distances
-        for idx_site, rec in enumerate(records):
+        # Can take these from regular ctx if missing
+        for attname in ('repi', 'rhypo', 'rjb', 'rrup', 'rx', 'ry0'):
+            rec_attname = 'r_x' if attname == 'rx' else attname
+            dists = [getattr(rec.distance, rec_attname) for rec in records]
+            setattr(ctx, attname, np.array([
+                oq_dist if dist is None else dist
+                for dist, oq_dist in zip(dists, oq_ctx[attname])], dtype=float))
 
-            # Make ctx for given site
-            site_ctx = self.make_oq_ctx(ctx, rup, idx_site)
+        # Always take azimuth from regular ctx because the GMMs need it
+        # with respect to the strike, and not north as in the record
+        ctx.azimuth = np.array(oq_ctx.azimuth, dtype=float)
 
-            # Can take repi from regular ctx if missing
-            if rec.distance.repi is not None:
-                ctx.repi.append(rec.distance.repi)
-            else:
-                ctx.repi.append(getattr(site_ctx, 'repi')[0])
-
-            # Can take rhypo from regular ctx if missing
-            if rec.distance.rhypo is not None:
-                ctx.rhypo.append(rec.distance.rhypo)
-            else:
-                ctx.rhypo.append(getattr(site_ctx, 'rhypo')[0])
-
-            # Can take rjb from regular ctx if missing
-            if rec.distance.rjb is not None:
-                ctx.rjb.append(rec.distance.rjb)
-            else:
-                ctx.rjb.append(getattr(site_ctx, 'rjb')[0])
-
-            # Can take rrup from regular ctx if missing
-            if rec.distance.rrup is not None:
-                ctx.rrup.append(rec.distance.rrup)
-            else:
-                ctx.rrup.append(getattr(site_ctx, 'rrup')[0])
-                
-            # Can take rx from regular ctx if missing
-            if rec.distance.r_x is not None:
-                ctx.rx.append(rec.distance.r_x) # r_x vs rx
-            else:
-                ctx.rx.append(getattr(site_ctx, 'rx')[0])
-
-            # Can take ry0 from regular ctx if missing
-            if rec.distance.ry0 is not None:
-                ctx.ry0.append(rec.distance.ry0)
-            else:
-                ctx.ry0.append(getattr(site_ctx, 'ry0')[0])
-
-            # Always take azimuth from regular ctx because the GMMs need it
-            # with respect to the strike, and not north as in the record
-            ctx.azimuth.append(getattr(site_ctx, 'azimuth')[0])
-
-            # Cannot compute rvolc from regular ctx
-            if rec.distance.rvolc is None:
-                # The regular ctx currently returns rvolc = 0
-                # km by default (i.e. it cannot compute it),
-                # but better to make this explicit here)
-                ctx.rvolc.append(0.)
-            else:
-                ctx.rvolc.append(rec.distance.rvolc)
-                                     
-            # Cannot compute rcdpp from regular ctx
-            if rec.distance.rcdpp is not None:
-                ctx.rcdpp.append(rec.distance.rcdpp)
-            else:
-                # i.e. no directivity term (see CY14's
-                # get_directivity function for example)
-                ctx.rcdpp.append(0.) 
-
-        for attname in self.distances_context_attrs:
-            attval = getattr(ctx, attname)
-            setattr(ctx, attname, np.asarray(attval, dtype=float))
+        # Cannot compute rvolc (the regular ctx returns 0 km by default) and
+        # rcdpp from regular ctx. An rcdpp of 0 means no directivity term (see
+        # CY14's get_directivity function for example)
+        for attname in ('rvolc', 'rcdpp'):
+            dists = [getattr(rec.distance, attname) for rec in records]
+            setattr(ctx, attname, np.array(
+                [0. if dist is None else dist for dist in dists], dtype=float))
 
     def get_scalar(self, fle, i_m, component="Geometric"):
         """
@@ -919,31 +836,20 @@ class GroundMotionDatabase(ContextDB):
         """
         Returns the list of unique event keys from the database
         """
-        event_list = []
-        for record in self.records:
-            if not record.event.id in event_list:
-                event_list.append(record.event.id)
-        return np.array(event_list)
+        return list(dict.fromkeys(record.event.id for record in self.records))
 
     def rank_sites_by_record_count(self, threshold=0):
         """
-        Function to determine count the number of records per site and return
-        the list ranked in descending order
+        Count the number of records per site and return a dict of the count and
+        name of each site with at least the given number of records (ranked in
+        descending order)
         """
-        name_id_list = [(rec.site.id, rec.site.name) for rec in self.records]
-        name_id = dict([])
-        for name_id_pair in name_id_list:
-            if name_id_pair[0] in name_id:
-                name_id[name_id_pair[0]]["Count"] += 1
-            else:
-                name_id[name_id_pair[0]] = {"Count": 1, "Name": name_id_pair[1]}
-        counts = np.array([name_id[key]["Count"] for key in name_id])
-        sort_id = np.flipud(np.argsort(counts))
+        sites = {}
+        for rec in self.records:
+            site = sites.setdefault(rec.site.id, {"Count": 0, "Name": rec.site.name})
+            site["Count"] += 1
+        counts = np.array([site["Count"] for site in sites.values()])
+        site_ids = list(sites)
 
-        key_vals = list(name_id)
-        output_list = []
-        for idx in sort_id:
-            if name_id[key_vals[idx]]["Count"] >= threshold:
-                output_list.append((key_vals[idx], name_id[key_vals[idx]]))
-
-        return dict(output_list)
+        return {site_ids[idx]: sites[site_ids[idx]] for idx in
+                np.flipud(np.argsort(counts)) if counts[idx] >= threshold}

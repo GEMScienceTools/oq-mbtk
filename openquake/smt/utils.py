@@ -47,6 +47,10 @@ _GMPETABLE_REGEX = re.compile(r'^GMPETable\(([^)]+?)\)$')
 # GEM Global Flatfile Mappings
 CMS2_TO_G = 1/980.665
 CMS_TO_GSEC = 1/980.665
+SA_PERIODS = [ # Periods of SA within the flatfile
+    0.01, 0.025, 0.04, 0.05, 0.07, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4,
+    0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0,
+    2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
 GEM_FF_MAPPINGS = {
     # Dist types: dist cols
     "repi": "epi_dist",
@@ -59,42 +63,9 @@ GEM_FF_MAPPINGS = {
     "PGD": {"col": "rotD50_pgd", "unit": "cm", "conv_factor": 1},
     "PGV": {"col": "rotD50_pgv", "unit": "cm/s", "conv_factor": 1},
     "PGA": {"col": "rotD50_pga", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.01)": {"col": "rotD50_T0_010", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.025)": {"col": "rotD50_T0_025", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.04)": {"col": "rotD50_T0_040", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.05)": {"col": "rotD50_T0_050", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.07)": {"col": "rotD50_T0_070", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.1)": {"col": "rotD50_T0_100", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.15)": {"col": "rotD50_T0_150", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.2)": {"col": "rotD50_T0_200", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.25)": {"col": "rotD50_T0_250", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.3)": {"col": "rotD50_T0_300", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.35)": {"col": "rotD50_T0_350", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.4)": {"col": "rotD50_T0_400", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.45)": {"col": "rotD50_T0_450", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.5)": {"col": "rotD50_T0_500", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.6)": {"col": "rotD50_T0_600", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.7)": {"col": "rotD50_T0_700", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.75)": {"col": "rotD50_T0_750", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.8)": {"col": "rotD50_T0_800", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(0.9)": {"col": "rotD50_T0_900", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(1.0)": {"col": "rotD50_T1_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(1.2)": {"col": "rotD50_T1_200", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(1.4)": {"col": "rotD50_T1_400", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(1.6)": {"col": "rotD50_T1_600", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(1.8)": {"col": "rotD50_T1_800", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(2.0)": {"col": "rotD50_T2_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(2.5)": {"col": "rotD50_T2_500", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(3.0)": {"col": "rotD50_T3_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(3.5)": {"col": "rotD50_T3_500", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(4.0)": {"col": "rotD50_T4_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(4.5)": {"col": "rotD50_T4_500", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(5.0)": {"col": "rotD50_T5_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(6.0)": {"col": "rotD50_T6_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(7.0)": {"col": "rotD50_T7_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(8.0)": {"col": "rotD50_T8_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(9.0)": {"col": "rotD50_T9_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
-    "SA(10.0)": {"col": "rotD50_T10_000", "unit": "cm/s^2", "conv_factor": CMS2_TO_G}
+    **{f"SA({period})": {"col": f"rotD50_T{period:.3f}".replace(".", "_"),
+                       "unit": "cm/s^2", "conv_factor": CMS2_TO_G}
+       for period in SA_PERIODS}
     }
 
 
@@ -176,11 +147,19 @@ def add_borders(ax):
 
 
 ### Utils for value validation ###
+def remove_note(value):
+    """
+    Returns the value without the note which can follow it in the GEM flatfile
+    e.g. "10.4 (from GEESE-matched rupture used to recompute distances)"
+    """
+    return value.split("(")[0].strip()
+
+
 def positive_float(value, key, verbose=False):
     """
     Returns the float value if it is positive or zero, None otherwise.
     """
-    value = value.strip()
+    value = remove_note(value)
     if value and float(value) >= 0.0:
         return float(value)
     if verbose:
@@ -193,11 +172,11 @@ def vfloat(value, key):
     """
     Returns value or None if not possible to calculate
     """
-    value = value.strip()
+    value = remove_note(value)
     if value:
         try:
             return float(value)
-        except:
+        except ValueError:
             print("Invalid float value %s for %s" % (value, key))
     return None
 
@@ -212,7 +191,7 @@ def vint(value, key):
     if value:
         try:
             return int(value)
-        except:
+        except ValueError:
             print("Invalid int value %s for %s" % (value, key))
     return None
 
@@ -408,7 +387,8 @@ def check_gsim_list(gsim_list):
 
     If a Gsim is passed as instance, its string representation is inferred
     from the class name and optional arguments. If a Gsim is passed as string,
-    the associated class name is fetched from the OpenQuake available Gsims.
+    the associated class name is fetched from the OpenQuake available Gsims
+    (the optional arguments can be given after the class name as in a toml).
 
     :param gsim_list: list of GSIM names (str) or OpenQuake Gsims
     :return: a dict of GSIM names (str) mapped to the associated GSIM
@@ -421,6 +401,10 @@ def check_gsim_list(gsim_list):
             output_gsims[str(gs)] = gs
         elif gs in AVAILABLE_GSIMS:
             output_gsims[gs] = AVAILABLE_GSIMS[gs]()
+        elif gs.strip().startswith("["):
+            # Gsim with arguments e.g. "[AbrahamsonGulerce2020SInter]\nregion='CAS'"
+            gsim = valid.gsim(gs)
+            output_gsims[str(gsim)] = gsim
         else:
             match = _GMPETABLE_REGEX.match(gs) # GMPETable ?
             if match:

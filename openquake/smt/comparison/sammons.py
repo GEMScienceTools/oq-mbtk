@@ -69,8 +69,6 @@ def sammon(x, n=2, display=2):
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
     """
-    X = x
-
     # Map the duplicated rows once because their distance is zero
     first = (cdist(x, x) < 1e-9).argmax(axis=1)
     unique, inverse = np.unique(first, return_inverse=True)
@@ -81,30 +79,22 @@ def sammon(x, n=2, display=2):
         return [y[inverse], E]
 
     # Create distance matrix
-    xD = cdist(X, X)
+    xD = cdist(x, x)
 
     # Remaining initialisation
-    N = X.shape[0]  # hmmm, shape[1]?
+    N = len(x)
     scale = 1. / xD.sum()
 
-    [UU, DD, _] = np.linalg.svd(X)
+    UU, DD, _ = np.linalg.svd(x, full_matrices=False)
     Y = UU[:, :n]*DD[:n]
     one = np.ones([N, n])
 
+    # Set the diagonals to 1 in the distances and to 0 in their inverses
     xD = xD + np.eye(N)
-    xDinv = 1 / xD  # Returns inf where D = 0.
-    xDinv[np.isinf(xDinv)] = 0  # Fix by replacing inf with 0 (default Matlab)
+    xDinv = 1 / xD - np.eye(N)
     yD = cdist(Y, Y) + np.eye(N)
     yDinv = 1. / yD  # Returns inf where d = 0.
-
-    np.fill_diagonal(xD, 1)
-    np.fill_diagonal(yD, 1)
-    np.fill_diagonal(xDinv, 0)
     np.fill_diagonal(yDinv, 0)
-
-    xDinv[np.isnan(xDinv)] = 0
-    yDinv[np.isnan(yDinv)] = 0
-    xDinv[np.isinf(xDinv)] = 0
     yDinv[np.isinf(yDinv)] = 0  # Fix by replacing inf with 0 (default Matlab)
 
     delta = xD - yD

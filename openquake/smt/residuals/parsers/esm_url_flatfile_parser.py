@@ -26,101 +26,73 @@ Last updated 6th May 2026 (some changes were needed for column reformatting
 and how they now report the nodal plane solutions).
 """
 import os
-import shutil
+import re
 import tempfile
-import csv
-import pickle
-import numpy as np
 import pandas as pd
 
-from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
-                                                 GroundMotionRecord,
-                                                 Rupture,
-                                                 FocalMechanism,
-                                                 MECHANISM_TYPE,
-                                                 DIP_TYPE,
-                                                 GCMTNodalPlanes)
-from openquake.smt.residuals.parsers.esm_flatfile_parser import (CONV_IA_TO_MS,
-                                                                 parse_event_data,
-                                                                 parse_distances,
-                                                                 parse_site_data,
-                                                                 parse_waveform_data,
-                                                                 parse_ground_motion)
-from openquake.smt.residuals.parsers.base_database_parser import (
-    SMDatabaseReader, get_longest_usable_period)
-from openquake.smt.utils import vfloat, positive_float
+from openquake.smt.residuals.parsers.esm_flatfile_parser import ESMFlatfileParser
 
 
-HEADERS = ["event_id",
-           "event_time",
-           "ISC_ev_id",
-           "USGS_ev_id",
-           "INGV_ev_id",
-           "EMSC_ev_id",
-           "ev_nation_code",
-           "ev_latitude",
-           "ev_longitude",
-           "ev_depth_km",
-           "ev_hyp_ref",
-           "fm_type_code",
-           "ML",
-           "ML_ref",
-           "Mw",
-           "Mw_ref",
-           "Ms",
-           "Ms_ref",
-           "EMEC_Mw",
-           "EMEC_Mw_type",
-           "EMEC_Mw_ref",
-           "es_strike",
-           "es_dip",
-           "es_rake",
-           "es_strike_dip_rake_ref",
-           "es_z_top",
-           "es_z_top_ref",
-           "es_length",
-           "es_width",
-           "es_geometry_ref",
-           "network_code",
-           "station_code",
-           "location_code",
-           "instrument_code",
-           "sensor_depth_m",
-           "proximity_code",
-           "housing_code",
-           "installation_code",
-           "st_nation_code",
-           "st_latitude",
-           "st_longitude",
-           "st_elevation",
-           "ec8_code",
-           "ec8_code_method",
-           "ec8_code_ref",
-           "vs30_m_sec",
-           "vs30_ref",
-           "vs30_calc_method",
-           "vs30_meas_type",
-           "slope_deg",
-           "vs30_m_sec_WA",
-           "epi_dist",
-           "epi_az",
-           "JB_dist",
-           "rup_dist",
-           "Rx_dist",
-           "Ry0_dist",
-           "instrument_type_code",
-           "late_triggered_flag_01",
-           "U_channel_code",
-           "U_azimuth_deg",
-           "V_channel_code",
-           "V_azimuth_deg",
-           "W_channel_code",
-           "U_hp",
-           "V_hp",
-           "W_hp",
-           "U_lp",
-           "V_lp",
-           "W_lp"]
+# Columns of the metadata within the esm18 flatfile and the esm url flatfile
+METADATA_COLUMNS = {
+    "event_id": "esm_event_id",
+    "event_time": "event_time",
+    "ev_latitude": "ev_latitude",
+    "ev_longitude": "ev_longitude",
+    "ev_depth_km": "ev_depth_km",
+    "fm_type_code": "fm_type_code",
+    "ML": "ml",
+    "ML_ref": "ml_ref",
+    "Mw": "mw",
+    "Mw_ref": "mw_ref",
+    "Ms": "ms",
+    "Ms_ref": "ms_ref",
+    "EMEC_Mw": "emec_mw",
+    "EMEC_Mw_type": "emec_mw_type",
+    "EMEC_Mw_ref": "emec_mw_ref",
+    "es_strike": "es_strike",
+    "es_dip": "es_dip",
+    "es_rake": "es_rake",
+    "es_z_top": "es_z_top",
+    "es_length": "es_length",
+    "es_width": "es_width",
+    "network_code": "network_code",
+    "station_code": "station_code",
+    "location_code": "location_code",
+    "instrument_code": "instrument_type_code",
+    "sensor_depth_m": "sensor_depth_m",
+    "housing_code": "housing",
+    "st_latitude": "st_latitude",
+    "st_longitude": "st_longitude",
+    "st_elevation": "st_elevation",
+    "vs30_m_sec": "vs30_m_s",
+    "slope_deg": "slope_deg",
+    "vs30_m_sec_WA": "vs30_m_s_wa",
+    "epi_dist": "epi_dist",
+    "epi_az": "epi_az",
+    "JB_dist": "jb_dist",
+    "rup_dist": "rup_dist",
+    "Rx_dist": "rx_dist",
+    "Ry0_dist": "ry0_dist",
+    "late_triggered_flag_01": "late_triggered_event_01",
+    "U_azimuth_deg": "u_azimuth_deg",
+    "V_azimuth_deg": "v_azimuth_deg",
+    "U_hp": "u_hp",
+    "V_hp": "v_hp",
+    "W_hp": "w_hp",
+    "U_lp": "u_lp",
+    "V_lp": "v_lp",
+    "W_lp": "w_lp",
+}
+
+# Intensity measures e.g. "rotd50_t0_010" (the Arias intensity is "ai" in some
+# of the older versions, and "rot_d00_t90" is a typo in the current version)
+IM_COLUMN = re.compile(
+    r"(u|v|w|rot_?d00|rotd50|rotd100)_(pga|pgv|pgd|t90|housner|cav|ia|ai|t\d+_\d+)")
+
+ESM18_IMTS = {"cav": "CAV", "ai": "ia"}
+
+NULL_VALUES = ["", "NULL", "null", "NaN", "nan", "None"]
 
 
 def convert_bracketed_value(val):
@@ -128,543 +100,70 @@ def convert_bracketed_value(val):
     Clean up the nodal plane solutions and if multiple are
     provided take the first one.
     """
-    # Might be empty
-    if pd.isna(val):
-        return np.nan
-    
-    # Get a string
-    val_str = str(val).strip()
-    
     # If null or list of null...
-    if 'NULL' in val_str:
-        return np.nan
-    
-    # Remove brackets
-    val_str = val_str.strip('[]')
-    
-    # If comma separated, take first
-    if ',' in val_str:
-        val_str = val_str.split(',')[0].strip()
-    
-    # Remove quotes if any
-    val_str = val_str.strip("'\"")
-    
-    return float(val_str)
+    if "NULL" in val:
+        return ""
 
+    # Remove brackets and quotes, and if comma separated take first
+    return val.strip("[] ").split(",")[0].strip("'\" ")
 
-def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
-    """
-    Parse rupture mechanism.
-
-    NOTE: The esm URL format flatfile does not contain necessarily provide
-    an ``event_source_id`` value for each record providing finite rupture
-    information, and therefore this function differs from the same one
-    within the esm18 parser (within which if there is an ``event_source_id``
-    there is also complete finite rupture information e.g. length, width).
-    """
-    # Get the SoF
-    sof = metadata["fm_type_code"]
-
-    # Rupture geometry (each None if not provided)
-    length = positive_float(metadata["es_length"], "es_length")
-    width = positive_float(metadata["es_width"], "es_width")
-    ztor = positive_float(metadata["es_z_top"], "es_z_top")
-
-    # Initial rupture
-    rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
-
-    # Mechanism
-    mechanism = FocalMechanism(
-        eq_id,
-        eq_name,
-        GCMTNodalPlanes(),
-        mechanism_type=sof)
-    
-    # See if focal mechanism exists and get it if so
-    fm_set = []
-    for key in ["es_strike", "es_dip", "es_rake"]:
-        # Nodal plane values already cleaned using convert_bracketed_value
-        if key in metadata:
-            fm_param = vfloat(metadata[key], key)
-            if fm_param is not None:
-                fm_set.append(fm_param)
-
-    if len(fm_set) == 3:
-        # Has a valid focal mechanism
-        mechanism.nodal_planes.nodal_plane_1 = {
-            "strike": fm_set[0], "dip": fm_set[1], "rake": fm_set[2]}
-
-    if not mechanism.nodal_planes.nodal_plane_1:
-        # No information - base on style-of-faulting code
-        mechanism.nodal_planes.nodal_plane_1 = {
-            "strike": 0.0, "dip": DIP_TYPE[sof], "rake": MECHANISM_TYPE[sof]
-            }
-        
-    return rupture, mechanism
 
 def parse_esm_url(esm):
     """
     Convert from esm URL format flatfile to esm18 format flatfile.
     """
-    # Arias intensity columns are diff in older versions so handle
-    ai_cols = {}
-    suffix = "_ai" if 'u_ai' in esm.columns else "_ia"
-    for col in ["u", 'v', 'w', 'rotd50', 'rotd100', 'rotd00']:
-        ai_cols[col] = f"{col}{suffix}"
-
     # The typo in the housing header is corrected in newer versions, which also
     # do not have the magnitude type of the EMEC magnitudes
-    housing = esm["housing"] if "housing" in esm.columns else esm["hounsing"]
-    emec_mw_type = esm["emec_mw_type"] if "emec_mw_type" in esm.columns else None
+    esm = esm.rename(columns={"hounsing": "housing"})
+    if "emec_mw_type" not in esm.columns:
+        esm["emec_mw_type"] = ""
 
-    # Construct dataframe with original esm format 
-    esm_original_headers = pd.DataFrame(
-    {
-    # Non-GMIM headers   
-    "event_id":esm.esm_event_id,                                       
-    "event_time":esm.event_time.str.replace('T',' '),
-    "ISC_ev_id":esm.isc_event_id,
-    "USGS_ev_id":esm.usgs_event_id,
-    "INGV_ev_id":esm.ingv_event_id,
-    "EMSC_ev_id":esm.emsc_event_id,
-    "ev_nation_code":esm.ev_nation_code,
-    "ev_latitude":esm.ev_latitude,    
-    "ev_longitude":esm.ev_longitude,   
-    "ev_depth_km":esm.ev_depth_km,
-    "ev_hyp_ref":None,
-    "fm_type_code":esm.fm_type_code,
-    "ML":esm.ml,
-    "ML_ref":esm.ml_ref,
-    "Mw":esm.mw,
-    "Mw_ref":esm.mw_ref,
-    "Ms":esm.ms,
-    "Ms_ref":esm.ms_ref,
-    "EMEC_Mw":esm.emec_mw,
-    "EMEC_Mw_type":emec_mw_type,
-    "EMEC_Mw_ref":esm.emec_mw_ref,
+    # Get the metadata
+    data = {esm18: esm[url] for esm18, url in METADATA_COLUMNS.items()}
+    for col in ["es_strike", "es_dip", "es_rake", "es_length", "es_width", "es_z_top"]:
+        data[col] = data[col].apply(convert_bracketed_value)
 
-    "es_strike":esm.es_strike,
-    "es_dip":esm.es_dip,
-    "es_rake":esm.es_rake,
-    "es_strike_dip_rake_ref":None, 
-    "es_z_top":esm.es_z_top,
-    "es_z_top_ref":esm.es_z_top_ref,
-    "es_length":esm.es_length,   
-    "es_width":esm.es_width,
-    "es_geometry_ref":esm.es_geometry_ref,
- 
-    "network_code":esm.network_code,
-    "station_code":esm.station_code,
-    "location_code":esm.location_code,
-    "instrument_code":esm.instrument_type_code,     
-    "sensor_depth_m":esm.sensor_depth_m,
-    "proximity_code":esm.proximity,
-    "housing_code":housing,
-    "installation_code":esm.installation,
-    "st_nation_code":esm.st_nation_code,
-    "st_latitude":esm.st_latitude,
-    "st_longitude":esm.st_longitude,
-    "st_elevation":esm.st_elevation,
-    
-    "ec8_code":esm.ec8_code,
-    "ec8_code_method":None,
-    "ec8_code_ref":None,
-    "vs30_m_sec":esm.vs30_m_s,
-    "vs30_ref":None,
-    "vs30_calc_method":None, 
-    "vs30_meas_type":esm.vs30_meas_type,
-    "slope_deg":esm.slope_deg,
-    "vs30_m_sec_WA":esm.vs30_m_s_wa,
- 
-    "epi_dist":esm.epi_dist,
-    "epi_az":esm.epi_az,  
-    "JB_dist":esm.jb_dist,
-    "rup_dist":esm.rup_dist, 
-    "Rx_dist":esm.rx_dist, 
-    "Ry0_dist":esm.ry0_dist,
- 
-    "instrument_type_code":esm.instrument_type_code,      
-    "late_triggered_flag_01":esm.late_triggered_event_01,
-    "U_channel_code":esm.u_channel_code,
-    "U_azimuth_deg":esm.u_azimuth_deg,
-    "V_channel_code":esm.v_channel_code,
-    "V_azimuth_deg":esm.v_azimuth_deg,
-    "W_channel_code":esm.w_channel_code,
-    
-    "U_hp":esm.u_hp,
-    "V_hp":esm.v_hp,
-    "W_hp":esm.w_hp,  
-    "U_lp":esm.u_lp,
-    "V_lp":esm.v_lp,
-    "W_lp":esm.w_lp,
-     
-    "U_pga":esm.u_pga,
-    "V_pga":esm.v_pga,
-    "W_pga":esm.w_pga,
-    "rotD50_pga":esm.rotd50_pga,
-    "rotD100_pga":esm.rotd100_pga,
-    "rotD00_pga":esm.rotd00_pga,
-    "U_pgv":esm.u_pgv,
-    "V_pgv":esm.v_pgv,
-    "W_pgv":esm.w_pgv,
-    "rotD50_pgv":esm.rotd50_pgv,
-    "rotD100_pgv":esm.rotd100_pgv,
-    "rotD00_pgv":esm.rotd00_pgv,
-    "U_pgd":esm.u_pgd,
-    "V_pgd":esm.v_pgd,
-    "W_pgd":esm.w_pgd,
-    "rotD50_pgd":esm.rotd50_pgd,
-    "rotD100_pgd":esm.rotd100_pgd,
-    "rotD00_pgd":esm.rotd00_pgd,
-    "U_T90":esm.u_t90,
-    "V_T90":esm.v_t90,
-    "W_T90":esm.w_t90,
-    "rotD50_T90":esm.rotd50_t90,
-    "rotD100_T90":esm.rotd100_t90,
-    "rotD00_T90":esm.rot_d00_t90, # This header has typo in current db version 
-    "U_housner":esm.u_housner,
-    "V_housner":esm.v_housner,
-    "W_housner":esm.w_housner,
-    "rotD50_housner":esm.rotd50_housner,
-    "rotD100_housner":esm.rotd100_housner,
-    "rotD00_housner":esm.rotd00_housner,
-    "U_CAV":esm.u_cav,
-    "V_CAV":esm.v_cav,
-    "W_CAV":esm.w_cav,
-    "rotD50_CAV":esm.rotd50_cav,
-    "rotD100_CAV":esm.rotd100_cav,
-    "rotD00_CAV":esm.rotd00_cav,
-    "U_ia":esm[ai_cols['u']],
-    "V_ia":esm[ai_cols['v']],
-    "W_ia":esm[ai_cols['w']],
-    "rotD50_ia":esm[ai_cols['rotd50']],
-    "rotD100_ia":esm[ai_cols['rotd100']],
-    "rotD00_ia":esm[ai_cols['rotd00']],
-    
-    "U_T0_010":esm.u_t0_010,
-    "U_T0_025":esm.u_t0_025,
-    "U_T0_040":esm.u_t0_040,
-    "U_T0_050":esm.u_t0_050,
-    "U_T0_070":esm.u_t0_070,
-    "U_T0_100":esm.u_t0_100,
-    "U_T0_150":esm.u_t0_150,
-    "U_T0_200":esm.u_t0_200,
-    "U_T0_250":esm.u_t0_250,
-    "U_T0_300":esm.u_t0_300,
-    "U_T0_350":esm.u_t0_350,
-    "U_T0_400":esm.u_t0_400,
-    "U_T0_450":esm.u_t0_450,
-    "U_T0_500":esm.u_t0_500,
-    "U_T0_600":esm.u_t0_600,
-    "U_T0_700":esm.u_t0_700,
-    "U_T0_750":esm.u_t0_750,
-    "U_T0_800":esm.u_t0_800,
-    "U_T0_900":esm.u_t0_900,
-    "U_T1_000":esm.u_t1_000,
-    "U_T1_200":esm.u_t1_200,
-    "U_T1_400":esm.u_t1_400,
-    "U_T1_600":esm.u_t1_600,
-    "U_T1_800":esm.u_t1_800,
-    "U_T2_000":esm.u_t2_000,
-    "U_T2_500":esm.u_t2_500,
-    "U_T3_000":esm.u_t3_000,
-    "U_T3_500":esm.u_t3_500,
-    "U_T4_000":esm.u_t4_000,
-    "U_T4_500":esm.u_t4_500,
-    "U_T5_000":esm.u_t5_000,
-    "U_T6_000":esm.u_t6_000,
-    "U_T7_000":esm.u_t7_000,
-    "U_T8_000":esm.u_t8_000,
-    "U_T9_000":esm.u_t9_000,
-    "U_T10_000":esm.u_t10_000,
-       
-    "V_T0_010":esm.v_t0_010,
-    "V_T0_025":esm.v_t0_025,
-    "V_T0_040":esm.v_t0_040,
-    "V_T0_050":esm.v_t0_050,
-    "V_T0_070":esm.v_t0_070,
-    "V_T0_100":esm.v_t0_100,
-    "V_T0_150":esm.v_t0_150,
-    "V_T0_200":esm.v_t0_200,
-    "V_T0_250":esm.v_t0_250,
-    "V_T0_300":esm.v_t0_300,
-    "V_T0_350":esm.v_t0_350,
-    "V_T0_400":esm.v_t0_400,
-    "V_T0_450":esm.v_t0_450,
-    "V_T0_500":esm.v_t0_500,
-    "V_T0_600":esm.v_t0_600,
-    "V_T0_700":esm.v_t0_700,
-    "V_T0_750":esm.v_t0_750,
-    "V_T0_800":esm.v_t0_800,
-    "V_T0_900":esm.v_t0_900,
-    "V_T1_000":esm.v_t1_000,
-    "V_T1_200":esm.v_t1_200,
-    "V_T1_400":esm.v_t1_400,
-    "V_T1_600":esm.v_t1_600,
-    "V_T1_800":esm.v_t1_800,
-    "V_T2_000":esm.v_t2_000,
-    "V_T2_500":esm.v_t2_500,
-    "V_T3_000":esm.v_t3_000,
-    "V_T3_500":esm.v_t3_500,
-    "V_T4_000":esm.v_t4_000,
-    "V_T4_500":esm.v_t4_500,
-    "V_T5_000":esm.v_t5_000,
-    "V_T6_000":esm.v_t6_000,
-    "V_T7_000":esm.v_t7_000,
-    "V_T8_000":esm.v_t8_000,
-    "V_T9_000":esm.v_t9_000,
-    "V_T10_000":esm.v_t10_000,
-    
-    "W_T0_010":esm.w_t0_010,
-    "W_T0_025":esm.w_t0_025,
-    "W_T0_040":esm.w_t0_040,
-    "W_T0_050":esm.w_t0_050,
-    "W_T0_070":esm.w_t0_070,
-    "W_T0_100":esm.w_t0_100,
-    "W_T0_150":esm.w_t0_150,
-    "W_T0_200":esm.w_t0_200,
-    "W_T0_250":esm.w_t0_250,
-    "W_T0_300":esm.w_t0_300,
-    "W_T0_350":esm.w_t0_350,
-    "W_T0_400":esm.w_t0_400,
-    "W_T0_450":esm.w_t0_450,
-    "W_T0_500":esm.w_t0_500,
-    "W_T0_600":esm.w_t0_600,
-    "W_T0_700":esm.w_t0_700,
-    "W_T0_750":esm.w_t0_750,
-    "W_T0_800":esm.w_t0_800,
-    "W_T0_900":esm.w_t0_900,
-    "W_T1_000":esm.w_t1_000,
-    "W_T1_200":esm.w_t1_200,
-    "W_T1_400":esm.w_t1_400,
-    "W_T1_600":esm.w_t1_600,
-    "W_T1_800":esm.w_t1_800,
-    "W_T2_000":esm.w_t2_000,
-    "W_T2_500":esm.w_t2_500,
-    "W_T3_000":esm.w_t3_000,
-    "W_T3_500":esm.w_t3_500,
-    "W_T4_000":esm.w_t4_000,
-    "W_T4_500":esm.w_t4_500,
-    "W_T5_000":esm.w_t5_000,
-    "W_T6_000":esm.w_t6_000,
-    "W_T7_000":esm.w_t7_000,
-    "W_T8_000":esm.w_t8_000,
-    "W_T9_000":esm.w_t9_000,
-    "W_T10_000":esm.w_t10_000,
-    
-    "rotD50_T0_010":esm.rotd50_t0_010,
-    "rotD50_T0_025":esm.rotd50_t0_025,
-    "rotD50_T0_040":esm.rotd50_t0_040,
-    "rotD50_T0_050":esm.rotd50_t0_050,
-    "rotD50_T0_070":esm.rotd50_t0_070,
-    "rotD50_T0_100":esm.rotd50_t0_100,
-    "rotD50_T0_150":esm.rotd50_t0_150,
-    "rotD50_T0_200":esm.rotd50_t0_200,
-    "rotD50_T0_250":esm.rotd50_t0_250,
-    "rotD50_T0_300":esm.rotd50_t0_300,
-    "rotD50_T0_350":esm.rotd50_t0_350,
-    "rotD50_T0_400":esm.rotd50_t0_400,
-    "rotD50_T0_450":esm.rotd50_t0_450,
-    "rotD50_T0_500":esm.rotd50_t0_500,
-    "rotD50_T0_600":esm.rotd50_t0_600,
-    "rotD50_T0_700":esm.rotd50_t0_700,
-    "rotD50_T0_750":esm.rotd50_t0_750,
-    "rotD50_T0_800":esm.rotd50_t0_800,
-    "rotD50_T0_900":esm.rotd50_t0_900,
-    "rotD50_T1_000":esm.rotd50_t1_000,
-    "rotD50_T1_200":esm.rotd50_t1_200,
-    "rotD50_T1_400":esm.rotd50_t1_400,
-    "rotD50_T1_600":esm.rotd50_t1_600,
-    "rotD50_T1_800":esm.rotd50_t1_800,
-    "rotD50_T2_000":esm.rotd50_t2_000,
-    "rotD50_T2_500":esm.rotd50_t2_500,
-    "rotD50_T3_000":esm.rotd50_t3_000,
-    "rotD50_T3_500":esm.rotd50_t3_500,
-    "rotD50_T4_000":esm.rotd50_t4_000,
-    "rotD50_T4_500":esm.rotd50_t4_500,
-    "rotD50_T5_000":esm.rotd50_t5_000,
-    "rotD50_T6_000":esm.rotd50_t6_000,
-    "rotD50_T7_000":esm.rotd50_t7_000,
-    "rotD50_T8_000":esm.rotd50_t8_000,
-    "rotD50_T9_000":esm.rotd50_t9_000,
-    "rotD50_T10_000":esm.rotd50_t10_000,
-       
-    
-    "rotD100_T0_010":esm.rotd100_t0_010,
-    "rotD100_T0_025":esm.rotd100_t0_025,
-    "rotD100_T0_040":esm.rotd100_t0_040,
-    "rotD100_T0_050":esm.rotd100_t0_050,
-    "rotD100_T0_070":esm.rotd100_t0_070,
-    "rotD100_T0_100":esm.rotd100_t0_100,
-    "rotD100_T0_150":esm.rotd100_t0_150,
-    "rotD100_T0_200":esm.rotd100_t0_200,
-    "rotD100_T0_250":esm.rotd100_t0_250,
-    "rotD100_T0_300":esm.rotd100_t0_300,
-    "rotD100_T0_350":esm.rotd100_t0_350,
-    "rotD100_T0_400":esm.rotd100_t0_400,
-    "rotD100_T0_450":esm.rotd100_t0_450,
-    "rotD100_T0_500":esm.rotd100_t0_500,
-    "rotD100_T0_600":esm.rotd100_t0_600,
-    "rotD100_T0_700":esm.rotd100_t0_700,
-    "rotD100_T0_750":esm.rotd100_t0_750,
-    "rotD100_T0_800":esm.rotd100_t0_800,
-    "rotD100_T0_900":esm.rotd100_t0_900,
-    "rotD100_T1_000":esm.rotd100_t1_000,
-    "rotD100_T1_200":esm.rotd100_t1_200,
-    "rotD100_T1_400":esm.rotd100_t1_400,
-    "rotD100_T1_600":esm.rotd100_t1_600,
-    "rotD100_T1_800":esm.rotd100_t1_800,
-    "rotD100_T2_000":esm.rotd100_t2_000,
-    "rotD100_T2_500":esm.rotd100_t2_500,
-    "rotD100_T3_000":esm.rotd100_t3_000,
-    "rotD100_T3_500":esm.rotd100_t3_500,
-    "rotD100_T4_000":esm.rotd100_t4_000,
-    "rotD100_T4_500":esm.rotd100_t4_500,
-    "rotD100_T5_000":esm.rotd100_t5_000,
-    "rotD100_T6_000":esm.rotd100_t6_000,
-    "rotD100_T7_000":esm.rotd100_t7_000,
-    "rotD100_T8_000":esm.rotd100_t8_000,
-    "rotD100_T9_000":esm.rotd100_t9_000,
-    "rotD100_T10_000":esm.rotd100_t10_000,      
- 
-    "rotD00_T0_010":esm.rotd00_t0_010,
-    "rotD00_T0_025":esm.rotd00_t0_025,
-    "rotD00_T0_040":esm.rotd00_t0_040,
-    "rotD00_T0_050":esm.rotd00_t0_050,
-    "rotD00_T0_070":esm.rotd00_t0_070,
-    "rotD00_T0_100":esm.rotd00_t0_100,
-    "rotD00_T0_150":esm.rotd00_t0_150,
-    "rotD00_T0_200":esm.rotd00_t0_200,
-    "rotD00_T0_250":esm.rotd00_t0_250,
-    "rotD00_T0_300":esm.rotd00_t0_300,
-    "rotD00_T0_350":esm.rotd00_t0_350,
-    "rotD00_T0_400":esm.rotd00_t0_400,
-    "rotD00_T0_450":esm.rotd00_t0_450,
-    "rotD00_T0_500":esm.rotd00_t0_500,
-    "rotD00_T0_600":esm.rotd00_t0_600,
-    "rotD00_T0_700":esm.rotd00_t0_700,
-    "rotD00_T0_750":esm.rotd00_t0_750,
-    "rotD00_T0_800":esm.rotd00_t0_800,
-    "rotD00_T0_900":esm.rotd00_t0_900,
-    "rotD00_T1_000":esm.rotd00_t1_000,
-    "rotD00_T1_200":esm.rotd00_t1_200,
-    "rotD00_T1_400":esm.rotd00_t1_400,
-    "rotD00_T1_600":esm.rotd00_t1_600,
-    "rotD00_T1_800":esm.rotd00_t1_800,
-    "rotD00_T2_000":esm.rotd00_t2_000,
-    "rotD00_T2_500":esm.rotd00_t2_500,
-    "rotD00_T3_000":esm.rotd00_t3_000,
-    "rotD00_T3_500":esm.rotd00_t3_500,
-    "rotD00_T4_000":esm.rotd00_t4_000,
-    "rotD00_T4_500":esm.rotd00_t4_500,
-    "rotD00_T5_000":esm.rotd00_t5_000,
-    "rotD00_T6_000":esm.rotd00_t6_000,
-    "rotD00_T7_000":esm.rotd00_t7_000,
-    "rotD00_T8_000":esm.rotd00_t8_000,
-    "rotD00_T9_000":esm.rotd00_t9_000,
-    "rotD00_T10_000":esm.rotd00_t10_000})
-    
-    # Export to tmp
-    tmp = os.path.join(tempfile.mkdtemp(), 'tmp.csv')
-    esm_original_headers.to_csv(tmp, sep=';')
+    # NOTE: The URL format flatfile does not necessarily provide complete finite
+    # rupture information if there is an "event_source_id", so its nodal plane is
+    # used as that of an event without one in the esm18 flatfile
+    data["event_source_id"] = ""
+    for col in ["strike", "dip", "rake"]:
+        data[f"{col}_1"] = data[f"es_{col}"]
 
-    return tmp
+    # Get the intensity measures
+    for col in esm.columns:
+        match = IM_COLUMN.fullmatch(col)
+        if match:
+            comp, imt = match.groups()
+            comp = comp.replace("_", "").replace("rotd", "rotD")
+            comp = comp if comp.startswith("rot") else comp.upper()
+            if imt.startswith("t"):
+                imt = imt.upper()
+            data[f"{comp}_{ESM18_IMTS.get(imt, imt)}"] = esm[col]
+
+    return pd.DataFrame(data)
 
 
-class ESMFlatfileParserURL(SMDatabaseReader):
+class ESMFlatfileParserURL(ESMFlatfileParser):
     """
     Parses the data from the flatfile to a set of metadata objects.
     """
-    def parse(self, location='./'):
-        """
-        Parse the flatfile.
-        """
-        assert os.path.isfile(self.input_files)
-        # Read in csv
-        with open(self.input_files, "r", encoding="utf-8", newline='') as f:
-            reader = csv.DictReader(f, delimiter=";")
-            headers = reader.fieldnames
-            for hdr in HEADERS:
-                if hdr not in headers:
-                    raise ValueError("Required header %s is missing in file" % hdr)
-            self.database = GroundMotionDatabase(self.id, self.name)
-            records = os.path.join(location, "records")
-            self.parse_rows(reader, lambda row, record: parse_ground_motion(
-                records, row, record, headers, ia_factor=CONV_IA_TO_MS))
-
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, flatfile_location):
         """
-        Quick and dirty full database builder!
+        Build the database from a flatfile in the esm URL format. See the
+        superclass docstring for details.
         """
         # Import esm url format strong-motion flatfile (the delimiter is either
         # a comma or a semicolon depending on the version)
         with open(flatfile_location, "r", encoding="utf-8") as f:
             header = f.readline()
         sep = ";" if header.count(";") > header.count(",") else ","
-        esm = pd.read_csv(flatfile_location, sep=sep, low_memory=False)
+        # NOTE: Read as text so that the codes are not modified (e.g. "00")
+        esm = pd.read_csv(flatfile_location, sep=sep, dtype=str, na_filter=False)
+        esm = esm.replace(NULL_VALUES, "")
 
-        # Clean up the nodal plane solutions and take the first one if multiple
-        for col in [
-            "es_strike", "es_dip", "es_rake", "es_length", "es_width", "es_z_top"]:
-            esm[col] = esm[col].apply(convert_bracketed_value)
-
-        # Handle empty fm type values
-        esm['fm_type_code'] = [fm if pd.notnull(fm) else "U" for fm in esm.fm_type_code]
-
-        if os.path.exists(output_location):
-            raise IOError("Target database directory %s already exists!"
-                          % output_location)
-        os.mkdir(output_location)
-
-        # Get path to tmp csv containing reformatted dataframe
-        tmp = parse_esm_url(esm)
-        
-        # Add on the records folder
-        os.mkdir(os.path.join(output_location, "records"))
-        
-        # Create an instance of the parser class
-        database = cls(dbid, dbname, tmp)
-        
-        # Parse the records
-        print("Parsing Records ...")
-        database.parse(location=output_location)
-        shutil.rmtree(os.path.dirname(tmp))
-
-        # Save itself to file
-        metadata_file = os.path.join(output_location, "metadatafile.pkl")
-        print("Storing metadata to file %s" % metadata_file)
-        with open(metadata_file, "wb+") as f:
-            pickle.dump(database.database, f)
-            
-        return database
-
-    def _parse_record(self, metadata):
-        """
-        Parse a record.
-        """
-        # Waveform ID not provided in file so concatenate Event and Station ID
-        wfid = "_".join([metadata["event_id"],
-                         metadata["network_code"],
-                         metadata["station_code"],
-                         metadata["location_code"]]
-                         )
-        wfid = wfid.replace("-", "_").replace("__", "_").strip()
-        
-        # Parse the event metadata
-        event = parse_event_data(metadata, parse_rupture_mechanism)
-        
-        # Parse the distance metadata
-        distances = parse_distances(metadata, event.depth)
-        
-        # Parse the station metadata
-        site = parse_site_data(metadata)
-        
-        # Parse waveform data
-        xcomp, ycomp, vertical = parse_waveform_data(metadata, wfid)
-        return GroundMotionRecord(wfid,
-                                  event, distances, site,
-                                  xcomp, ycomp,
-                                  vertical=vertical,
-                                  longest_period=get_longest_usable_period(
-                                      xcomp, ycomp))
+        with tempfile.TemporaryDirectory() as tmp:
+            reformatted = os.path.join(tmp, "tmp.csv")
+            parse_esm_url(esm).to_csv(reformatted, index=False)
+            return super().autobuild(dbid, dbname, output_location, reformatted)

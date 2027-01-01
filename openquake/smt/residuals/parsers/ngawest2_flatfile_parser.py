@@ -18,71 +18,67 @@
 """
 Parser for the NGAWest2 flatfile.
 """
-import pandas as pd
 import os
-import shutil
 import tempfile
-import csv
 import numpy as np
-import copy
-import h5py
-import pickle
-from math import sqrt
+import pandas as pd
 
-from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
-                                                 GroundMotionRecord,
-                                                 Earthquake,
-                                                 Magnitude,
-                                                 Rupture,
-                                                 FocalMechanism,
-                                                 MECHANISM_TYPE,
-                                                 DIP_TYPE, 
-                                                 GCMTNodalPlanes,
-                                                 Component,
-                                                 RecordSite,
-                                                 RecordDistance)
-from openquake.smt.residuals.parsers.base_database_parser import SMDatabaseReader
-from openquake.smt import utils
+from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParser
 
 
 CONV_TO_CMS2 = 980.665
 
-HDEFS = ["rotD50"]
+MISSING = -999
 
-HEADERS = ["event_id",
-           "event_time",
-           "ev_latitude",
-           "ev_longitude",
-           "ev_depth_km",
-           "fm_type_code",
-           "Mw",
-           "es_strike",
-           "es_dip",
-           "es_rake",
-           "es_z_top",
-           "es_length",
-           "es_width",
-           "network_code",
-           "station_code",
-           "st_latitude",
-           "st_longitude",
-           "vs30_m_sec",
-           "vs30_meas_type",
-           "z1pt0 (m)",
-           "z2pt5 (km)",
-           "epi_dist",
-           "JB_dist",
-           "rup_dist",
-           "Rx_dist",
-           "U_hp",
-           "V_hp",
-           "W_hp",
-           "U_lp",
-           "V_lp",
-           "W_lp",
-           "lowest_usable_freq",
-           "mainshock_aftershock_flag_from_db",
-           "CJB_dist"]
+# Columns of the metadata within the GEM flatfile and the NGAWest2 flatfile
+METADATA_COLUMNS = {
+    "ev_latitude": "Hypocenter Latitude (deg)",
+    "ev_longitude": "Hypocenter Longitude (deg)",
+    "ev_depth_km": "Hypocenter Depth (km)",
+    "Mw": "Earthquake Magnitude",
+    "es_strike": "Strike (deg)",
+    "es_dip": "Dip (deg)",
+    "es_rake": "Rake Angle (deg)",
+    "es_z_top": "Depth to Top Of Fault Rupture Model",
+    "es_length": "Fault Rupture Length for Calculation of Ry (km)",
+    "es_width": "Fault Rupture Width (km)",
+    "st_latitude": "Station Latitude",
+    "st_longitude": "Station Longitude",
+    "vs30_m_sec": "Vs30 (m/s) selected for analysis",
+    # No preference is given between the H11 and S4 CVM models but the H11 model
+    # covers more of the Southern California stations
+    "z1pt0 (m)": "Northern CA/Southern CA - H11 Z1 (m)",
+    "epi_dist": "EpiD (km)",
+    "JB_dist": "Joyner-Boore Dist. (km)",
+    "rup_dist": "ClstD (km)",
+    "Rx_dist": "Rx",
+    "CJB_dist": "CRjb",
+    "U_azimuth_deg": "H1 azimth (degrees)",
+    "V_azimuth_deg": "H2 azimith (degrees)",
+    "U_hp": "HP-H1 (Hz)",
+    "V_hp": "HP-H2 (Hz)",
+    "U_lp": "LP-H1 (Hz)",
+    "V_lp": "LP-H2 (Hz)",
+}
+
+# Columns which must be available for a record to be used
+REQUIRED_COLUMNS = ["Hypocenter Latitude (deg)",
+                    "Hypocenter Longitude (deg)",
+                    "Hypocenter Depth (km)",
+                    "PGA (g)",
+                    "Mo (dyne.cm)",
+                    "Station Name",
+                    "Strike (deg)", "Dip (deg)", "Rake Angle (deg)",
+                    "EpiD (km)",
+                    "Station Latitude", "Station Longitude"]
+
+# ESM18 style of faulting for each "Mechanism Based on Rake Angle"
+STYLES_OF_FAULTING = {0: "SS", -999: "SS", 1: "NF", 4: "NF", 2: "TF", 3: "TF"}
+
+# Periods of the GEM flatfile
+PERIODS = [0.01, 0.025, 0.04, 0.05, 0.07, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4,
+           0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0,
+           2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
 
 
 def _get_event_time(rec):
@@ -91,336 +87,108 @@ def _get_event_time(rec):
     12th of March or 03:12). Returns None if the date is missing, and assumes
     midnight if only the time is missing.
     """
-    if rec.YEAR == -999 or rec.MODY == -999:
+    if rec.YEAR == MISSING or rec.MODY == MISSING:
         return None
     month, day = divmod(int(rec.MODY), 100)
-    hour, minute = divmod(int(rec.HRMN), 100) if rec.HRMN != -999 else (0, 0)
+    hour, minute = divmod(int(rec.HRMN), 100) if rec.HRMN != MISSING else (0, 0)
     return (f"{int(rec.YEAR):04d}-{month:02d}-{day:02d} "
             f"{hour:02d}:{minute:02d}:00")
 
 
-def _parse_ngawest2(ngawest2, ngawest2_vert, Initial_ngawest2_size):    
+def _get_intensity_measures(ngawest2, comp):
     """
-    Convert NGAWest2 flatfile into an ESM format flatfile which
-    can be readily parsed into SMT metadata.
+    Get the intensity measures of a flatfile with the headers and the units of
+    the GEM flatfile for the given component.
     """
-    # Reformat/map some of the metadata
-    ngawest2['event_time'] = pd.Series()
-    ngawest2['event_id'] = pd.Series()
-    ngawest2['fm_type'] = pd.Series()
-    ngawest2['station_id'] = pd.Series()
-    ngawest2['vs30_meas'] = pd.Series()
+    # Interpolate between SA(T=4.4s) and SA(T=4.6s) for SA(T=4.5)
+    ngawest2["T4.500S"] = (ngawest2["T4.400S"] + ngawest2["T4.600S"]) / 2
 
-    # Wooddell & Abrahamson (2014) class -> mainshock/aftershock/foreshock label
-    def _wa_class_to_label(val):
-        if pd.isnull(val):
-            return 'undefined'
-        s = str(val).strip()
-        if s.startswith('C1f'):
-            return 'foreshock'
-        if s.startswith('C2'):
-            return 'aftershock'
-        if s.startswith('C1'):
-            return 'mainshock'
-        return 'undefined'
-    ngawest2['mainshock_aftershock_flag_from_db'] = ngawest2[
-        'TYPE(CRjb = 0)'].apply(_wa_class_to_label)
+    ims = {f"{comp}_pga": ngawest2["PGA (g)"] * CONV_TO_CMS2,
+           f"{comp}_pgv": ngawest2["PGV (cm/sec)"],
+           f"{comp}_pgd": ngawest2["PGD (cm)"]}
+    for period in PERIODS:
+        header = f"{period:.3f}".replace(".", "_")
+        ims[f"{comp}_T{header}"] = ngawest2[f"T{period:.3f}S"] * CONV_TO_CMS2
 
-    for idx, rec in ngawest2.iterrows():
-        
-        # Event time
-        ngawest2.loc[idx, 'event_time'] = _get_event_time(rec)
+    return ims
 
-        # Reformat event id
-        delimited_event_id = str(rec['Earthquake Name'])
-        delimited_event_id = delimited_event_id.replace(',','')
-        delimited_event_id = delimited_event_id.replace(' ','')
-        delimited_event_id = delimited_event_id.replace('/','')
-        delimited_event_id = delimited_event_id.replace('.','')
-        delimited_event_id = delimited_event_id.replace(':','')
-        delimited_event_id = delimited_event_id.replace(';','')
-        ngawest2.loc[idx, 'event_id'] = 'Earthquake-' + delimited_event_id 
-        
-        # Assign ESM18 fault_code based on code in NGA-West2
-        if (rec['Mechanism Based on Rake Angle']==0
-            or
-            rec['Mechanism Based on Rake Angle']==-999):
-            ngawest2.loc[idx, 'fm_type'] = 'SS'
-        if (rec['Mechanism Based on Rake Angle']==1
-            or
-            rec['Mechanism Based on Rake Angle']==4):
-            ngawest2.loc[idx, 'fm_type'] = 'NF'
-        if (rec['Mechanism Based on Rake Angle']==2
-            or
-            rec['Mechanism Based on Rake Angle']==3):
-            ngawest2.loc[idx, 'fm_type'] = 'TF'
-        
-        # Vs30 meas flag (Appendix C, pp. 116 of NGAWest2 report)
-        # NOTE: The class is text because some of the inferred classes are e.g. "2a_4b"
-        is_measured = str(rec['Measured/Inferred Class']).strip() in ('0', '0.0')
-        ngawest2.loc[idx, 'vs30_meas'] = 'measured' if is_measured else 'inferred'
 
-        # Station id
-        delimited_station_id = str(rec['Station Name'])
-        delimited_station_id = delimited_station_id.replace(',','')
-        delimited_station_id = delimited_station_id.replace(' ','')
-        delimited_station_id = delimited_station_id.replace('/','')
-        delimited_station_id = delimited_station_id.replace('.','')
-        delimited_station_id = delimited_station_id.replace(':','')
-        delimited_station_id = delimited_station_id.replace(';','')
-        ngawest2.loc[idx, 'station_id'] = 'StationName-' + delimited_station_id
-    
-    # Construct dataframe with ESM18 format columns
-    rfmt = pd.DataFrame(
-    {
-    # Non-GMIM headers   
-    "event_id":ngawest2['event_id'],                                       
-    "event_time":ngawest2['event_time'],
-    "ev_latitude":ngawest2['Hypocenter Latitude (deg)'],    
-    "ev_longitude":ngawest2['Hypocenter Longitude (deg)'],   
-    "ev_depth_km":ngawest2['Hypocenter Depth (km)'],
-    "fm_type_code":ngawest2['fm_type'],
-    "Mw":ngawest2['Earthquake Magnitude'],
+def _parse_ngawest2(ngawest2, ngawest2_vert):
+    """
+    Convert NGAWest2 flatfiles (RotD50 and vertical) into a GEM format flatfile
+    which can be readily parsed into SMT metadata.
+    """
+    # Drop records with missing metadata or a non-valid rake
+    valid = ((ngawest2[REQUIRED_COLUMNS] != MISSING).all(axis=1)
+             & ~(ngawest2["Rake Angle (deg)"].abs() > 180.0))
 
-    "es_strike":ngawest2['Strike (deg)'],
-    "es_dip":ngawest2['Dip (deg)'],
-    "es_rake":ngawest2['Rake Angle (deg)'],
-    "es_z_top":ngawest2['Depth to Top Of Fault Rupture Model'],
-    "es_length":ngawest2['Fault Rupture Length for Calculation of Ry (km)'],   
-    "es_width":ngawest2['Fault Rupture Width (km)'],
- 
-    "network_code": ngawest2['Owner'],
-    "station_code":ngawest2['station_id'],
-    "st_latitude":ngawest2['Station Latitude'],
-    "st_longitude":ngawest2['Station Longitude'],   
-    "vs30_m_sec":ngawest2['Vs30 (m/s) selected for analysis'],
-    "vs30_meas_type":ngawest2['vs30_meas'],
-    "z1pt0 (m)":ngawest2["Northern CA/Southern CA - H11 Z1 (m)"], # No preference is given between the H11 and S4 CVM models but the H11 model has covers more of the Southern California stations
-    "z2pt5 (km)":ngawest2["Northern CA/Southern CA - H11 Z2.5 (m)"]/1000, # Provided in metres
- 
-    "epi_dist":ngawest2['EpiD (km)'],
-    "JB_dist":ngawest2['Joyner-Boore Dist. (km)'],
-    "rup_dist":ngawest2['ClstD (km)'],
-    "Rx_dist":ngawest2['Rx'],
- 
-    "U_channel_code":"H1",
-    "U_azimuth_deg":ngawest2['H1 azimth (degrees)'],
-    "V_channel_code":"H2",
-    "V_azimuth_deg":ngawest2['H2 azimith (degrees)'],
-    "W_channel_code":"V",
-
-    "U_hp":ngawest2['HP-H1 (Hz)'],
-    "V_hp":ngawest2['HP-H2 (Hz)'],
-    "W_hp":ngawest2_vert['HP-V (Hz)'],
-    "lowest_usable_freq":ngawest2['Lowest Usable Freq - Ave. Component (Hz)'],
-    "U_lp":ngawest2['LP-H1 (Hz)'],
-    "V_lp":ngawest2['LP-H2 (Hz)'],
-    "W_lp":ngawest2_vert['LP-V (Hz)'],
-
-    "mainshock_aftershock_flag_from_db": ngawest2['mainshock_aftershock_flag_from_db'],
-    "CJB_dist": ngawest2['CRjb'],
-
-    "U_pga":None,
-    "V_pga":None,
-    "W_pga":ngawest2_vert['PGA (g)'] * CONV_TO_CMS2,
-    "rotD50_pga":ngawest2['PGA (g)'] * CONV_TO_CMS2,
-    "U_pgv":None,
-    "V_pgv":None,
-    "W_pgv":ngawest2_vert['PGV (cm/sec)'],
-    "rotD50_pgv":ngawest2['PGV (cm/sec)'],
-    "U_pgd":None,
-    "V_pgd":None,
-    "W_pgd":ngawest2_vert['PGD (cm)'],
-    "rotD50_pgd":ngawest2['PGD (cm)'],
-        
-    "U_T0_010":None,
-    "U_T0_025":None,
-    "U_T0_040":None,
-    "U_T0_050":None,
-    "U_T0_070":None,
-    "U_T0_100":None,
-    "U_T0_150":None,
-    "U_T0_200":None,
-    "U_T0_250":None,
-    "U_T0_300":None,
-    "U_T0_350":None,
-    "U_T0_400":None,
-    "U_T0_450":None,
-    "U_T0_500":None,
-    "U_T0_600":None,
-    "U_T0_700":None,
-    "U_T0_750":None,
-    "U_T0_800":None,
-    "U_T0_900":None,
-    "U_T1_000":None,
-    "U_T1_200":None,
-    "U_T1_400":None,
-    "U_T1_600":None,
-    "U_T1_800":None,
-    "U_T2_000":None,
-    "U_T2_500":None,
-    "U_T3_000":None,
-    "U_T3_500":None,
-    "U_T4_000":None,
-    "U_T4_500":None,
-    "U_T5_000":None,
-    "U_T6_000":None,
-    "U_T7_000":None,
-    "U_T8_000":None,
-    "U_T9_000":None,
-    "U_T10_000":None,
-    
-    "V_T0_010":None,
-    "V_T0_025":None,
-    "V_T0_040":None,
-    "V_T0_050":None,
-    "V_T0_070":None,
-    "V_T0_100":None,
-    "V_T0_150":None,
-    "V_T0_200":None,
-    "V_T0_250":None,
-    "V_T0_300":None,
-    "V_T0_350":None,
-    "V_T0_400":None,
-    "V_T0_450":None,
-    "V_T0_500":None,
-    "V_T0_600":None,
-    "V_T0_700":None,
-    "V_T0_750":None,
-    "V_T0_800":None,
-    "V_T0_900":None,
-    "V_T1_000":None,
-    "V_T1_200":None,
-    "V_T1_400":None,
-    "V_T1_600":None,
-    "V_T1_800":None,
-    "V_T2_000":None,
-    "V_T2_500":None,
-    "V_T3_000":None,
-    "V_T3_500":None,
-    "V_T4_000":None,
-    "V_T4_500":None,
-    "V_T5_000":None,
-    "V_T6_000":None,
-    "V_T7_000":None,
-    "V_T8_000":None,
-    "V_T9_000":None,
-    "V_T10_000":None,
-
-    "rotD50_T0_010":ngawest2['T0.010S'] * CONV_TO_CMS2,
-    "rotD50_T0_025":ngawest2['T0.025S'] * CONV_TO_CMS2,
-    "rotD50_T0_040":ngawest2['T0.040S'] * CONV_TO_CMS2,
-    "rotD50_T0_050":ngawest2['T0.050S'] * CONV_TO_CMS2,
-    "rotD50_T0_070":ngawest2['T0.070S'] * CONV_TO_CMS2,
-    "rotD50_T0_100":ngawest2['T0.100S'] * CONV_TO_CMS2,
-    "rotD50_T0_150":ngawest2['T0.150S'] * CONV_TO_CMS2,
-    "rotD50_T0_200":ngawest2['T0.200S'] * CONV_TO_CMS2,
-    "rotD50_T0_250":ngawest2['T0.250S'] * CONV_TO_CMS2,
-    "rotD50_T0_300":ngawest2['T0.300S'] * CONV_TO_CMS2,
-    "rotD50_T0_350":ngawest2['T0.350S'] * CONV_TO_CMS2,
-    "rotD50_T0_400":ngawest2['T0.400S'] * CONV_TO_CMS2,
-    "rotD50_T0_450":ngawest2['T0.450S'] * CONV_TO_CMS2,
-    "rotD50_T0_500":ngawest2['T0.500S'] * CONV_TO_CMS2,
-    "rotD50_T0_600":ngawest2['T0.600S'] * CONV_TO_CMS2,
-    "rotD50_T0_700":ngawest2['T0.700S'] * CONV_TO_CMS2,
-    "rotD50_T0_750":ngawest2['T0.750S'] * CONV_TO_CMS2,
-    "rotD50_T0_800":ngawest2['T0.800S'] * CONV_TO_CMS2,
-    "rotD50_T0_900":ngawest2['T0.900S'] * CONV_TO_CMS2,
-    "rotD50_T1_000":ngawest2['T1.000S'] * CONV_TO_CMS2,
-    "rotD50_T1_200":ngawest2['T1.200S'] * CONV_TO_CMS2,
-    "rotD50_T1_400":ngawest2['T1.400S'] * CONV_TO_CMS2,
-    "rotD50_T1_600":ngawest2['T1.600S'] * CONV_TO_CMS2,
-    "rotD50_T1_800":ngawest2['T1.800S'] * CONV_TO_CMS2,
-    "rotD50_T2_000":ngawest2['T2.000S'] * CONV_TO_CMS2,
-    "rotD50_T2_500":ngawest2['T2.500S'] * CONV_TO_CMS2,
-    "rotD50_T3_000":ngawest2['T3.000S'] * CONV_TO_CMS2,
-    "rotD50_T3_500":ngawest2['T3.500S'] * CONV_TO_CMS2,
-    "rotD50_T4_000":ngawest2['T4.000S'] * CONV_TO_CMS2,
-    "rotD50_T4_500":ngawest2['T4.500S'] * CONV_TO_CMS2,
-    "rotD50_T5_000":ngawest2['T5.000S'] * CONV_TO_CMS2,
-    "rotD50_T6_000":ngawest2['T6.000S'] * CONV_TO_CMS2,
-    "rotD50_T7_000":ngawest2['T7.000S'] * CONV_TO_CMS2,
-    "rotD50_T8_000":ngawest2['T8.000S'] * CONV_TO_CMS2,
-    "rotD50_T9_000":ngawest2['T9.000S'] * CONV_TO_CMS2,
-    "rotD50_T10_000":ngawest2['T10.000S'] * CONV_TO_CMS2,
-        
-    "W_T0_010":ngawest2_vert['T0.010S'] * CONV_TO_CMS2,
-    "W_T0_025":ngawest2_vert['T0.025S'] * CONV_TO_CMS2,
-    "W_T0_040":ngawest2_vert['T0.040S'] * CONV_TO_CMS2,
-    "W_T0_050":ngawest2_vert['T0.050S'] * CONV_TO_CMS2,
-    "W_T0_070":ngawest2_vert['T0.070S'] * CONV_TO_CMS2,
-    "W_T0_100":ngawest2_vert['T0.100S'] * CONV_TO_CMS2,
-    "W_T0_150":ngawest2_vert['T0.150S'] * CONV_TO_CMS2,
-    "W_T0_200":ngawest2_vert['T0.200S'] * CONV_TO_CMS2,
-    "W_T0_250":ngawest2_vert['T0.250S'] * CONV_TO_CMS2,
-    "W_T0_300":ngawest2_vert['T0.300S'] * CONV_TO_CMS2,
-    "W_T0_350":ngawest2_vert['T0.350S'] * CONV_TO_CMS2,
-    "W_T0_400":ngawest2_vert['T0.400S'] * CONV_TO_CMS2,
-    "W_T0_450":ngawest2_vert['T0.450S'] * CONV_TO_CMS2,
-    "W_T0_500":ngawest2_vert['T0.500S'] * CONV_TO_CMS2,
-    "W_T0_600":ngawest2_vert['T0.600S'] * CONV_TO_CMS2,
-    "W_T0_700":ngawest2_vert['T0.700S'] * CONV_TO_CMS2,
-    "W_T0_750":ngawest2_vert['T0.750S'] * CONV_TO_CMS2,
-    "W_T0_800":ngawest2_vert['T0.800S'] * CONV_TO_CMS2,
-    "W_T0_900":ngawest2_vert['T0.900S'] * CONV_TO_CMS2,
-    "W_T1_000":ngawest2_vert['T1.000S'] * CONV_TO_CMS2,
-    "W_T1_200":ngawest2_vert['T1.200S'] * CONV_TO_CMS2,
-    "W_T1_400":ngawest2_vert['T1.400S'] * CONV_TO_CMS2,
-    "W_T1_600":ngawest2_vert['T1.600S'] * CONV_TO_CMS2,
-    "W_T1_800":ngawest2_vert['T1.800S'] * CONV_TO_CMS2,
-    "W_T2_000":ngawest2_vert['T2.000S'] * CONV_TO_CMS2,
-    "W_T2_500":ngawest2_vert['T2.500S'] * CONV_TO_CMS2,
-    "W_T3_000":ngawest2_vert['T3.000S'] * CONV_TO_CMS2,
-    "W_T3_500":ngawest2_vert['T3.500S'] * CONV_TO_CMS2,
-    "W_T4_000":ngawest2_vert['T4.000S'] * CONV_TO_CMS2,
-    "W_T4_500":ngawest2_vert['T4.500S'] * CONV_TO_CMS2,
-    "W_T5_000":ngawest2_vert['T5.000S'] * CONV_TO_CMS2,
-    "W_T6_000":ngawest2_vert['T6.000S'] * CONV_TO_CMS2,
-    "W_T7_000":ngawest2_vert['T7.000S'] * CONV_TO_CMS2,
-    "W_T8_000":ngawest2_vert['T8.000S'] * CONV_TO_CMS2,
-    "W_T9_000":ngawest2_vert['T9.000S'] * CONV_TO_CMS2,
-    "W_T10_000":ngawest2_vert['T10.000S'] * CONV_TO_CMS2})
-    
-    # Make tmp file 
-    tmp = os.path.join(tempfile.mkdtemp(), 'tmp.csv')
-    
-    # Export to tmp
-    rfmt.to_csv(tmp, sep=';')
+    # Remove the potential duplicate records (after the above so that a valid
+    # record is not replaced by one with missing values)
+    valid[valid] = ~ngawest2[valid].duplicated(
+        subset=["Earthquake Name", "Station Name"], keep="last")
 
     # Inform user of number of discarded records (insufficient for SMT residual analysis)
-    print(Initial_ngawest2_size - len(ngawest2),
-          'records removed from imported NGA-West-2 flatfile during data quality checks.')
+    print((~valid).sum(),
+          "records removed from imported NGA-West-2 flatfile during data quality checks.")
 
-    return tmp
+    ngawest2 = ngawest2[valid].reset_index(drop=True)
+    ngawest2_vert = ngawest2_vert[valid].reset_index(drop=True)
+
+    # Get the codes before the missing values are removed
+    event_times = [_get_event_time(rec)
+                   for rec in ngawest2[["YEAR", "MODY", "HRMN"]].itertuples()]
+    sof = ngawest2["Mechanism Based on Rake Angle"].map(STYLES_OF_FAULTING)
+    owner = ngawest2["Owner"].replace("-999", "NoNetworkCode")
+    events, stations = [
+        ngawest2[col].astype(str).str.replace("[, /.:;]", "", regex=True)
+        for col in ("Earthquake Name", "Station Name")]
+
+    # Vs30 meas flag (Appendix C, pp. 116 of NGAWest2 report)
+    # NOTE: The class is text because some of the inferred classes are e.g. "2a_4b"
+    measured = ngawest2["Measured/Inferred Class"].astype(str).str.strip().isin(
+        ["0", "0.0"])
+
+    # Wooddell & Abrahamson (2014) class (C1 is a mainshock, C1f is a foreshock
+    # and C2 is an aftershock)
+    aftershock = ngawest2["TYPE(CRjb = 0)"].astype(str).str.strip().str.startswith("C2")
+
+    ngawest2 = ngawest2.replace(MISSING, np.nan)
+    ngawest2_vert = ngawest2_vert.replace(MISSING, np.nan)
+
+    # Construct dataframe with GEM format columns
+    # NOTE: The azimuth in the flatfile is relative to the fault strike, so
+    # it is not the epicentre to station azimuth of RecordDistance
+    return pd.DataFrame({
+        "event_id": "Earthquake-" + events,
+        "event_time": event_times,
+        "event_trt_from_classifier": "active_crustal",
+        "fm_type_code": sof,
+        "mainshock_aftershock_flag_from_db": np.where(aftershock, "aftershock", ""),
+        "network_code": "NetworkCode-" + owner,
+        "station_code": "StationName-" + stations,
+        "vs30_meas_type": np.where(measured, "measured", "inferred"),
+        **{gem: ngawest2[nga] for gem, nga in METADATA_COLUMNS.items()},
+        "z2pt5 (km)": ngawest2["Northern CA/Southern CA - H11 Z2.5 (m)"] / 1000, # Provided in metres
+        "W_hp": ngawest2_vert["HP-V (Hz)"],
+        "W_lp": ngawest2_vert["LP-V (Hz)"],
+        "longest_usable_period": 1 / ngawest2["Lowest Usable Freq - Ave. Component (Hz)"],
+        # Not provided
+        **dict.fromkeys(["ML", "Ms", "st_elevation", "Ry0_dist", "shortest_usable_period"]),
+        "st_backarc": "no info provided",
+        # NOTE: H1 and H2 not used (RotD50 in ngawest2)
+        **_get_intensity_measures(ngawest2, "rotD50"),
+        **_get_intensity_measures(ngawest2_vert, "W")})
 
 
-class NGAWest2FlatfileParser(SMDatabaseReader):
+class NGAWest2FlatfileParser(GEMFlatfileParser):
     """
     Parses the data from flatfile to a set of metadata objects.
     """
-
-    def parse(self, location='./'):
-        """
-        Parse the metadata.
-        """
-        assert os.path.isfile(self.input_files)
-
-        # Read in csv
-        with open(self.input_files, "r", encoding="utf-8", newline='') as f:
-            reader = csv.DictReader(f, delimiter=";")
-            headers = reader.fieldnames
-            for hdr in HEADERS:
-                if hdr not in headers:
-                    raise ValueError("Required header %s is missing in file" % hdr)
-            self.database = GroundMotionDatabase(self.id, self.name)
-            records = os.path.join(location, "records")
-            self.parse_rows(reader, lambda row, record: self._parse_ground_motion(
-                records, row, record, headers))
-
     @classmethod
-    def autobuild(cls, dbid, dbname, output_location, ngaw2_horz,  ngaw2_vert):
+    def autobuild(cls, dbid, dbname, output_location, ngaw2_horz, ngaw2_vert):
         """
-        Quick and dirty full database builder!
+        Build the database from the NGAWest2 flatfiles of the RotD50 and the
+        vertical component. See the superclass docstring for details.
         """
         # Import ngawest2 format strong-motion flatfiles (low_memory=False prevents
         # the event names being read as a mix of integers and strings)
@@ -428,410 +196,9 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         ngawest2_vert = pd.read_csv(ngaw2_vert, low_memory=False)
 
         # Check RotD50 and vert records match
-        assert all(ngawest2['Record Sequence Number'] == ngawest2_vert['Record Sequence Number'])
-        initial_ngaw2_size = len(ngawest2)
+        assert all(ngawest2["Record Sequence Number"] == ngawest2_vert["Record Sequence Number"])
 
-        # List of columns to drop rows where value == -999
-        drop_cols = ['Hypocenter Latitude (deg)',
-                     'Hypocenter Longitude (deg)',
-                     'Hypocenter Depth (km)',
-                     'PGA (g)',
-                     'Mo (dyne.cm)',
-                     'Station Name',
-                     'Strike (deg)', 'Dip (deg)', 'Rake Angle (deg)',
-                     'EpiD (km)',
-                     'Station Latitude', 'Station Longitude']
-        for col in drop_cols:
-            idx_m = ngawest2.loc[ngawest2[col] == -999].index
-            ngawest2 = ngawest2.drop(idx_m).reset_index(drop=True)
-            ngawest2_vert = ngawest2_vert.drop(idx_m).reset_index(drop=True)
-
-        # Drop records with non-valid rake
-        idx_rake = ngawest2.loc[
-            (ngawest2['Rake Angle (deg)'] < -180.0) |
-            (ngawest2['Rake Angle (deg)'] > 180.0)
-            ].index
-        ngawest2 = ngawest2.drop(idx_rake).reset_index(drop=True)
-        ngawest2_vert = ngawest2_vert.drop(idx_rake).reset_index(drop=True)
-
-        # Remove the potential duplicate records (after the above so that a valid
-        # record is not replaced by one with missing values)
-        idx_dup = ngawest2.index[ngawest2.duplicated(
-            subset=['Earthquake Name', 'Station Name'], keep='last')]
-        ngawest2 = ngawest2.drop(idx_dup).reset_index(drop=True)
-        ngawest2_vert = ngawest2_vert.drop(idx_dup).reset_index(drop=True)
-
-        # Replace -999 with None for certain columns
-        none_cols = ['Depth to Top Of Fault Rupture Model',
-                     'Joyner-Boore Dist. (km)',
-                     'ClstD (km)',
-                     'CRjb',
-                     'Rx',
-                     'Ry 2',
-                     "Northern CA/Southern CA - H11 Z1 (m)",
-                     'Northern CA/Southern CA - H11 Z2.5 (m)',
-                     'H1 azimth (degrees)',
-                     'H2 azimith (degrees)',
-                     'HP-H1 (Hz)',
-                     'HP-H2 (Hz)',
-                     'LP-H1 (Hz)',
-                     'LP-H2 (Hz)',
-                     'Lowest Usable Freq - Ave. Component (Hz)']
-        for col in none_cols:
-            ngawest2.loc[ngawest2[col] == -999, col] = None
-        for col in ['HP-V (Hz)', 'LP-V (Hz)']:
-            ngawest2_vert.loc[ngawest2_vert[col] == -999, col] = None
-
-        # Replace -999 in 'Owner' with unknown network code
-        ngawest2.loc[ngawest2['Owner'] == '-999', 'Owner'] = 'NoNetworkCode'
-        ngawest2['Owner'] = 'NetworkCode-' + ngawest2['Owner']
-
-        # Interpolate between SA(T=4.4s) and SA(T=4.6s) for SA(T=4.5)
-        ngawest2['T4.500S'] = (ngawest2['T4.400S'] + ngawest2['T4.600S']) / 2
-        ngawest2_vert['T4.500S'] = (ngawest2_vert['T4.400S'] + ngawest2_vert['T4.600S']) / 2
-
-        if os.path.exists(output_location):
-            raise IOError(f"Target database directory {output_location} already exists!")
-        os.mkdir(output_location)
-        os.mkdir(os.path.join(output_location, "records"))
-
-        # Get path to tmp csv containing reformatted dataframe
-        tmp = _parse_ngawest2(ngawest2, ngawest2_vert, initial_ngaw2_size)
-
-        # Create an instance of the parser class
-        database = cls(dbid, dbname, tmp)
-        print("Parsing Records ...")
-        database.parse(location=output_location)
-        shutil.rmtree(os.path.dirname(tmp))
-
-        # Save itself to file
-        metadata_file = os.path.join(output_location, "metadatafile.pkl")
-        print(f"Storing metadata to file {metadata_file}")
-        with open(metadata_file, "wb+") as f:
-            pickle.dump(database.database, f)
-
-        return database
-
-    def _parse_record(self, metadata):
-        """
-        Parse a record.
-        """
-        wfid = "_".join(
-            [metadata["event_id"], metadata["network_code"], metadata["station_code"]])
-        wfid = wfid.replace("-", "_").replace("__", "_").strip()
-
-        # Parse the event metadata
-        event = self._parse_event_data(metadata)
-        
-        # Parse the distance metadata
-        distances = self._parse_distances(metadata, event.depth)
-        
-        # Parse the station metadata
-        site = self._parse_site_data(metadata)
-        
-        # Parse waveform data
-        xcomp, ycomp, vert = self._parse_waveform_data(metadata, wfid)
-
-        # Longest usable period
-        min_freq = utils.vfloat(metadata["lowest_usable_freq"], "lowest_usable_freq")
-        return GroundMotionRecord(wfid,
-                                  event, distances, site,
-                                  xcomp, ycomp,
-                                  vertical=vert,
-                                  longest_period=1. / min_freq if min_freq else None)
-
-    def _parse_event_data(self, metadata):
-        """
-        Parses the event metadata.
-        """
-        # ID and Name (name not in file so use ID again)
-        eq_id = metadata["event_id"]
-        eq_name = metadata["event_id"]
-            
-        # Date
-        eq_datetime = pd.to_datetime(metadata["event_time"])
-
-        # Latitude, longitude and depth
-        eq_lat = utils.latitude(metadata["ev_latitude"])
-        eq_lon = utils.longitude(metadata["ev_longitude"])
-        eq_depth = utils.positive_float(metadata["ev_depth_km"], "ev_depth_km")
-        if eq_depth is None:
-            raise ValueError(f'Depth missing for {eq_id} in admitted flatfile')
-
-        # Aftershock flag
-        is_aftershock = metadata['mainshock_aftershock_flag_from_db'] == 'aftershock'
-
-        # crjb (aftershock distance metric used in ASK14)
-        crjb = utils.vfloat(metadata['CJB_dist'], 'CJB_dist')
-
-        eqk = Earthquake(eq_id, eq_name, eq_datetime, eq_lon, eq_lat, eq_depth,
-                         magnitude=None, # Magnitude not assigned yet)
-                         tectonic_region="active_crustal",
-                         is_aftershock=is_aftershock,
-                         crjb=crjb)
-        
-        # Get preferred magnitude and list
-        pref_mag, magnitude_list = self._parse_magnitudes(metadata)
-        eqk.magnitude = pref_mag
-        eqk.magnitude_list = magnitude_list
-        eqk.rupture, eqk.mechanism = self._parse_rupture_mechanism(metadata,
-                                                                   eq_id,
-                                                                   eq_name,
-                                                                   pref_mag)
-        return eqk
-
-    def _parse_magnitudes(self, metadata):
-        """
-        NGAWest2 only provides Mw so no mag type precedence required.
-        """
-        mw = utils.vfloat(metadata["Mw"], "Mw")
-        if mw is None:
-            raise ValueError(
-                f"Missing Mw for event {metadata.get('event_id', '?')}")
-        mag = Magnitude(mw, "Mw", source=None)
-
-        # Preferred magnitude inherently must be the Mw value
-        pref_mag = copy.deepcopy(mag)
-
-        return pref_mag, [mag]
-
-    def _parse_rupture_mechanism(self, metadata, eq_id, eq_name, mag):
-        """
-        If rupture data is available - parse it, otherwise return None.
-        """
-        # Get the SoF
-        sof = metadata["fm_type_code"]
-
-        # Rupture geometry (each None if not provided)
-        length = utils.positive_float(metadata["es_length"], "es_length")
-        width = utils.positive_float(metadata["es_width"], "es_width")
-        ztor = utils.positive_float(metadata["es_z_top"], "es_z_top")
-
-        # Initial rupture
-        rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
-
-        # Mechanism
-        mechanism = FocalMechanism(
-            eq_id,
-            eq_name,
-            GCMTNodalPlanes(),
-            mechanism_type=sof)
-        
-        # See if focal mechanism exists and get it if so
-        fm_set = []
-        for key in ["es_strike", "es_dip", "es_rake"]:
-            if key in metadata:
-                fm_param = utils.vfloat(metadata[key], key)
-                if fm_param is not None:
-                    fm_set.append(fm_param)
-
-        if len(fm_set) == 3:
-            # Has a valid focal mechanism (NGAWest2 flatfile only provides
-            # one nodal plane)
-            mechanism.nodal_planes.nodal_plane_1 = {
-                "strike": fm_set[0], "dip": fm_set[1], "rake": fm_set[2]}
-
-        if not mechanism.nodal_planes.nodal_plane_1:
-            # Absolutely no information - base on stye-of-faulting
-            mechanism.nodal_planes.nodal_plane_1 = {
-                "strike": 0.0, "dip": DIP_TYPE[sof], "rake": MECHANISM_TYPE[sof]
-                }
-            
-        return rupture, mechanism
-
-    def _parse_distances(self, metadata, hypo_depth):
-        """
-        Parse the distances provided in the flatfile.
-        """
-        repi = utils.positive_float(metadata["epi_dist"], "epi_dist")
-        if pd.isnull(repi):
-            repi, rhypo = None, None
-        else:
-            rhypo = sqrt(repi ** 2. + hypo_depth ** 2.)
-        rjb = utils.positive_float(metadata["JB_dist"], "JB_dist")
-        if pd.isnull(rjb):
-            rjb = None
-        rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
-        if pd.isnull(rrup):
-            rrup = None
-        r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
-        if pd.isnull(r_x):
-            r_x = None
-
-        # NOTE: The azimuth in the flatfile is relative to the fault strike, so
-        # it is not the epicentre to station azimuth of RecordDistance
-        return RecordDistance(repi, rhypo, rjb, rrup, r_x)
-
-    def _parse_site_data(self, metadata):
-        """
-        Parses the site information.
-        """
-        # Basic site/station information
-        network_code = metadata["network_code"].strip()
-        station_code = metadata["station_code"].strip()
-        site_id = "{:s}_{:s}".format(network_code, station_code)
-        site_lon = utils.longitude(metadata["st_longitude"])
-        site_lat = utils.latitude(metadata["st_latitude"])
-        elevation = None
-
-        # Vs30
-        vs30 = utils.vfloat(metadata["vs30_m_sec"], "vs30_m_sec")
-        if pd.isnull(vs30):
-            # Also prevents nans appearing in residual outputs
-            raise ValueError(f"A vs30 value is missing for {site_id}")
-        vs30_measured_flag = metadata["vs30_meas_type"]
-        if vs30_measured_flag == "measured":
-            vs30_measured = 1
-        else:
-            vs30_measured = 0 # Either inferred or unknown
-
-        # Make the site object
-        site = RecordSite(site_id,
-                          station_code,
-                          station_code,
-                          site_lon,
-                          site_lat,
-                          elevation,
-                          vs30,
-                          vs30_measured,
-                          network_code=network_code)
-
-        # Add basin params
-        site.z1pt0 = utils.vfloat(metadata["z1pt0 (m)"], "z1pt0 (m)")
-        site.z2pt5 = utils.vfloat(metadata["z2pt5 (km)"], "z2pt5 (km)")
-
-        return site
-
-    def _parse_waveform_data(self, metadata, wfid):
-        """
-        Parse the waveform data.
-        """
-        # U channel
-        xazimuth = utils.vfloat(metadata["U_azimuth_deg"], "U_azimuth_deg")
-        xfilter = {"Low-Cut": utils.vfloat(metadata["U_hp"], "U_hp"),
-                   "High-Cut": utils.vfloat(metadata["U_lp"], "U_lp")}
-        xcomp = Component(wfid, xazimuth, waveform_filter=xfilter, units="cm/s/s")
-        
-        # V channel
-        vazimuth = utils.vfloat(metadata["V_azimuth_deg"], "V_azimuth_deg")
-        vfilter = {"Low-Cut": utils.vfloat(metadata["V_hp"], "V_hp"),
-                   "High-Cut": utils.vfloat(metadata["V_lp"], "V_lp")}
-        vcomp = Component(wfid, vazimuth, waveform_filter=vfilter, units="cm/s/s")
-
-        # W (vertical) channel
-        zfilter = {"Low-Cut": utils.vfloat(metadata["W_hp"], "W_hp"),
-                   "High-Cut": utils.vfloat(metadata["W_lp"], "W_lp")}
-        zcomp = Component(wfid, None, waveform_filter=zfilter, units="cm/s/s")
-        
-        return xcomp, vcomp, zcomp
-
-    def _parse_ground_motion(self, location, row, record, headers):
-        """
-        Parse the ground-motion data.
-        """
-        # Get the data
-        scalars, spectra = self._retreive_ground_motion_from_row(row, headers)
-
-        # Build the hdf5 files
-        filename = os.path.join(location, "{:s}.hdf5".format(record.id))
-        fle = h5py.File(filename, "w-")
-        ims_grp = fle.create_group("IMS")
-        for comp, key in [("X", "U"), ("Y", "V"), ("V", "W")]:
-            comp_grp = ims_grp.create_group(comp)
-
-            # Add on the scalars
-            scalar_grp = comp_grp.create_group("Scalar")
-            for imt in scalars[key]:
-                dset = scalar_grp.create_dataset(imt.upper(), (1,), dtype="f")
-                dset[:] = scalars[key][imt]
-            
-            # Add on the spectra
-            spectra_grp = comp_grp.create_group("Spectra")
-            response = spectra_grp.create_group("Response")
-            accel = response.create_group("Acceleration")
-            accel.attrs["Units"] = "cm/s/s"
-            
-            # Add on the periods
-            pers = spectra[key]["Periods"]
-            periods = response.create_dataset("Periods", pers.shape, dtype="f")
-            periods[:] = pers
-            periods.attrs["Low Period"] = np.min(pers)
-            periods.attrs["High Period"] = np.max(pers)
-            periods.attrs["Number Periods"] = len(pers)
-
-            # Add on the values
-            values = spectra[key]["Values"]
-            spectra_dset = accel.create_dataset("damping_05", values.shape, dtype="f")
-            spectra_dset[:] = np.copy(values)
-            spectra_dset.attrs["Damping"] = 5.0
-
-        # Add on the horizontal values
-        hcomp = ims_grp.create_group("H")
-        
-        # Scalars
-        hscalar = hcomp.create_group("Scalar")
-        for htype in HDEFS:
-            hcomp_scalars = hscalar.create_group(htype)
-            for imt in scalars[htype]:
-                dset = hcomp_scalars.create_dataset(imt.upper(), (1,), dtype="f")
-                dset[:] = scalars[htype][imt]
-        
-        # Spectra
-        hspectra = hcomp.create_group("Spectra")
-        hresponse = hspectra.create_group("Response")
-        pers = spectra["rotD50"]["Periods"]
-        hpers_dset = hresponse.create_dataset("Periods", pers.shape, dtype="f")
-        hpers_dset[:] = np.copy(pers)
-        hpers_dset.attrs["Low Period"] = np.min(pers)
-        hpers_dset.attrs["High Period"] = np.max(pers)
-        hpers_dset.attrs["Number Periods"] = len(pers)
-        haccel = hresponse.create_group("Acceleration")
-        htype_grp = haccel.create_group("rotD50")
-        hvals = spectra["rotD50"]["Values"]
-        hspec_dset = htype_grp.create_dataset("damping_05", hvals.shape, dtype="f")
-        hspec_dset[:] = hvals
-        hspec_dset.attrs["Units"] = "cm/s/s"
-        fle.close()
-        record.datafile = filename
-
-        return record
-
-    def _retreive_ground_motion_from_row(self, row, header_list):
-        """
-        Get the ground-motion data from a row (record) in the database.
-        """
-        imts = ["U", "V", "W", "rotD50"] # NOTE: H1 and H2 not used (RotD50 in ngawest2)
-        spectra = []
-        scalar_imts = ["pga", "pgv", "pgd"]
-        scalars = []
-        for imt in imts:
-            periods = []
-            values = []
-            key = "{:s}_T".format(imt)
-            scalar_dict = {}
-            for header in header_list:
-                # Deal with the scalar case
-                for scalar in scalar_imts:
-                    if header == "{:s}_{:s}".format(imt, scalar):
-                        # The value is a scalar
-                        value = row[header].strip()
-                        if value:
-                            scalar_dict[scalar] = np.fabs(float(value))
-                        else:
-                            scalar_dict[scalar] = None
-            scalars.append((imt, scalar_dict))
-            for header in header_list:
-                if key in header:
-                    iky = header.replace(key, "").replace("_", ".")
-                    periods.append(float(iky))
-                    value = row[header].strip()
-                    if value:
-                        values.append(np.fabs(float(value)))
-                    else:
-                        values.append(np.nan)
-            periods = np.array(periods)
-            values = np.array(values)
-            idx = np.argsort(periods)
-            spectra.append((imt, {"Periods": periods[idx], "Values": values[idx]}))
-         
-        return dict(scalars), dict(spectra)
+        with tempfile.TemporaryDirectory() as tmp:
+            reformatted = os.path.join(tmp, "tmp.csv")
+            _parse_ngawest2(ngawest2, ngawest2_vert).to_csv(reformatted, index=False)
+            return super().autobuild(dbid, dbname, output_location, reformatted)

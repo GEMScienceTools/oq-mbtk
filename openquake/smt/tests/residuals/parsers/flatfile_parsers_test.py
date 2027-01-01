@@ -17,10 +17,11 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 """
-Tests of the parsing of the rows within the flatfiles (including those with
-missing or invalid values, and the changes in the format of some flatfiles).
+Tests of the flatfile parsers, and of the parsing of the rows with missing or
+invalid values (including the changes in the format of some flatfiles).
 """
 import os
+import pickle
 import shutil
 import tempfile
 import unittest
@@ -28,16 +29,150 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from openquake.hazardlib.geo.mesh import Mesh
+from openquake.smt.residuals import gmpe_residuals as res
 from openquake.smt.residuals.parsers.esm_flatfile_parser import ESMFlatfileParser
 from openquake.smt.residuals.parsers.esm_url_flatfile_parser import (
     ESMFlatfileParserURL)
 from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParser
 from openquake.smt.residuals.parsers.ngawest2_flatfile_parser import (
-    NGAWest2FlatfileParser)
+    NGAWest2FlatfileParser, _get_event_time)
 from openquake.smt.residuals.sm_database_selector import SMRecordSelector
 
 
 BASE = os.path.join(os.path.dirname(__file__), "data")
+
+# Parser, flatfiles, and the GMMs and component used for a residual analysis
+PARSERS = {
+    "ESM18": (ESMFlatfileParser, ["esm18_test_file.csv"],
+              ["AkkarEtAlRjb2014", "ZhaoEtAl2016Asc"], "Geometric"), # Z16 needs rvolc
+    "ESM URL": (ESMFlatfileParserURL, ["esm_url_test_file.csv"],
+                ["BooreEtAl2014", "ChiouYoungs2014"], "Geometric"),
+    # ASK14 contains an aftershock term requiring is_aftershock and crjb in the
+    # rupture context. K20's ESHM20 requires the region parameter which can be
+    # added to the GEM flatfile with column named "k20_eshm20_region"
+    "GEM": (GEMFlatfileParser, ["gem_flatfile_test_file.csv"],
+            ["AbrahamsonEtAl2014", "KothaEtAl2020ESHM20"], "rotD50"),
+    "NGAWest2": (NGAWest2FlatfileParser,
+                 ["ngawest2_horz_test_file.csv", "ngawest2_vert_test_file.csv"],
+                 ["ZhaoEtAl2006Asc", "CampbellBozorgnia2014"], "rotD50"),
+}
+
+# Record IDs for the target data sets
+TARGET_IDS = {
+    "ESM URL": ["EMSC_20110702_0000061_GE_IMMV_",
+                "EMSC_20110728_0000038_GE_KARP_",
+                "EMSC_20110801_0000064_GE_KTHA_",
+                "EMSC_20110910_0000003_HI_CH01_",
+                "EMSC_20110910_0000021_HI_KSS1_",
+                "EMSC_20110915_0000035_HI_MYT1_",
+                "EMSC_20111025_0000141_HI_NAX1_",
+                "EMSC_20111105_0000125_HI_RDI1_",
+                "EMSC_20111221_0000032_HI_RGE1_"],
+    "GEM": ["EQ_EMSC_20161026_0000077_3A_MZ01_ESM",
+            "EQ_HelenaMontana_01_USGS_CarrollCollege_NGAWest2",
+            "EQ_32_MARN_0_NGASUB",
+            "EQ_198000000000_TK_2001_Turkiye_SMD",
+            "EQ_2017_12_31_071100_kiknet_OITH11_kiknet"],
+    "NGAWest2": [
+        f"Earthquake_{event}_NetworkCode_USGS_StationName_{station}"
+        for event, station in [("HelenaMontana_01", "CarrollCollege"),
+                               ("HelenaMontana_02", "HelenaFedBldg"),
+                               ("HumboltBay", "FerndaleCityHall"),
+                               ("ImperialValley_01", "ElCentroArray#9"),
+                               ("NorthwestCalif_01", "FerndaleCityHall"),
+                               ("ImperialValley_02", "ElCentroArray#9"),
+                               ("NorthwestCalif_02", "FerndaleCityHall"),
+                               ("NorthernCalif_01", "FerndaleCityHall"),
+                               ("Borrego", "ElCentroArray#9"),
+                               ("ImperialValley_03", "ElCentroArray#9")]],
+}
+
+
+class FlatfileParsersTestCase(unittest.TestCase):
+    """
+    Test case for the databases built from each of the test flatfiles.
+    """
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.databases = {}
+        for name, (parser, flatfiles, _, _) in PARSERS.items():
+            output = os.path.join(cls.tmp, name)
+            parser.autobuild("000", name, output,
+                             *[os.path.join(BASE, flatfile) for flatfile in flatfiles])
+            with open(os.path.join(output, "metadatafile.pkl"), "rb") as f:
+                cls.databases[name] = pickle.load(f)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def test_record_ids(self):
+        flatfile = pd.read_csv(os.path.join(BASE, "esm18_test_file.csv"), dtype=str)
+        columns = ["event_id", "network_code", "station_code", "location_code"]
+        target_ids = {"ESM18": ["_".join(vals).replace("-", "_")
+                                for vals in flatfile[columns].values], **TARGET_IDS}
+        for name, database in self.databases.items():
+            self.assertEqual([rec.id for rec in database], target_ids[name])
+
+    def test_residuals(self):
+        """
+        Check an arbitrary residual analysis can be run using each database.
+        """
+        for name, (_, _, gmpes, component) in PARSERS.items():
+            residuals = res.Residuals(gmpes, ["PGA", "SA(1.0)"])
+            residuals.compute_residuals(self.databases[name], component=component)
+            for gmpe in residuals.gmpe_list:
+                for imt in residuals.imts:
+                    total = residuals.residuals[gmpe][imt]["Total"]
+                    self.assertTrue(len(total) > 0 and np.isfinite(total).all())
+
+    def test_esm18_distances(self):
+        """
+        Only the epicentral distances are provided in the flatfile, so the
+        others must be from the finite rupture (and not point source values).
+        """
+        database = self.databases["ESM18"]
+        for rec in database:
+            self.assertIsNotNone(rec.distance.repi)
+            for dist in ["rjb", "rrup", "r_x", "ry0"]:
+                self.assertIsNone(getattr(rec.distance, dist))
+        for context in database.get_contexts():
+            ctx = context["Ctx"]
+            surface = database.get_rup(ctx).surface
+            mesh = Mesh(ctx.lons, ctx.lats, ctx.depths)
+            np.testing.assert_allclose(
+                ctx.rjb, surface.get_joyner_boore_distance(mesh), atol=1e-3)
+            np.testing.assert_allclose(
+                ctx.rrup, surface.get_min_distance(mesh), atol=1e-3)
+
+    def test_gem_aftershock(self):
+        """
+        Check the aftershock flag and the crjb are those of the single record
+        labelled as an aftershock in the flatfile.
+        """
+        events = [rec.event for rec in self.databases["GEM"]]
+        self.assertEqual([event.is_aftershock for event in events],
+                         [False, True, False, False, False])
+        self.assertAlmostEqual(events[1].crjb, 3.0)
+
+    def test_ngawest2_rrup(self):
+        """
+        Check rrup is the closest distance to the rupture.
+        """
+        flatfile = pd.read_csv(os.path.join(BASE, "ngawest2_horz_test_file.csv"))
+        for rec in self.databases["NGAWest2"]:
+            self.assertIn(rec.distance.rrup, flatfile["ClstD (km)"].values)
+
+    def test_ngawest2_event_time(self):
+        # Times are given as integers so do not have leading zeros
+        for hrmn, exp in [(1838, "18:38"), (312, "03:12"), (37, "00:37"),
+                          (5, "00:05"), (0, "00:00"), (-999, "00:00")]:
+            rec = pd.Series({"YEAR": 1989, "MODY": 118, "HRMN": hrmn})
+            self.assertEqual(_get_event_time(rec), f"1989-01-18 {exp}:00")
+        rec = pd.Series({"YEAR": -999, "MODY": -999, "HRMN": -999})
+        self.assertIsNone(_get_event_time(rec))
 
 
 class FlatfileRowsTestCase(unittest.TestCase):
@@ -108,6 +243,28 @@ class FlatfileRowsTestCase(unittest.TestCase):
         for text in ["3 of the 5 rows", "Magnitude missing", "backarc"]:
             self.assertIn(text, str(warning.warning))
 
+    def test_gem_notes(self):
+        """
+        Check the notes which follow some of the values are not read.
+        """
+        flatfile = self._read("gem_flatfile_test_file.csv")
+        expected = flatfile.copy()
+        for column, value in [("es_length", "10.455"), ("es_width", "8.1"),
+                              ("st_backarc", "1"), ("rotD50_pgv", "0.0009"),
+                              ("rotD50_T1_000", "2.5")]:
+            expected[column] = value
+            flatfile[column] = f"{value} (note on the value)"
+        db, exp_db = [self._build(GEMFlatfileParser, f) for f in (flatfile, expected)]
+        for rec, exp in zip(db, exp_db):
+            self.assertEqual((rec.event.rupture.length, rec.event.rupture.width,
+                              rec.site.backarc), (10.455, 8.1, True))
+            self.assertEqual(vars(rec.site), vars(exp.site))
+        for imt, value in [("PGV", 0.0009), ("SA(1.0)", 2.5)]:
+            np.testing.assert_allclose(
+                db.get_observations([imt], db.records, "rotD50")[imt], value)
+        with self.assertRaisesRegex(ValueError, "CAVdp component is not available"):
+            db.get_observations(["PGA"], db.records, "CAVdp")
+
     def test_gem_vs30_measured(self):
         """
         Check the method used to measure Vs30 can be given after the flag.
@@ -137,8 +294,18 @@ class FlatfileRowsTestCase(unittest.TestCase):
             self.assertEqual(vars(rec.distance), vars(exp.distance))
         for component in ["Geometric", "rotD50"]:
             np.testing.assert_array_equal(
-                database.get_observations("SA(1.0)", database.records, component),
-                expected.get_observations("SA(1.0)", expected.records, component))
+                *[db.get_observations(["SA(1.0)"], db.records, component)["SA(1.0)"]
+                  for db in (database, expected)])
+
+    def test_esm_url_codes(self):
+        """
+        Check the codes are not modified when reading the flatfile.
+        """
+        flatfile = self._read("esm_url_test_file.csv")
+        flatfile.loc[0, ["network_code", "location_code"]] = ["NA", "00"]
+        record = self._build(ESMFlatfileParserURL, flatfile).records[0]
+        self.assertEqual(record.id, "EMSC_20110702_0000061_NA_IMMV_00")
+        self.assertEqual(record.site.network_code, "NA")
 
     def test_longest_usable_period(self):
         """
@@ -184,6 +351,20 @@ class FlatfileRowsTestCase(unittest.TestCase):
                 row = np.flatnonzero(
                     horz["ClstD (km)"].astype(float) == rec.distance.rrup)[0]
                 self.assertEqual(rec.site.vs30_measured, exp[row % 2])
+
+    def test_ngawest2_missing_values(self):
+        """
+        Check the missing intensity measures (-999) are not used.
+        """
+        horz, vert = self._read_ngawest2()
+        horz.loc[horz.index[horz["PGA (g)"].astype(float) > 0][0],
+                 ["PGV (cm/sec)", "T1.000S"]] = "-999"
+        database = self._build(NGAWest2FlatfileParser, horz, vert)
+        values = database.get_observations(
+            ["PGA", "PGV", "SA(1.0)"], database.records, "rotD50")
+        for imt, num_missing in [("PGA", 0), ("PGV", 1), ("SA(1.0)", 1)]:
+            self.assertEqual(np.isnan(values[imt]).sum(), num_missing)
+            self.assertEqual(np.isnan(values[imt][0]), num_missing == 1)
 
     def test_ngawest2_duplicates(self):
         """

@@ -208,14 +208,15 @@ class ResidualsTestCase(unittest.TestCase):
                     self.assertEqual(len(total), num_obs)
                     self.assertTrue(np.isfinite(total).all())
 
-            # Check the argument of the GMPE is used
-            expected = res.Residuals([valid.gsim(ask14)], imts)
-            expected.compute_residuals(self.database, component="Geometric")
+            # Check the argument of the GMPE is used (also if given as a string)
             key, = [gmpe for gmpe in residuals.gmpe_list if "AbrahamsonEtAl2014" in gmpe]
-            exp_key, = expected.gmpe_list
-            for imt in imts:
-                assert_allclose(residuals.residuals[key][imt]["Total"],
-                                expected.residuals[exp_key][imt]["Total"])
+            for gmpe in (valid.gsim(ask14), ask14):
+                expected = res.Residuals([gmpe], imts)
+                expected.compute_residuals(self.database, component="Geometric")
+                exp_key, = expected.gmpe_list
+                for imt in imts:
+                    assert_allclose(residuals.residuals[key][imt]["Total"],
+                                    expected.residuals[exp_key][imt]["Total"])
 
     def test_extrapolation_check(self):
         """
@@ -268,8 +269,8 @@ class ResidualsTestCase(unittest.TestCase):
         stats = []
         for value in (0., np.nan):
             def modify(*args, **kwargs):
-                values = np.array(get_observations(*args, **kwargs), dtype=float)
-                values[0] = value
+                values = get_observations(*args, **kwargs)
+                values["PGA"][0] = value
                 return values
             residuals = res.Residuals(GSIMS, ["PGA"])
             with mock.patch.object(self.database, "get_observations", modify):
@@ -286,7 +287,8 @@ class ResidualsTestCase(unittest.TestCase):
         warning that the periods are not checked.
         """
         for gmpe in ("ChiouYoungs2014NSHMPMean",
-                     "CanadaSHM6_InSlab_ZhaoEtAl2006SSlabCascadia55"):
+                     "CanadaSHM6_InSlab_ZhaoEtAl2006SSlabCascadia55",
+                     "NGAEastAUS23_vs3000"):
             with self.assertWarnsRegex(UserWarning, "period range"):
                 residuals = res.Residuals([gmpe], self.imts)
             residuals.compute_residuals(self.database)
@@ -739,8 +741,26 @@ class ResidualsTestCase(unittest.TestCase):
                       for site in ssa.site_residuals[1:]]
         assert_allclose(ssa.mean_deltaS2S[gmpe][imt], np.mean(site_terms))
         assert_allclose(ssa.phi_S2S[gmpe][imt], np.std(site_terms, ddof=1))
-        rspl.ResidualWithSite(ssa, gmpe, imt, self.fig)
-        rspl.IntraEventResidualWithSite(ssa, gmpe, imt, self.fig)
+        for plot in (rspl.ResidualWithSite, rspl.IntraEventResidualWithSite):
+            plot(ssa, gmpe, imt, self.fig)
+
+        # An error is raised if none of the stations have values
+        for plot in (rspl.ResidualWithSite, rspl.IntraEventResidualWithSite):
+            with mock.patch.object(ssa, "site_residuals", ssa.site_residuals[:1]):
+                with self.assertRaisesRegex(ValueError, "observed values for PGA"):
+                    plot(ssa, gmpe, imt, self.fig)
+
+    def test_single_station_duplicates(self):
+        """
+        Check an error is raised if a station has two records of an event.
+        """
+        site = self.sites[0]
+        record = next(rec for rec in self.database if rec.site.id == site)
+        database = copy.copy(self.database)
+        database.records = self.database.records + [record]
+        ssa = res.SingleStationAnalysis([site], GSIMS[:1], ["PGA"])
+        with self.assertRaisesRegex(ValueError, f"{record.event.id} at {site}"):
+            ssa.get_site_residuals(database)
 
     def test_single_station_from_toml(self):
         """

@@ -17,8 +17,9 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 """
 Tests of the selection and plotting of the records in a database, and of the
-functions used to check the values within the flatfiles.
+contexts created from these.
 """
+import copy
 import os
 import shutil
 import tempfile
@@ -28,7 +29,6 @@ from unittest import mock
 import numpy as np
 
 from openquake.hazardlib.geo import geodetic
-from openquake.smt import utils
 import openquake.smt.residuals.gmpe_residuals as res
 from openquake.smt.residuals import sm_database_visualiser as vis
 from openquake.smt.residuals.parsers.esm_url_flatfile_parser import (
@@ -43,14 +43,19 @@ class DatabaseTestCase(unittest.TestCase):
     """
     Test case for the selection and plotting of the records.
     """
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.database = ESMFlatfileParserURL.autobuild(
-            "000", "ESM_test_subset", os.path.join(self.tmp, "db"),
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.original = ESMFlatfileParserURL.autobuild(
+            "000", "ESM_test_subset", os.path.join(cls.tmp, "db"),
             os.path.join(BASE, "residual_tests_data.csv")).database
 
-    def tearDown(self):
-        shutil.rmtree(self.tmp)
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def setUp(self):
+        self.database = copy.deepcopy(self.original) # Modified by the tests
 
     def test_select_distance_of_zero(self):
         # Records above the rupture have an Rjb of zero
@@ -61,6 +66,16 @@ class DatabaseTestCase(unittest.TestCase):
             "rjb", 0.0, 10.0)
         self.assertEqual([rec.id for rec in selected],
                          [self.database.records[0].id])
+
+    def test_select_rx(self):
+        # Negative on the footwall
+        for rec, r_x in zip(self.database.records, [-5.0, 5.0, -15.0]):
+            rec.distance.r_x = r_x
+        for rec in self.database.records[3:]:
+            rec.distance.r_x = None
+        selected = SMRecordSelector(self.database).select_within_distance_range(
+            "rx", -10.0, 10.0)
+        self.assertEqual(selected, self.database.records[:2])
 
     def test_site_selection(self):
         # The lower vs30 of each site class is within the class
@@ -172,17 +187,25 @@ class DatabaseTestCase(unittest.TestCase):
         ctx = self.database.get_contexts(nodal_plane_index=0)[0]["Ctx"]
         self.assertEqual((ctx.strike, ctx.dip, ctx.rake), (0., 35., 90.))
 
-    def test_rx_plot(self):
+    def test_missing_distances(self):
         """
-        Check the missing rx are computed from the finite rupture, and that
-        the negative values are shown.
+        Check the missing distances are computed from the finite rupture, and
+        that the negative rx values are shown.
         """
-        self.database.records[0].distance.r_x = 12.
-        _, rx, _ = vis.get_mags_dists_vs30s(self.database, "rx")
-        self.assertEqual(rx[0], 12)
-        ctx_rx = np.concatenate(
-            [ctx["Ctx"].rx for ctx in self.database.get_contexts()])
-        np.testing.assert_allclose(np.sort(rx), np.sort(ctx_rx))
+        for rec in self.database.records:
+            dist = rec.distance
+            dist.rjb, dist.rrup, dist.r_x = None, None, None
+        dist = self.database.records[0].distance
+        dist.rjb, dist.rrup, dist.r_x = 12., 12., 12.
+        contexts = self.database.get_contexts()
+        for dist_type in ("rjb", "rrup", "rx"):
+            _, dists, _ = vis.get_mags_dists_vs30s(self.database, dist_type)
+            self.assertEqual(dists[0], 12)
+            exp = np.concatenate([getattr(ctx["Ctx"], dist_type) for ctx in contexts])
+            if dist_type != "rx":
+                exp = np.maximum(exp, 0.1)
+            np.testing.assert_allclose(np.sort(dists), np.sort(exp))
+        rx = dists
         self.assertLess(rx.min(), 0)
         fname = os.path.join(self.tmp, "plot.png")
         with mock.patch.object(vis.plt, "close"):
@@ -191,21 +214,6 @@ class DatabaseTestCase(unittest.TestCase):
         vis.plt.close()
         self.assertEqual(ax.get_xscale(), "linear")
         self.assertLess(ax.get_xlim()[0], rx.min())
-
-
-class FlatfileValuesTestCase(unittest.TestCase):
-    """
-    Test case for the checks of the values within the flatfiles.
-    """
-    def test_zero_values(self):
-        # Zero is a valid value
-        for func in [utils.longitude, utils.latitude, utils.strike, utils.rake]:
-            self.assertEqual(func("0.0"), 0.0)
-
-    def test_invalid_coordinates(self):
-        for func, value in [(utils.longitude, "200.0"), (utils.latitude, "-91.0")]:
-            with self.assertRaises(ValueError):
-                func(value)
 
 
 if __name__ == "__main__":

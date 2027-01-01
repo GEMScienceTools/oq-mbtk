@@ -2,9 +2,9 @@
 
 [general]
 imt_list = ['PGA','SA(0.1)','SA(0.5)'] # IMTs to compute attenuation curves for
-max_period = 0.5 # Max period for response spectra (can't exceed maximum period in a specified GMPE)
-minR = 0 # Min dist. used in trellis, Sammon's, clusters and matrix plots
-maxR = 300 # Max dist. used in trellis, Sammon's, clusters and matrix plots
+max_period = 0.5 # Max period for response spectra (a GMPE is only plotted up to its own max period)
+minR = 0 # Min dist. (of dist_type) used in trellis, ratio, Sammon's, clusters and matrix plots
+maxR = 300 # Max dist. of the sites from the rupture, and max dist. of the trellis and ratio plots
 dist_type = 'rrup' # Specify distance metric for trellis/spectra
 dist_list = [] # Distances for use in response spectra
 Nstd = 2 # Number of sigma above and below the median to also plot (0 = median only)

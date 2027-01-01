@@ -18,34 +18,14 @@
 """
 Parse the GEM globally homogenised flatfile into SMT metadata.
 """
-import os
-import csv
-import pandas as pd
-import copy
-import pickle
-from math import sqrt
-
-from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
-                                                 GroundMotionRecord,
-                                                 Earthquake,
-                                                 Magnitude,
-                                                 Rupture,
-                                                 FocalMechanism,
-                                                 MECHANISM_TYPE,
-                                                 DIP_TYPE,
-                                                 GCMTNodalPlanes,
-                                                 RecordSite,
-                                                 RecordDistance)
-from openquake.smt.residuals.parsers.esm_flatfile_parser import (parse_ground_motion,
-                                                                 parse_waveform_data)
-from openquake.smt.residuals.parsers.base_database_parser import SMDatabaseReader
+from openquake.smt.residuals.parsers.base_database_parser import (
+    SMDatabaseReader, get_default_nodal_plane, get_nodal_plane)
 from openquake.smt import utils
 
 
 HEADERS = ["event_id",
            "event_time",
            "event_trt_from_classifier",
-           "ISC_ev_id",
            "ev_latitude",
            "ev_longitude",
            "ev_depth_km",
@@ -83,10 +63,8 @@ HEADERS = ["event_id",
            "shortest_usable_period",
            "longest_usable_period",
            "mainshock_aftershock_flag_from_db",
-           "CJB_dist" # Aftershock distance metric in ASK14
-           ]
+           "CJB_dist"] # Aftershock distance metric in ASK14
 
-M_PRECEDENCE = ["Mw", "Ms", "ML"]
 
 # Options for the station backarc flag
 BACKARC_FLAGS = {"no info provided": False, "0": False, "0.0": False,
@@ -97,266 +75,60 @@ class GEMFlatfileParser(SMDatabaseReader):
     """
     Parses the data from the flatfile to a set of metadata objects.
     """
-    def parse(self, location='./'):
-        """
-        Parse the dataset.
-        """
-        assert os.path.isfile(self.input_files)
-
-        # Read in csv
-        with open(self.input_files, "r", encoding="utf-8", newline='') as f:
-            reader = csv.DictReader(f, delimiter=",")
-            headers = reader.fieldnames
-            for hdr in HEADERS:
-                if hdr not in headers:
-                    raise ValueError("Required header %s is missing in file" % hdr)
-            self.database = GroundMotionDatabase(self.id, self.name)
-            records = os.path.join(location, "records")
-            self.parse_rows(reader, lambda row, record: parse_ground_motion(
-                records, row, record, headers))
-
-    @classmethod
-    def autobuild(cls, dbid, dbname, output_location, flatfile_directory):
-        """
-        Quick and dirty full database builder!
-        """
-        if os.path.exists(output_location):
-            raise IOError("Target database directory %s already exists!"
-                          % output_location)
-        os.mkdir(output_location)
-
-        # Add on the records folder
-        os.mkdir(os.path.join(output_location, "records"))
-
-        # Create an instance of the parser class
-        database = cls(dbid, dbname, flatfile_directory)
-
-        # Parse the records
-        print("Parsing Records ...")
-        database.parse(location=output_location)
-
-        # Save itself to file
-        metadata_file = os.path.join(output_location, "metadatafile.pkl")
-        print("Storing metadata to file %s" % metadata_file)
-        with open(metadata_file, "wb+") as f:
-            pickle.dump(database.database, f)
-            
-        return database
-
-    def _parse_record(self, metadata):
-        """
-        Parse a record.
-        """
-        # Waveform ID not provided in file so concatenate Event and Station ID
-        wfid = "_".join(
-            [metadata["event_id"], metadata["network_code"], metadata["station_code"]])
-        wfid = wfid.replace("-", "_").replace("__", "_").strip()
-
-        # Parse the event metadata
-        event = self._parse_event_data(metadata)
-
-        # Parse the distance metadata
-        distances = self._parse_distances(metadata, event.depth)
-
-        # Parse the station metadata
-        site = self._parse_site_data(metadata)
-
-        # Parse waveform data
-        xcomp, ycomp, vertical = parse_waveform_data(metadata, wfid)
-        
-        # Shortest and longest usable periods
-        sp = utils.vfloat(metadata['shortest_usable_period'], 'shortest_usable_period')
-        lp = utils.vfloat(metadata['longest_usable_period'], 'longest_usable_period')
-
-        return GroundMotionRecord(wfid,
-                                  event, distances, site,
-                                  xcomp, ycomp,
-                                  vertical=vertical,
-                                  longest_period=lp,
-                                  shortest_period=sp)
-
+    headers = HEADERS
 
     def _parse_event_data(self, metadata):
         """
         Parses the event metadata.
         """
-        # ID and Name (name not in file so use ID again)
-        eq_id = metadata["event_id"]
-        eq_name = metadata["event_id"]
-
-        # Date and time
-        eq_datetime = pd.to_datetime(metadata["event_time"])
-        
-        # Latitude, longitude and depth
-        eq_lat = utils.latitude(metadata["ev_latitude"])
-        eq_lon = utils.longitude(metadata["ev_longitude"])
-        eq_depth = utils.positive_float(metadata["ev_depth_km"], "ev_depth_km")
-        if eq_depth is None:
-            raise ValueError(f'Depth missing for {eq_id} in admitted flatfile')
-
-        # Aftershock flag 
-        is_aftershock = metadata['mainshock_aftershock_flag_from_db'] == 'aftershock'
+        eqk = super()._parse_event_data(metadata)
+        eqk.tectonic_region = metadata["event_trt_from_classifier"]
+        eqk.is_aftershock = (
+            metadata["mainshock_aftershock_flag_from_db"] == "aftershock")
 
         # crjb (aftershock distance metric used in ASK14)
-        crjb = utils.vfloat(metadata['CJB_dist'], 'CJB_dist')
-
-        # Make SMT EQ object
-        eqk = Earthquake(eq_id, eq_name, eq_datetime, eq_lon, eq_lat, eq_depth,
-                         None, # Magnitude not defined yet)
-                         tectonic_region=metadata['event_trt_from_classifier'],
-                         is_aftershock=is_aftershock,
-                         crjb=crjb
-                         )
-        
-        # Get preferred magnitude and list
-        pref_mag, magnitude_list = self._parse_magnitudes(metadata)
-        eqk.magnitude = pref_mag
-        eqk.magnitude_list = magnitude_list
-        eqk.rupture, eqk.mechanism = self._parse_rupture_mechanism(metadata,
-                                                                   eq_id,
-                                                                   eq_name,
-                                                                   pref_mag)
+        eqk.crjb = utils.vfloat(metadata["CJB_dist"], "CJB_dist")
 
         return eqk
 
-    def _parse_magnitudes(self, metadata):
+    def _get_nodal_planes(self, metadata, sof):
         """
-        An order of precedence is required and the preferred magnitude
-        will be the highest found.
+        Returns the preferred nodal plane (the only one provided), which is based
+        on the style of faulting if absolutely no information.
         """
-        pref_mag = None
-        mag_list = []
-        for key in M_PRECEDENCE:
-            mvalue = metadata[key].strip()
-            if mvalue:
-                mtype = key
-                mag = Magnitude(float(mvalue), mtype)
-                if not pref_mag:
-                    pref_mag = copy.deepcopy(mag)
-                mag_list.append(mag)
+        plane = get_nodal_plane(metadata, ["es_strike", "es_dip", "es_rake"])
 
-        if pref_mag is None:
-            raise ValueError(
-                f"Magnitude missing for {metadata['event_id']} in admitted flatfile")
+        return plane or get_default_nodal_plane(sof), None
 
-        return pref_mag, mag_list
-
-    def _parse_rupture_mechanism(self, metadata, eq_id, eq_name, mag):
+    def _get_vs30(self, metadata):
         """
-        Parse rupture mechanism.
+        Returns the vs30 and if it is measured (1) or inferred (0).
         """
-        # Get the SoF
-        sof = metadata["fm_type_code"].strip() or "U"
+        # The method can be given after the flag e.g. "measured (MASW)"
+        measured = metadata["vs30_meas_type"].strip().lower().startswith("measured")
 
-        # Rupture geometry (each None if not provided)
-        length = utils.positive_float(metadata["es_length"], "es_length")
-        width = utils.positive_float(metadata["es_width"], "es_width")
-        ztor = utils.positive_float(metadata["es_z_top"], "es_z_top")
+        return utils.vfloat(metadata["vs30_m_sec"], "vs30_m_sec"), int(measured)
 
-        # Initial rupture
-        rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
-
-        # Mechanism
-        mechanism = FocalMechanism(
-            eq_id,
-            eq_name,
-            GCMTNodalPlanes(),
-            mechanism_type=sof)
-        
-        # See if focal mechanism exists and get it if so
-        fm_set = []
-        for key in ["es_strike", "es_dip", "es_rake"]:
-            if key in metadata:
-                fm_param = utils.vfloat(metadata[key], key)
-                if fm_param is not None:
-                    fm_set.append(fm_param)
-
-        if len(fm_set) == 3:
-            # Has a valid focal mechanism (only the preferred nodal plane
-            # solution is provided in the GEM flatfile like in ESM URL format)
-            mechanism.nodal_planes.nodal_plane_1 = {
-                "strike": fm_set[0], "dip": fm_set[1], "rake": fm_set[2]}
-
-        if not mechanism.nodal_planes.nodal_plane_1:
-            # Absolutely no information - base on style-of-faulting
-            mechanism.nodal_planes.nodal_plane_1 = {
-                "strike": 0.0, "dip": DIP_TYPE[sof], "rake": MECHANISM_TYPE[sof]
-                }
-            
-        return rupture, mechanism
-        
-    def _parse_distances(self, metadata, hypo_depth):
+    def _get_usable_periods(self, metadata, xcomp, ycomp):
         """
-        Parse the distances provided in the flatfile. If not provided
-        then we can calculate by constructing a finite rupture within
-        the OpenQuake Engine.
+        Returns the shortest and longest usable periods.
         """
-        repi = utils.positive_float(metadata["epi_dist"], "epi_dist")
-        if pd.isnull(repi):
-            repi, rhypo = None, None
-        else:
-            rhypo = sqrt(repi ** 2. + hypo_depth ** 2.)
-        rjb = utils.positive_float(metadata["JB_dist"], "JB_dist")
-        if pd.isnull(rjb):
-            rjb = None
-        rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
-        if pd.isnull(rrup):
-            rrup = None
-        r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
-        if pd.isnull(r_x):
-            r_x = None
-        ry0 = utils.positive_float(metadata["Ry0_dist"], "Ry0_dist")
-        if pd.isnull(ry0):
-            ry0 = None
-        return RecordDistance(repi, rhypo, rjb, rrup, r_x, ry0)
+        return [utils.vfloat(metadata[key], key)
+                for key in ("shortest_usable_period", "longest_usable_period")]
 
     def _parse_site_data(self, metadata):
         """
         Parses the site information.
         """
-        # Basic site/station information
-        network_code = metadata["network_code"].strip()
-        station_code = metadata["station_code"].strip()
-        if not len(network_code):
-            site_id = "{:s}".format(station_code)
-        else:
-            site_id = "{:s}_{:s}".format(network_code, station_code)
-        site_lon = utils.longitude(metadata["st_longitude"])
-        site_lat = utils.latitude(metadata["st_latitude"])
-        elevation = utils.vfloat(metadata["st_elevation"], "st_elevation")
-
-        # Vs30
-        vs30 = utils.vfloat(metadata["vs30_m_sec"], "vs30_m_sec")
-        if pd.isnull(vs30):
-            # Need a station vs30 value for residuals (not really, given
-            # some GMMs lack site terms, but good way to prevent confusing
-            # nans in the expected values which appear when computing stats)
-            raise ValueError(f"A vs30 value is missing for {site_id}")
-        # The method can be given after the flag e.g. "measured (MASW)"
-        if metadata["vs30_meas_type"].strip().lower().startswith("measured"):
-            vs30_measured = 1
-        else:
-            vs30_measured = 0 # Inferred
+        site = super()._parse_site_data(metadata)
 
         # Get station backarc flag
-        ba = metadata["st_backarc"].strip()
+        ba = utils.remove_note(metadata["st_backarc"])
         if ba not in BACKARC_FLAGS:
             raise ValueError(
                 f"Invalid option for station backarc in GEM Flatfile ({ba!r} is "
                 f"given, but must be 0, 1 or 'no info provided').")
-        st_backarc = BACKARC_FLAGS[ba]
-
-        # Make the site object
-        site = RecordSite(site_id,
-                          station_code,
-                          station_code,
-                          site_lon,
-                          site_lat,
-                          elevation,
-                          vs30,
-                          vs30_measured,
-                          network_code=network_code,
-                          backarc=st_backarc)
+        site.backarc = BACKARC_FLAGS[ba]
 
         # Add basin params
         site.z1pt0 = utils.vfloat(metadata["z1pt0 (m)"], "z1pt0 (m)")
@@ -369,4 +141,3 @@ class GEMFlatfileParser(SMDatabaseReader):
                 metadata["k20_eshm20_region"], "k20_eshm20_region")
 
         return site
-    

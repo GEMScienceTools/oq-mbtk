@@ -28,7 +28,6 @@ import unittest
 
 from openquake.smt.comparison import compare_gmpes as comp
 from openquake.smt.comparison.utils_compare_gmpes import compute_matrix_gmpes
-from openquake.smt.comparison.utils_gmpes import matrix_to_df
 
 
 # Base path
@@ -55,8 +54,10 @@ class ModifyGroundMotionsTestCase(unittest.TestCase):
         
         # Get matrices of predicted ground-motions per GMM
         obs_matrix = compute_matrix_gmpes(config, ['median'])['median']
-        del obs_matrix['gmpe_list']
-        obs_df = matrix_to_df(obs_matrix, len(config.gmpes_list))
+        self.assertTrue(all(len(obs_matrix[imt]) == len(config.gmpes_list)
+                            for imt in config.imt_list))
+        obs_df = pd.DataFrame(
+            {imt: obs_matrix[imt].flatten() for imt in config.imt_list})
 
         # Load the matrices of expected ground-motions per GMM         
         if not os.path.exists(exp_file):

@@ -37,6 +37,9 @@ from openquake.smt.utils import CMS_TO_GSEC, convert_accel_units, check_gsim_lis
 
 ALL_SIGMA = frozenset({'Inter event', 'Intra event', 'Total'})
 
+# Metrics of Kale and Akkar (2013) in the order they are returned
+EDR_METRICS = ["MDE Norm", "sqrt Kappa", "EDR"]
+
 RUP_PAR = ["mag",
            "strike",
            "dip",
@@ -106,6 +109,32 @@ def get_gmm_from_toml(key, config):
                 gmm.REQUIRES_DISTANCES |= {par}
 
     return gmm
+
+
+def get_gmms_and_imts_from_toml(filename):
+    """
+    Get the list of GMMs and the list of IMTs from a TOML file.
+    """
+    # Read in toml file with dict of gmpes and subdict of imts
+    config = toml.load(filename)
+    gmpe_list = [get_gmm_from_toml(key, config) for key in config['models']]
+
+    return gmpe_list, config['imts']['imt_list']
+
+
+def get_residual_types(gmm):
+    """
+    Return a list of the residual types which can be computed using the sigma
+    components provided by the GMM.
+
+    :param gmm: a GSIM instance
+    """
+    # If mixed effects GMPE fix res_type order
+    if gmm.DEFINED_FOR_STANDARD_DEVIATION_TYPES == ALL_SIGMA:
+        return ['Total', 'Inter event', 'Intra event']
+
+    # For handling of GMPEs with total sigma only
+    return list(gmm.DEFINED_FOR_STANDARD_DEVIATION_TYPES)
 
 
 def get_gmpe_str(gmpe):
@@ -201,7 +230,7 @@ class Residuals(object):
                     raise ValueError(f"No period-dependent coefficients could be "
                                      f"retrieved for {get_gmpe_str(gmpe)} - check "
                                      f"that this GMM supports SA.")
-            elif hasattr(gmpe_i, "gmpe_table"):
+            elif hasattr(gmpe_i, "imtls"):
                 # Tabular GMM specified using an alias
                 pers = gmpe_i.imtls["T"]
             else:
@@ -224,15 +253,7 @@ class Residuals(object):
                             f"IMT {imtx} outside period range for {gmpe} "
                             f"(min GMM period = {min_per} s, "
                             f"max GMM period = {max_per} s)")
-
-                # If mixed effects GMPE fix res_type order
-                if gmpe_i.DEFINED_FOR_STANDARD_DEVIATION_TYPES == ALL_SIGMA:
-                    self.types[gmpe][imtx] = ['Total', 'Inter event', 'Intra event']
-
-                # For handling of GMPEs with total sigma only
-                else:
-                    self.types[gmpe][imtx] = list(
-                        gmpe_i.DEFINED_FOR_STANDARD_DEVIATION_TYPES)
+                self.types[gmpe][imtx] = get_residual_types(gmpe_i)
 
         self._reset_stores()
 
@@ -259,23 +280,7 @@ class Residuals(object):
         """
         Read in gmpe_list and imts from .toml file.
         """
-        # Read in toml file with dict of gmpes and subdict of imts
-        config = toml.load(filename)
-
-        # Parsing file with models
-        gmpe_list = []
-        for _, key in enumerate(config['models']):
-            
-            # Get toml representation of GMM
-            gmm = get_gmm_from_toml(key, config)
-            
-            # Create valid gsim object
-            gmpe_list.append(gmm)
-            
-        # Get imts    
-        imts = config['imts']['imt_list']     
-        
-        return cls(gmpe_list, imts)
+        return cls(*get_gmms_and_imts_from_toml(filename))
 
     @classmethod
     def from_xml(cls, filename, imts):
@@ -304,7 +309,7 @@ class Residuals(object):
         :param ctx_database: a :class:`context_db.ContextDB`, i.e. a database of
             records capable of returning dicts of earthquake-based Contexts and
             observed IMTs.
-            See e.g., :class:`openquake.smt.sm_database.GroundMotionDatabase`
+            See e.g., :class:`openquake.smt.residuals.sm_database.GroundMotionDatabase`
             for an example
         :param nodal_plane_index: 1 or 2 for the first or second nodal plane of
                                   each event, or 0 for the idealised dip and rake
@@ -335,10 +340,13 @@ class Residuals(object):
             obs_check = []
             for ctx in contexts:
                 obs = ctx["Observations"][im]
-                if event_terms is not None:
+                if event_terms is not None and len(obs) > 1:
                     # In SSA should be one rec per ev
                     # given computing res per station
-                    assert len(obs) == 1
+                    raise ValueError(
+                        f"The single-station analysis requires one record per "
+                        f"event at each station, but {len(obs)} are available for "
+                        f"{ctx['EventID']} at {ctx_database.records[0].site.id}")
                 obs_check.append(obs)
             obs_check = np.concatenate(obs_check)
             check = pd.notnull(obs_check)
@@ -630,8 +638,9 @@ class Residuals(object):
                         "depths": "st_elevation"}
                         )
 
-                # Store the DataFrame for the event
-                store[f"{ctx['EventID']}_IMT={imtx}"] = ctx_df
+                # Store the DataFrame for the event if it has records for the IMT
+                if not ctx_df.empty:
+                    store[f"{ctx['EventID']}_IMT={imtx}"] = ctx_df
 
         # Now write results for the event to a text file
         with open(out_fname, 'w') as f:
@@ -752,6 +761,22 @@ class Residuals(object):
             self.llh[gmpe]["all"] = -1 * (
                 1. / float(len(log_residuals))) * np.sum(log_residuals)
 
+    def _get_stacked_values(self, gmpe, imts):
+        """
+        Stack the observed values, the expected values (both in natural log)
+        and the total sigma of each record over the given IMTs.
+        """
+        obs, exp, std = [], [], []
+        for imtx in imts:
+            for context in self.contexts:
+                keep = context["Retained"][imtx]
+                expected = context["Expected"][gmpe][imtx]
+                obs.append(np.log(context["Observations"][imtx][keep]))
+                exp.append(expected["Mean"])
+                std.append(expected["Total"])
+
+        return np.concatenate(obs), np.concatenate(exp), np.concatenate(std)
+
     ### EDR (Kale and Akkar 2013) functions
     def get_edr_values(self, bandwidth=0.01, multiplier=3.0):
         """
@@ -759,7 +784,7 @@ class Residuals(object):
         Distance Ranking method of Kale & Akkar (2013):
 
         Kale, O., and Akkar, S. (2013) "A New Procedure for Selecting and
-        Ranking Ground Motion Predicion Equations (GMPEs): The Euclidean
+        Ranking Ground-Motion Prediction Equations (GMPEs): The Euclidean
         Distance-Based Ranking Method", Bulletin of the Seismological Society
         of America, 103(2A), 1069 - 1084.
 
@@ -767,34 +792,13 @@ class Residuals(object):
             Discretisation width
 
         :param float multiplier:
-            "Multiplier of standard deviation (equation 8 of Kale and Akkar)
+            Multiplier of standard deviation (equation 8 of Kale and Akkar)
         """
-        # Set store
-        self.edr_values = {gmpe: {} for gmpe in self.gmpe_list}
-
-        # Iterate over the GMMs
+        self.edr_values = {}
         for gmpe in self.gmpe_list:
-            
-            # Set empty arrays
-            obs = np.array([], dtype=float)
-            exp = np.array([], dtype=float)
-            std = np.array([], dtype=float)
-
-            # Stack over the IMTs
-            for imtx in self.imts:
-                for context in self.contexts:
-                    keep = context["Retained"][imtx]
-                    obs = np.hstack([obs, np.log(context["Observations"][imtx][keep])])
-                    exp = np.hstack([exp, context["Expected"][gmpe][imtx]["Mean"]])
-                    std = np.hstack([std, context["Expected"][gmpe][imtx]["Total"]])
-
-            # Now compute EDR
-            results = self._compute_edr(obs, exp, std, bandwidth, multiplier)
-
-            # Store
-            self.edr_values[gmpe]["MDE Norm"] = results[0]
-            self.edr_values[gmpe]["sqrt Kappa"] = results[1]
-            self.edr_values[gmpe]["EDR"] = results[2]
+            values = self._get_stacked_values(gmpe, self.imts)
+            results = self._compute_edr(*values, bandwidth, multiplier)
+            self.edr_values[gmpe] = dict(zip(EDR_METRICS, results))
 
     def get_edr_wrt_imt(self, bandwidth=0.01, multiplier=3.0):
         """
@@ -804,40 +808,22 @@ class Residuals(object):
             Discretisation width
 
         :param float multiplier:
-            "Multiplier of standard deviation (equation 8 of Kale and Akkar)
+            Multiplier of standard deviation (equation 8 of Kale and Akkar)
         """
-        # Set store
-        self.edr_values_wrt_imt = {gmpe: {key: {
-            imtx: None for imtx in self.imts} for key in [
-                "MDE Norm", "sqrt Kappa", "EDR"]} for gmpe in self.gmpe_list}
-
-        # Iterate over the GMMs
+        self.edr_values_wrt_imt = {
+            gmpe: {metric: {} for metric in EDR_METRICS} for gmpe in self.gmpe_list}
         for gmpe in self.gmpe_list:
-
-            # Iterate over IMTs
             for imtx in self.imts:
-                obs = np.array([], dtype=float)
-                exp = np.array([], dtype=float)
-                std = np.array([], dtype=float)
-                for context in self.contexts:
-                    keep = context["Retained"][imtx]
-                    obs_stack = np.log(context["Observations"][imtx][keep])
-                    obs = np.hstack([obs, obs_stack])
-                    exp = np.hstack([exp, context["Expected"][gmpe][imtx]["Mean"]])
-                    std = np.hstack([std, context["Expected"][gmpe][imtx]["Total"]])
-               
-                # Compute EDR for given IMT
-                results = self._compute_edr(obs, exp, std, bandwidth, multiplier)
-                
-                # Store
-                self.edr_values_wrt_imt[gmpe]["MDE Norm"][imtx] = results[0]
-                self.edr_values_wrt_imt[gmpe]["sqrt Kappa"][imtx]= results[1]
-                self.edr_values_wrt_imt[gmpe]["EDR"][imtx] = results[2]
-    
+                values = self._get_stacked_values(gmpe, [imtx])
+                results = self._compute_edr(*values, bandwidth, multiplier)
+                for metric, result in zip(EDR_METRICS, results):
+                    self.edr_values_wrt_imt[gmpe][metric][imtx] = result
+
     def _compute_edr(self, obs, exp, std, bandwidth=0.01, multiplier=3.0):
         """
         Calculate the Euclidean Distanced-Based Rank for a set of
-        observed and expected values from a particular GMPE.
+        observed and expected values from a particular GMPE. Returns
+        the value of each of the EDR_METRICS.
         """
         finite = np.isfinite(obs) & np.isfinite(exp) & np.isfinite(std)
         if not finite.any():
@@ -852,18 +838,18 @@ class Residuals(object):
         dc_max = np.ceil(np.max(np.array([np.max(d1c), np.max(d2c)])))
         num_d = len(np.arange(min_d, dc_max, bandwidth))
         mde = np.zeros(nvals)
+        p_1 = np.zeros(nvals) # Probability of a distance below the lower edge
         for iloc in range(0, num_d):
-            d_val = (min_d + (float(iloc) * bandwidth)) * np.ones(nvals)
-            d_1 = d_val - min_d
-            d_2 = d_val + min_d
-            p_1 = norm.cdf((d_1 - mu_d) / std) - norm.cdf((-d_1 - mu_d) / std)
+            d_val = min_d + (float(iloc) * bandwidth)
+            d_2 = d_val + min_d # Upper edge (i.e. the lower one of the next bin)
             p_2 = norm.cdf((d_2 - mu_d) / std) - norm.cdf((-d_2 - mu_d) / std)
             mde += (p_2 - p_1) * d_val
+            p_1 = p_2
         inv_n = 1.0 / float(nvals)
         mde_norm = np.sqrt(inv_n * np.sum(mde ** 2.))
         edr = np.sqrt(kappa * inv_n * np.sum(mde ** 2.))
 
-        return mde_norm, np.sqrt(kappa), edr                
+        return mde_norm, np.sqrt(kappa), edr
 
     def _get_edr_kappa(self, obs, exp):
         """
@@ -902,18 +888,7 @@ class Residuals(object):
 
             # Iterate over the IMTs
             for imtx in self.imts:
-                # Stack values
-                observed, expected, sigmas = [], [], []
-                for context in self.contexts:
-                    keep = context["Retained"][imtx]
-                    values = context["Observations"][imtx][keep]
-                    observed.append(np.log(values))
-                    model = context["Expected"][gmpe][imtx]
-                    expected.append(model["Mean"])
-                    sigmas.append(model["Total"])
-                obs = np.concatenate(observed)
-                exp = np.concatenate(expected)
-                std = np.concatenate(sigmas)
+                obs, exp, std = self._get_stacked_values(gmpe, [imtx])
 
                 # Take only the finite obs
                 assert len(obs) == len(exp) == len(std)
@@ -942,8 +917,6 @@ class SingleStationAnalysis(object):
     """
     def __init__(self, site_id_list, gmpe_list, imts):
         # Station sites are strings like 'MN-PDG', 'HL-KASA', ...
-        # we sort them lexicographically since the order they are
-        # stored in the database is unspecified
         self.site_ids = site_id_list
         if len(self.site_ids) < 1:
             raise ValueError('No sites meet record threshold for analysis.')
@@ -953,41 +926,15 @@ class SingleStationAnalysis(object):
         self.imts = imts
         self.normalise = True # Updated when computing the residuals
         self.site_residuals = []
-        self.types = {gmpe: {} for gmpe in self.gmpe_list}
-        for gmpe in self.gmpe_list:
-            gmpe_i = self.gmpe_list[gmpe]
-            for imtx in self.imts:
-                self.types[gmpe][imtx] = []
-                if gmpe_i.DEFINED_FOR_STANDARD_DEVIATION_TYPES == ALL_SIGMA:
-                    for res_type in ['Total','Inter event', 'Intra event']:
-                        self.types[gmpe][imtx].append(res_type)
-                else:
-                    for res_type in (
-                        gmpe_i.DEFINED_FOR_STANDARD_DEVIATION_TYPES):
-                        self.types[gmpe][imtx].append(res_type)
-                        
+        self.types = {gmpe: {imtx: get_residual_types(gmm) for imtx in self.imts}
+                      for gmpe, gmm in self.gmpe_list.items()}
+
     @classmethod
     def from_toml(cls, site_id_list, filename):
         """
         Read in GMPEs and IMTs from .toml file.
         """
-        # Read in toml file with dict of GMPEs and subdict of IMTs
-        config = toml.load(filename)
-             
-        # Parsing file with models
-        gmpe_list = []
-        for _, key in enumerate(config['models']):
-            
-            # Get toml representation of GMM
-            gmm = get_gmm_from_toml(key, config)
-
-            # Create valid gsim object
-            gmpe_list.append(gmm)
-            
-        # Get imts    
-        imts = config['imts']['imt_list']  
-
-        return cls(site_id_list, gmpe_list, imts)
+        return cls(site_id_list, *get_gmms_and_imts_from_toml(filename))
 
     def _get_event_terms(self, database, component):
         """
@@ -1026,9 +973,11 @@ class SingleStationAnalysis(object):
         """
         self.normalise = normalise
         self.site_residuals = []
+        for metric in ["mean_deltaS2S", "phi_S2S", "phi_ss"]:
+            self.__dict__.pop(metric, None) # Drop those of the previous residuals
         event_terms = self._get_event_terms(database, component)
+        selector = SMRecordSelector(database)
         for site_id in self.site_ids:
-            selector = SMRecordSelector(database)
             site_db = selector.select_from_site_id(site_id, as_db=True)
             # Use a deep copied gmpe list to avoid recursive GMM instantiation
             # issues when using check_gsim_list within Residuals obj's init
@@ -1037,11 +986,8 @@ class SingleStationAnalysis(object):
                                     component=component,
                                     normalise=normalise,
                                     event_terms=event_terms)
-            setattr(
-                resid,
-                "site_analysis",
-                {gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
-                )
+            resid.site_analysis = {
+                gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
             self.site_residuals.append(resid)
 
     def station_residual_statistics(self, filename=None):
@@ -1056,36 +1002,31 @@ class SingleStationAnalysis(object):
         in the paper), so that phi_ss and phi_S2S can be combined with the sigma
         components of the GMPE.
         """
-        output_resid = []
-        for t_resid in self.site_residuals:
-            resid = copy.deepcopy(t_resid)
+        for resid in self.site_residuals:
             for gmpe in self.gmpe_list:
                 for imtx in self.imts:
+                    residuals = resid.residuals[gmpe][imtx]
+                    modelled = resid.modelled[gmpe][imtx]
 
-                    # Get number events, total residuals, total (GMM) expected
-                    n_events = len(t_resid.residuals[gmpe][imtx]["Total"])
-                    total_res = np.copy(t_resid.residuals[gmpe][imtx]["Total"])
-                    total_exp = np.copy(t_resid.modelled[gmpe][imtx]["Total"])
+                    # Store number events, total residuals, total (GMM) expected
+                    n_events = len(residuals["Total"])
+                    analysis = resid.site_analysis[gmpe][imtx]
+                    analysis["events"] = n_events
+                    analysis["Total"] = residuals["Total"]
+                    analysis["Expected total"] = modelled["Total"]
 
-                    # Store
-                    resid.site_analysis[gmpe][imtx]["events"] = n_events
-                    resid.site_analysis[gmpe][imtx]["Total"] = total_res
-                    resid.site_analysis[gmpe][imtx]["Expected total"] = total_exp
-                    
-                    if not "Intra event" in t_resid.residuals[gmpe][imtx]:
+                    if "Intra event" not in residuals:
                         # GMPE has no within-event term - skip
                         continue
 
-                    # Get deep copy of intra and inter residuals
-                    resid.site_analysis[gmpe][imtx]["Intra event"] = np.copy(
-                        t_resid.residuals[gmpe][imtx]["Intra event"])
-                    resid.site_analysis[gmpe][imtx]["Inter event"] = np.copy(
-                        t_resid.residuals[gmpe][imtx]["Inter event"])
+                    # Store intra and inter residuals
+                    analysis["Intra event"] = residuals["Intra event"]
+                    analysis["Inter event"] = residuals["Inter event"]
 
                     # Get deltaW_es (i.e. the intra-event residuals in ln units)
-                    deltaW_es = np.copy(t_resid.residuals[gmpe][imtx]["Intra event"])
+                    deltaW_es = residuals["Intra event"]
                     if self.normalise:
-                        deltaW_es *= t_resid.modelled[gmpe][imtx]["Intra event"]
+                        deltaW_es = deltaW_es * modelled["Intra event"]
 
                     # Get deltaS2S_s (avg within-event for the station - eq 8)
                     # NOTE: the std of deltaS2S_s over the stations is phi_S2S
@@ -1099,71 +1040,55 @@ class SingleStationAnalysis(object):
                     # NOTE: it is nan if there are less than two records
                     phi_ss_s = np.std(deltaWS_es, ddof=1) if n_events > 1 else np.nan
                     
-                    # Store 
-                    resid.site_analysis[gmpe][imtx]["deltaW_es"] = deltaW_es
-                    resid.site_analysis[gmpe][imtx]["deltaS2S_s"] = deltaS2S_s
-                    resid.site_analysis[gmpe][imtx]["deltaWS_es"] = deltaWS_es
-                    resid.site_analysis[gmpe][imtx]["phi_ss,s"] = phi_ss_s
-                    
+                    # Store
+                    analysis["deltaW_es"] = deltaW_es
+                    analysis["deltaS2S_s"] = deltaS2S_s
+                    analysis["deltaWS_es"] = deltaWS_es
+                    analysis["phi_ss,s"] = phi_ss_s
+
                     # Get expected values too
-                    resid.site_analysis[gmpe][imtx]["Expected inter"] =\
-                        np.copy(t_resid.modelled[gmpe][imtx]["Inter event"])
-                    resid.site_analysis[gmpe][imtx]["Expected intra"] =\
-                        np.copy(t_resid.modelled[gmpe][imtx]["Intra event"])
-            
-            # Store
-            output_resid.append(resid)
-        
-        # Update
-        self.site_residuals = output_resid
+                    analysis["Expected inter"] = modelled["Inter event"]
+                    analysis["Expected intra"] = modelled["Intra event"]
 
         # Now can get station averaged values of (phi_ss and deltaS2S)
-        self._get_station_averaged_values(filename)
+        self._get_station_averaged_values()
 
-    def _get_station_averaged_values(self, filename=None):
+        # Export if required
+        if filename:
+            self._export_ssa_results(filename)
+
+    def _has_intra_event(self, gmpe, imtx):
+        """
+        Return True if the sigma model of the GMPE has an intra-event component
+        (i.e. the site-specific components can be computed).
+        """
+        return "Intra event" in self.types[gmpe][imtx]
+
+    def _get_station_averaged_values(self):
         """
         Compute the station-averaged standard deviation of deltaWS_es
         (i.e. phi_ss, rather than phi_ss,s which is per station) AND
         the mean and standard deviation (i.e. phi_S2S) of deltaS2S_s
         over the stations. All are in natural-log units.
         """
-        fid = open(filename, "w") if filename else None
-        if fid is not None:
-            print(f"Residuals: {get_residual_units(normalise=False)}", file=fid)
-        self.mean_deltaS2S = {
-            gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
-        self.phi_S2S = {
-            gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
-        self.phi_ss = {
-            gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
-
+        self.mean_deltaS2S, self.phi_S2S, self.phi_ss = [
+            {gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
+            for _ in range(3)]
         for gmpe in self.gmpe_list:
-            if fid is not None:
-                print(get_gmpe_str(gmpe), file=fid)
-
             for imtx in self.imts:
-                if fid is not None:
-                    print(imtx, file=fid)
-
-                if "Intra event" not in self.site_residuals[0].site_analysis[gmpe][imtx]:
+                if not self._has_intra_event(gmpe, imtx):
                     warnings.warn(
                         f"GMPE {gmpe} does not have random effects residuals for {imtx}",
-                        stacklevel=10,
-                    )
+                        stacklevel=3)
                     continue
-                
+
                 # Return mean deltaS2S, stddev of deltaS2S (phi_S2S) and phi_ss
-                st_averaged = self._compute_station_averaged_values(gmpe, imtx, fid)
+                st_averaged = self._compute_station_averaged_values(gmpe, imtx)
                 self.mean_deltaS2S[gmpe][imtx] = st_averaged[0]
                 self.phi_S2S[gmpe][imtx] = st_averaged[1]
                 self.phi_ss[gmpe][imtx] = st_averaged[2]
 
-        if fid is not None:
-            # Print the rest of the results to file
-            self._print_ssa_results(fid, self.mean_deltaS2S, self.phi_ss, self.phi_S2S)
-            fid.close()
-
-    def _compute_station_averaged_values(self, gmpe, imtx, fid):
+    def _compute_station_averaged_values(self, gmpe, imtx):
         """
         Computes the following: 
 
@@ -1179,24 +1104,11 @@ class SingleStationAnalysis(object):
         homoskedastic model (see equation 10). The user is referred to
         pp. 1248 of Rodriguez-Marek et al. (2011) for more info.
         """
-        # Set some stores
-        deltaS2S_s, n_events = [], []
-
         # For each station collect deltaS2S_s and the num. events associated
-        numerator_sum = 0.0
-        for iloc, resid in enumerate(self.site_residuals):
-            site_data = resid.site_analysis[gmpe][imtx]
-            deltaS2S_s.append(site_data["deltaS2S_s"])
-            n_events.append(site_data["events"])
-            numerator_sum += np.sum(site_data["deltaWS_es"] ** 2)
-            if fid is not None:
-                print(
-                    f"Site ID, {list(self.site_ids)[iloc]}, "
-                    f"deltaS2S_s, {site_data['deltaS2S_s']}, "
-                    f"phi_ss,s, {site_data['phi_ss,s']}, "
-                    f"Num Records, {site_data['events']}",
-                    file=fid
-                )
+        site_data = [resid.site_analysis[gmpe][imtx] for resid in self.site_residuals]
+        deltaS2S_s = [data["deltaS2S_s"] for data in site_data]
+        n_events = [data["events"] for data in site_data]
+        numerator_sum = sum(np.sum(data["deltaWS_es"] ** 2) for data in site_data)
 
         # Compute mean deltaS2S_s (stations without obs values for IMT are nan)
         mean_deltaS2S = np.nanmean(deltaS2S_s)
@@ -1211,27 +1123,42 @@ class SingleStationAnalysis(object):
 
         return mean_deltaS2S, phi_S2S, phi_ss
 
-    def _print_ssa_results(self, fid, mean_deltaS2S, phi_ss, phi_S2S):
+    def _export_ssa_results(self, filename):
         """
-        Print SSA results to the file.
+        Export the results per station and then those averaged over the stations
+        to a text file. All are in natural-log units.
         """
-        ni = 'Sigma model of GMPE has no intra-event component'
-        print("\nSSA RESULTS PER GMPE", file=fid)
+        lines = [f"Residuals: {get_residual_units(normalise=False)}"]
+
+        # Results per station
         for gmpe in self.gmpe_list:
-            gmm_str = get_gmpe_str(gmpe)
-            gmm_sigmas = self.gmpe_list[gmpe].DEFINED_FOR_STANDARD_DEVIATION_TYPES
-            print(gmm_str, file=fid)
+            lines.append(get_gmpe_str(gmpe))
             for imtx in self.imts:
-                p_data = (
-                    imtx,
-                    phi_ss[gmpe][imtx],
-                    mean_deltaS2S[gmpe][imtx],
-                    phi_S2S[gmpe][imtx],
-                ) if gmm_sigmas == ALL_SIGMA else (imtx, ni, ni, ni)
-                print(
-                    f"{p_data[0]}, "
-                    f"phi_ss, {p_data[1]}, "
-                    f"deltaS2S, {p_data[2]}, "
-                    f"phi_S2S, {p_data[3]}",
-                    file=fid
-                    )
+                lines.append(imtx)
+                if not self._has_intra_event(gmpe, imtx):
+                    continue
+                for site_id, resid in zip(self.site_ids, self.site_residuals):
+                    data = resid.site_analysis[gmpe][imtx]
+                    lines.append(f"Site ID, {site_id}, "
+                                 f"deltaS2S_s, {data['deltaS2S_s']}, "
+                                 f"phi_ss,s, {data['phi_ss,s']}, "
+                                 f"Num Records, {data['events']}")
+
+        # Results averaged over the stations
+        lines.append("\nSSA RESULTS PER GMPE")
+        for gmpe in self.gmpe_list:
+            lines.append(get_gmpe_str(gmpe))
+            for imtx in self.imts:
+                if self._has_intra_event(gmpe, imtx):
+                    phi_ss, deltaS2S, phi_S2S = [vals[gmpe][imtx] for vals in (
+                        self.phi_ss, self.mean_deltaS2S, self.phi_S2S)]
+                else:
+                    phi_ss = deltaS2S = phi_S2S = (
+                        'Sigma model of GMPE has no intra-event component')
+                lines.append(f"{imtx}, "
+                             f"phi_ss, {phi_ss}, "
+                             f"mean deltaS2S_s, {deltaS2S}, "
+                             f"phi_S2S, {phi_S2S}")
+
+        with open(filename, "w") as f:
+            f.write("\n".join(lines) + "\n")

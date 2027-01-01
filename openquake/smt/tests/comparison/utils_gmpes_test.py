@@ -113,8 +113,13 @@ class AttenuationCurvesTestCase(unittest.TestCase):
                        'conditional_gmpe = "{\'IA\': \'MacedoEtAl2019SInter\'}"']
         for gmm, imts, missing in [
                 (valid.gsim('ChiouYoungs2014'), ['SA(1.0)', 'PGA', 'PGV'], []),
+                (get_mgmpe(conditional), ['IA', 'CAV', 'PGA'], ['CAV']),
+                # Each of these GMMs raises a different error
                 (valid.gsim('BindiEtAl2014Rjb'), ['PGA', 'SA(4.0)', 'SA(1.0)'], ['SA(4.0)']),
-                (get_mgmpe(conditional), ['IA', 'CAV', 'PGA'], ['CAV'])]:
+                (valid.gsim('CanadaSHM6_ActiveCrust_ChiouYoungs2014'),
+                 ['PGA', 'SA(0.02)', 'SA(1.0)'], ['SA(0.02)']),
+                (valid.gsim('NBCC2015_AA13_stablecrust_low'), ['PGA', 'IA'], ['IA']),
+                (valid.gsim('AristeidouEtAl2024'), ['PGA', 'SA(0.025)'], ['SA(0.025)'])]:
             mean, std, r_vals, tau, phi = att_curves(
                 gmm, 6.5, 0, 0, 15, None, 2, 0, 45, 90, 'active_crustal', None, 800,
                 SITE['z1pt0'], SITE['z2pt5'], SITE['z1pt4'], 100, 1, imts, 'rrup',
@@ -126,7 +131,16 @@ class AttenuationCurvesTestCase(unittest.TestCase):
                 np.testing.assert_array_equal(mean[0][i], exp_mean)
                 np.testing.assert_array_equal(std[0][i], exp_std)
                 np.testing.assert_array_equal(r_vals, exp_r_vals)
-                self.assertEqual(np.all(np.isnan(mean[0][i])), imt in missing)
+                for vals in [mean, std]:
+                    self.assertEqual(np.all(np.isnan(vals[0][i])), imt in missing)
+
+    def test_undefined_imt(self):
+        """
+        Check a warning is raised if a GMM provides values for an IMT which it
+        is not defined for.
+        """
+        with self.assertWarnsRegex(UserWarning, r'Campbell1997.* SA\(1.0\) '):
+            get_curves(valid.gsim('Campbell1997'), 'SA(1.0)')
 
     def test_sites(self):
         """
@@ -180,17 +194,6 @@ class AttenuationCurvesTestCase(unittest.TestCase):
                 valid.gsim('BooreEtAl2014'), rup=rup, dist_type=dist_type)
             self.assertTrue(np.all(np.isfinite(mean)))
             self.assertTrue(np.all(np.diff(r_vals) >= -1e-6))
-
-    def test_conditional_gmpe_unsupported_imt(self):
-        """
-        Check a conditional GMPE provides nans for an unsupported IMT.
-        """
-        gmm = get_mgmpe(['gmpe = "AbrahamsonEtAl2014"',
-                         'conditional_gmpe = "{\'IA\': \'MacedoEtAl2019SInter\'}"'])
-        for imt, supported in [('PGA', True), ('IA', True), ('CAV', False)]:
-            mean, std, _ = get_curves(gmm, imt)
-            self.assertEqual(np.all(np.isfinite(mean)), supported)
-            self.assertEqual(np.all(np.isfinite(std)), supported)
 
 
 class RuptureTestCase(unittest.TestCase):
@@ -276,10 +279,7 @@ class ModifiableGMPETestCase(unittest.TestCase):
         self.assertEqual(gmm.gmpe.region, 'JPN')
         self.assertEqual(len(gmm.adjustments), 1)
 
-    def test_gmm_argument_types(self):
-        """
-        Check the types of the GMM arguments specified within the toml.
-        """
+        # Check the types of the arguments if they are within the string of the GMM
         gmm = construct_gsim_dict(
             '[AbrahamsonEtAl2014]\nflag = false\nnum = 2\nregion = "JPN"')
         args = gmm['gmpe']['AbrahamsonEtAl2014']

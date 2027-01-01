@@ -1,7 +1,7 @@
 Strong-Motion Tools (smt) module
 ################################
 
-The :index:`Strong-Motion Tools` module contains capabilities for (1) computation, plotting and distillation of ground-motion residual distributions (including single station residual analysis and statistical scoring metrics) and (2) comparison of GMPE behaviours for highly-customisable ground-shaking scenarios (which importantly, consider the finiteness of ruptures rather than using point sourcess).
+The :index:`Strong-Motion Tools` module contains capabilities for (1) computation, plotting and distillation of ground-motion residual distributions (including single station residual analysis and statistical scoring metrics) and (2) comparison of GMPE behaviours for highly-customisable ground-shaking scenarios (which importantly, consider the finiteness of ruptures rather than using point sources).
 
 A set of demo analyses with complete inputs and scripts for utilising the capabilities documented here are available within ``oq-mbtk\openquake\smt\demos``.
 
@@ -19,7 +19,7 @@ When computing the expected ground-motions by each GMPE, the SMT leverages the O
 
 Parsers are provided in the smt for the flatfiles of the ESM web service (``ESMFlatfileParserURL``), the ESM 2018 flatfile (``ESMFlatfileParser``), the NGA-West2 flatfiles (``NGAWest2FlatfileParser``) and the GEM flatfile (``GEMFlatfileParser``). The parsers can be found in ``oq-mbtk\openquake\smt\residuals\parsers``. The smt does not process time histories, and therefore the flatfile must contain the intensity measure values.
 
-The rows of a flatfile with missing or invalid metadata (e.g. no magnitude) are skipped by the parsers. A warning provides the number of skipped rows and the reasons for the first five of them. An error is raised if all of the rows are invalid.
+The rows of a flatfile with missing or invalid metadata (e.g. no magnitude) are skipped by the parsers. A warning provides the number of skipped rows and the reasons for the first five of them. An error is raised if all of the rows are invalid. Some of the values in the GEM flatfile are followed by a note in brackets (e.g. if an intensity measure could not be converted to RotD50). These values are used, and the notes are ignored.
 
 In this example, we will consider the parser for flatfiles downloaded from the ESM (Engineering Strong-Motion database) flatfile web service (https://esm-db.eu/esmws/flatfile/1/) for the parsing of a subset of the ESM comprising of active shallow crustal earthquakes from Albania and the surrounding regions. The ``ESMFlatfileParser`` (found in ``oq-mbtk\openquake\smt\residuals\parsers\esm_flatfile_parser.py``) should be used instead for the ESM 2018 flatfile, which has different columns. The example residual analysis considered here consequently focuses on identifying the most appropriate GMPEs for predicting ground-motions generated from active shallow crustal earthquakes in Albania.
    
@@ -87,7 +87,7 @@ We can specify the inputs to perform a residual analysis with as follows:
         
 2. We can also specify the GMPEs and intensity measures within a ``.toml`` file. The ``.toml`` file method permits easier specification of additional parameters accepted by some GMMs compared to when specifying them in lists of strings as demonstrated above.
 
-   The additional input parameters which are specifiable for certain GMPEs are available within their corresponding GMPE modules (the ``.py`` GMM files found in ``oq-engine\openquake\hazardlib\gsim``). The capabilties of ModifiableGMPE are primarily contained within ``oq-engine\openquake\hazardlib\gsim\mgmpe\modifiable_gmpe.py``.
+   The additional input parameters which are specifiable for certain GMPEs are available within their corresponding GMPE modules (the ``.py`` GMM files found in ``oq-engine\openquake\hazardlib\gsim``). The capabilities of ModifiableGMPE are primarily contained within ``oq-engine\openquake\hazardlib\gsim\mgmpe\modifiable_gmpe.py``.
    
    The ``.toml`` file for specifying GMPEs and intensity measures to consider within a residual analysis should be specified as follows:
    
@@ -386,21 +386,21 @@ Comparing GMPEs
        > # Import GMPE comparison tools
        > from openquake.smt.comparison import compare_gmpes as comp
 
-2. The inputs for these comparitive tools must be specified within a single ``.toml`` file as provided below. GMPE parameters can be specified in the same way as within residual analysis input ``.toml`` file. To plot a GMPE logic tree we must assign model weights using ``lt_weight_gmc1`` or ``lt_weight_gmc2`` in each GMPE depending on which GMC logic tree we wish to include the GMPE within (any number of GMC logic trees can be plotted within one analysis, and they must be numbered from 1). A GMPE can be included in more than one logic tree. To plot only the final logic tree and not the individual GMPEs comprising it, we use ``lt_weight_gmc1_plot_lt_only`` instead (depending on which GMC we wish to not plot the individual GMPEs for - see the ``.toml`` file below for an example of these potential configurations).
+2. The inputs for these comparative tools must be specified within a single ``.toml`` file as provided below. GMPE parameters can be specified in the same way as within residual analysis input ``.toml`` file. To plot a GMPE logic tree we must assign model weights using ``lt_weight_gmc1`` or ``lt_weight_gmc2`` in each GMPE depending on which GMC logic tree we wish to include the GMPE within (any number of GMC logic trees can be plotted within one analysis, and they must be numbered from 1). A GMPE can be included in more than one logic tree, and is plotted if this is requested for at least one of them. To plot only the final logic tree and not the individual GMPEs comprising it, we use ``lt_weight_gmc1_plot_lt_only`` instead (depending on which GMC we wish to not plot the individual GMPEs for - see the ``.toml`` file below for an example of these potential configurations).
 
    GMPEs are defined in natural log (ln) units, so each logic tree is computed as the weighted mean of the ln of the predictions of its GMPEs. The exponential of this mean is then plotted and exported. The median plus sigma and median minus sigma curves are computed in the same way if ``Nstd`` is larger than 0. A logic tree is only computed for the intensity measures supported by all of its GMPEs. Macroseismic intensities (``MMI`` and ``JMA``) are an exception to the above, because the GMPEs do not provide them in ln units. The logic trees are therefore computed from the values themselves, which are plotted on linear axes.
    
    In the comparison module ``.toml`` file the user must specify the source parameters (here compressional thrust faulting, Mw 5 to Mw 7), site parameters (e.g. vs30), and some GMPEs to evaluate in the specified ground-shaking scenarios.
 
-   The Comparison module leverages the OpenQuake Engine to construct a finite rupture from the provided source information in the ``.toml`` file, which ensures the distance metrics required for a given GMPE (e.g. rrup, rjb) are always available when computing the ground-motions in the given ground-shaking scenario. If ``ztor`` is not specified and the rupture would extend above the surface for the given magnitude and depth, the rupture is moved down so that its top edge is at the surface. If a rupture is provided using the ``rup_file`` key then its magnitude and depth are used in all of the plots, including the Sammon Maps, dendrograms and matrix plots.
+   The Comparison module leverages the OpenQuake Engine to construct a finite rupture from the provided source information in the ``.toml`` file, which ensures the distance metrics required for a given GMPE (e.g. rrup, rjb) are always available when computing the ground-motions in the given ground-shaking scenario. Some GMPEs also require site parameters which are not within the example below (e.g. ``siteclass``, ``soiltype`` or ``slope``). A warning is raised if one of them is missing, because OpenQuake then sets it to zero. If ``ztor`` is not specified and the rupture would extend above the surface for the given magnitude and depth, the rupture is moved down so that its top edge is at the surface. If a rupture is provided using the ``rup_file`` key then its magnitude and depth are used in all of the plots, including the Sammon Maps, dendrograms and matrix plots.
    
     .. code-block:: ini
     
         [general]
         imt_list = ['PGA', 'SA(0.2)', 'SA(1.0)'] # IMTs to compute attenuation curves for
-        max_period = 2 # Max period for response spectra (can't exceed maximum period in a specified GMPE)
-        minR = 0 # Min dist. used in trellis, Sammon's, clusters and matrix plots
-        maxR = 300 # Max dist. used in trellis, Sammon's, clusters and matrix plots
+        max_period = 2 # Max period for response spectra (a GMPE is only plotted up to its own max period)
+        minR = 0 # Min dist. (of dist_type) used in trellis, ratio, Sammon's, clusters and matrix plots
+        maxR = 300 # Max dist. of the sites from the rupture, and max dist. of the trellis and ratio plots
         dist_type='repi' # Specify distance metric for trellis and response spectra
         dist_list = [10, 100, 250] # Distance intervals for use in spectra plots
         Nstd = 0 # Number of sigma above and below the median to also plot (0 = median only)
@@ -412,6 +412,7 @@ Comparing GMPEs
         up_or_down_dip = 1 # 1 = down-dip (hanging wall), 0 = up-dip (footwall)
         volc_back_arc = false # true or false
         eshm20_region = 0 # Residual attenuation cluster to use for KothaEtAl2020ESHM20
+        # Any other OpenQuake site parameter which a GMPE requires can be added too e.g. siteclass = "C"
 
         [source_properties] # Characterise EQ as finite rupture (can omit if providing rupture in "rup_file" key)
         lon = 0 # Lon and lat values can be omitted (are set to zero if missing from the toml)
@@ -492,7 +493,7 @@ Comparing GMPEs
             
 3. Trellis Plots 
 
-   We can generate trellis plots (predicted ground-motion by each considered GMPE versus distance) for different magnitudes and intensity measures (specified in the ``.toml`` file). GMPEs which do not support an intensity measure are left out of its plots, and an error is raised if none of the GMPEs support it.
+   We can generate trellis plots (predicted ground-motion by each considered GMPE versus distance) for different magnitudes and intensity measures (specified in the ``.toml`` file). GMPEs which do not support an intensity measure are left out of its plots, and an error is raised if none of the GMPEs support it. A few GMPEs provide values for intensity measures which they are not defined for, in which case a warning is raised.
    
    The attenuation curves and response spectra for a given run configuration can be exported into CSVs as demonstrated within the Comparison module demo (``openquake\smt\demos\demo_comparison.py``).
 
@@ -601,7 +602,7 @@ Comparing GMPEs
 
     In addition to specifying predefined arguments for each GMPE, the user can also modify GMPEs using ModifiableGMPE (found in ``oq-engine\openquake\hazardlib\gsim\mgmpe\modifiable_gmpe.py``).
    
-    Using the capabilities of this GMPE class we can modify GMPEs in various ways, including scaling the median and/or sigma by either a scalar or a vector (different scalar per IMT), set a fixed total GMPE sigma, partition the GMPE sigma using a ratio and using a different sigma model or site amplification model than those provided by a GMPE by default. If several modifications are specified for a GMPE then they are applied in the order in which they are listed in the ``.toml`` file.
+    Using the capabilities of this GMPE class we can modify GMPEs in various ways, including scaling the median and/or sigma by either a scalar or a vector (different scalar per IMT), set a fixed total GMPE sigma, partition the GMPE sigma using a ratio and using a different sigma model or site amplification model than those provided by a GMPE by default. A vector must contain each of the intensity measures which are considered (including the periods of the response spectra), because the GMPE is otherwise left out of the plots for the missing ones. If several modifications are specified for a GMPE then they are applied in the order in which they are listed in the ``.toml`` file.
 
     Some examples of how the ModifiableGMPE can be used within the comparison module input ``.toml`` when specifying GMPEs is provided below. Note that ModifiableGMPE is not currently supported to be usable within the residuals input ``.toml`` (an error will be raised):
    

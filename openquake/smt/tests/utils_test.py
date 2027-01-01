@@ -17,18 +17,19 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 """
 Tests of the functions used for the observed ground motions (unit conversion
-and interpolation of the response spectra).
+and interpolation of the response spectra) and for the flatfile values.
 """
 import unittest
 import numpy as np
 from scipy.constants import g
 
+from openquake.smt import utils
 from openquake.smt.utils import convert_accel_units, get_interpolated_period
 
 
-class ObservedGroundMotionsTestCase(unittest.TestCase):
+class UtilsTestCase(unittest.TestCase):
     """
-    Test case for the unit conversion and the interpolation.
+    Test case for the unit conversion, interpolation and the flatfile values.
     """
     def test_accel_units(self):
         """
@@ -61,6 +62,16 @@ class ObservedGroundMotionsTestCase(unittest.TestCase):
         for period in [0.05, 11.]:
             with self.assertRaisesRegex(ValueError, "not within"):
                 get_interpolated_period(period, periods, values)
+
+    def test_flatfile_values(self):
+        """
+        Test zero is a valid value, and the error for invalid coordinates.
+        """
+        for func in [utils.longitude, utils.latitude, utils.strike, utils.rake]:
+            self.assertEqual(func("0.0"), 0.0)
+        for func, value in [(utils.longitude, "200.0"), (utils.latitude, "-91.0")]:
+            with self.assertRaises(ValueError):
+                func(value)
 
 
 if __name__ == "__main__":

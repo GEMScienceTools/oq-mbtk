@@ -19,48 +19,17 @@
 """
 Parse the ESM18 flatfile into SMT metadata.
 """
-import os
-import csv
-import numpy as np
-import pandas as pd
-import copy
-import h5py
-import pickle
-from math import sqrt
-
-from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
-                                                 GroundMotionRecord,
-                                                 Earthquake,
-                                                 Magnitude,
-                                                 Rupture,
-                                                 FocalMechanism,
-                                                 MECHANISM_TYPE,
-                                                 DIP_TYPE, 
-                                                 GCMTNodalPlanes,
-                                                 Component,
-                                                 RecordSite,
-                                                 RecordDistance)
 from openquake.smt.residuals.parsers.base_database_parser import (
-    SMDatabaseReader, get_longest_usable_period)
+    SMDatabaseReader, get_default_nodal_plane, get_longest_usable_period,
+    get_nodal_plane)
 from openquake.smt import utils
 
 
-HDEFS = ["Geometric", "rotD00", "rotD50", "rotD100"]
-
-CONV_IA_TO_MS = 0.01 # Arias intensity is in cm/s in the ESM flatfiles
-
-HEADERS = [
-           "event_id",
+HEADERS = ["event_id",
            "event_time",
-           "ISC_ev_id",
-           "USGS_ev_id",
-           "INGV_ev_id",
-           "EMSC_ev_id",
-           "ev_nation_code",
            "ev_latitude",
            "ev_longitude",
            "ev_depth_km",
-           "ev_hyp_ref",
            "fm_type_code",
            "ML",
            "ML_ref",
@@ -75,31 +44,19 @@ HEADERS = [
            "es_strike",
            "es_dip",
            "es_rake",
-           "es_strike_dip_rake_ref",
            "es_z_top",
-           "es_z_top_ref",
            "es_length",
            "es_width",
-           "es_geometry_ref",
            "network_code",
            "station_code",
            "location_code",
            "instrument_code",
            "sensor_depth_m",
-           "proximity_code",
            "housing_code",
-           "installation_code",
-           "st_nation_code",
            "st_latitude",
            "st_longitude",
            "st_elevation",
-           "ec8_code",
-           "ec8_code_method",
-           "ec8_code_ref",
            "vs30_m_sec",
-           "vs30_ref",
-           "vs30_calc_method",
-           "vs30_meas_type",
            "slope_deg",
            "vs30_m_sec_WA",
            "epi_dist",
@@ -108,13 +65,9 @@ HEADERS = [
            "rup_dist",
            "Rx_dist",
            "Ry0_dist",
-           "instrument_type_code",
            "late_triggered_flag_01",
-           "U_channel_code",
            "U_azimuth_deg",
-           "V_channel_code",
            "V_azimuth_deg",
-           "W_channel_code",
            "U_hp",
            "V_hp",
            "W_hp",
@@ -123,513 +76,88 @@ HEADERS = [
            "W_lp"]
 
 
-M_PRECEDENCE = ["EMEC_Mw", "Mw", "Ms", "ML"]
-
-
 HOUSING = {
-"ACQ": "Acqueducti",
-"BOX": "Box",
-"BRI": "Bridge",
-"BUB": "Building basement",
-"BUI": "Building",
-"CAB": "ENEL Box",
-"CAV": "Cave",
-"DAM": "Dam",
-"EMB": "Embankment",
-"ERR": "Unknown",
-"FIB": "Fiberglass box",
-"GAL": "Tunnel",
-"HIS": "Historical building",
-"HOU": "Small mansory building",
-"POW": "Power plant",
-"QUA": "Quarry",
-"VAU": "Vault",
-"WEL": "Borehole"
+    "ACQ": "Acqueducti",
+    "BOX": "Box",
+    "BRI": "Bridge",
+    "BUB": "Building basement",
+    "BUI": "Building",
+    "CAB": "ENEL Box",
+    "CAV": "Cave",
+    "DAM": "Dam",
+    "EMB": "Embankment",
+    "ERR": "Unknown",
+    "FIB": "Fiberglass box",
+    "GAL": "Tunnel",
+    "HIS": "Historical building",
+    "HOU": "Small mansory building",
+    "POW": "Power plant",
+    "QUA": "Quarry",
+    "VAU": "Vault",
+    "WEL": "Borehole"
 }
-
-
-
-
-def parse_event_data(metadata, rupture_parser):
-    """
-    Parses the event metadata.
-    """
-    # ID and Name (name not in file so use ID again)
-    eq_id = metadata["event_id"]
-    eq_name = metadata["event_id"]
-
-    # Date and time
-    eq_datetime = pd.to_datetime(metadata["event_time"])
-    
-    # Latitude, longitude and depth
-    eq_lat = utils.latitude(metadata["ev_latitude"])
-    eq_lon = utils.longitude(metadata["ev_longitude"])
-    eq_depth = utils.positive_float(metadata["ev_depth_km"], "ev_depth_km")
-    if eq_depth is None:
-        raise ValueError(f'Depth missing for {eq_id} in admitted flatfile')
-    
-    eqk = Earthquake(eq_id,
-                     eq_name,
-                     eq_datetime,
-                     eq_lon,
-                     eq_lat,
-                     eq_depth,
-                     None) # Mag not defined yet
-
-    # Get preferred magnitude and list
-    pref_mag, magnitude_list = parse_magnitudes(metadata) # Consistent over ESM formats
-    eqk.magnitude = pref_mag
-    eqk.magnitude_list = magnitude_list
-    eqk.rupture, eqk.mechanism = rupture_parser(metadata,
-                                                eq_id,
-                                                eq_name,
-                                                pref_mag)
-    return eqk
-
-
-def parse_magnitudes(metadata):
-    """
-    An order of precedence is required and the preferred magnitude
-    will be the highest found.
-    """
-    pref_mag = None
-    mag_list = []
-    for key in M_PRECEDENCE:
-        mvalue = metadata[key].strip()
-        if mvalue:
-            if key == "EMEC_Mw":
-                mtype = "Mw"
-                msource = "EMEC({:s}|{:s})".format(
-                    metadata["EMEC_Mw_type"],
-                    metadata["EMEC_Mw_ref"])
-            else:
-                mtype = key
-                msource = metadata[key + "_ref"].strip()
-            mag = Magnitude(float(mvalue),
-                            mtype,
-                            source=msource)
-            if not pref_mag:
-                pref_mag = copy.deepcopy(mag)
-            mag_list.append(mag)
-
-    if pref_mag is None:
-        raise ValueError(
-            f"Magnitude missing for {metadata['event_id']} in admitted flatfile")
-
-    return pref_mag, mag_list
-
-
-def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
-    """
-    If rupture data is available - parse it, otherwise return None.
-    """
-    # Get SoF
-    sof = metadata["fm_type_code"].strip() or "U"
-
-    # Rupture geometry (each None if not provided)
-    length = utils.positive_float(metadata["es_length"], "es_length")
-    width = utils.positive_float(metadata["es_width"], "es_width")
-    ztor = utils.positive_float(metadata["es_z_top"], "es_z_top")
-
-    if not metadata["event_source_id"].strip():
-
-        # No rupture model available. Mechanism is limited to a style
-        # of faulting only
-        rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
-        mechanism = FocalMechanism(
-            eq_id, eq_name, GCMTNodalPlanes(), mechanism_type=sof)
-
-        # See if focal mechanism exists
-        fm_set = []
-        for key in ["strike_1", "dip_1", "rake_1"]:
-            if key in metadata:
-                fm_param = utils.vfloat(metadata[key], key)
-                if fm_param is not None:
-                    fm_set.append(fm_param)
-
-        if len(fm_set) == 3:
-            # Have one valid focal mechanism
-            mechanism.nodal_planes.nodal_plane_1 = {"strike": fm_set[0],
-                                                    "dip": fm_set[1],
-                                                    "rake": fm_set[2]}
-        fm_set = []
-        for key in ["strike_2", "dip_2", "rake_2"]:
-            if key in metadata:
-                fm_param = utils.vfloat(metadata[key], key)
-                if fm_param is not None:
-                    fm_set.append(fm_param)
-        
-        if len(fm_set) == 3:
-            # Have one valid focal mechanism
-            mechanism.nodal_planes.nodal_plane_2 = {"strike": fm_set[0],
-                                                    "dip": fm_set[1],
-                                                    "rake": fm_set[2]}
-
-        if not mechanism.nodal_planes.nodal_plane_1:
-            if mechanism.nodal_planes.nodal_plane_2:
-                # Only have the second nodal plane so use it as the first
-                mechanism.nodal_planes.nodal_plane_1 = copy.deepcopy(
-                    mechanism.nodal_planes.nodal_plane_2)
-            else:
-                # Absolutely no information - base on style-of-faulting
-                mechanism.nodal_planes.nodal_plane_1 = {
-                    "strike": 0.0,  # Basically unused
-                    "dip": DIP_TYPE[sof],
-                    "rake": MECHANISM_TYPE[sof]
-                    }
-        return rupture, mechanism
-
-    # If there is an "event_source_id" in ESM18 flatfile, there is also
-    # full finite rupture info. In this case build a detailed finite rup
-    strike = utils.strike(metadata["es_strike"])
-    dip = utils.dip(metadata["es_dip"])
-    rake = utils.rake(metadata["es_rake"])
-    rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
-
-    # Get mechanism type and focal mechanism
-    mechanism = FocalMechanism(
-        eq_id, eq_name, GCMTNodalPlanes(), mechanism_type=sof)
-    if strike is None:
-        strike = 0.0
-    if dip is None:
-        dip = DIP_TYPE[sof]
-    if rake is None:
-        rake = MECHANISM_TYPE[sof]
-        
-    mechanism.nodal_planes.nodal_plane_1 = {"strike": strike,
-                                            "dip": dip,
-                                            "rake": rake}
-    return rupture, mechanism
-
-
-def parse_distances(metadata, hypo_depth):
-    """
-    Parse the distances provided in the flatfile. If not provided
-    then we can calculate by constructing a finite rupture within
-    the OpenQuake Engine.
-    """
-    repi = utils.positive_float(metadata["epi_dist"], "epi_dist")
-    razim = utils.positive_float(metadata["epi_az"], "epi_az")
-    rjb = utils.positive_float(metadata["JB_dist"], "JB_dist")
-    rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
-    r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
-    ry0 = utils.positive_float(metadata["Ry0_dist"], "Ry0_dist")
-    rhypo = sqrt(repi ** 2. + hypo_depth ** 2.) if repi is not None else None
-
-    return RecordDistance(repi, rhypo, rjb, rrup, r_x, ry0, azimuth=razim)
-
-
-def parse_site_data(metadata):
-    """
-    Parses the site information.
-    """
-    network_code = metadata["network_code"].strip()
-    station_code = metadata["station_code"].strip()
-    site_id = "{:s}_{:s}".format(network_code, station_code)
-    site_lon = utils.longitude(metadata["st_longitude"])
-    site_lat = utils.latitude(metadata["st_latitude"])
-    elevation = utils.vfloat(metadata["st_elevation"], "st_elevation")
-
-    vs30 = utils.vfloat(metadata["vs30_m_sec"], "vs30_m_sec")
-    vs30_topo = utils.vfloat(metadata["vs30_m_sec_WA"], "vs30_m_sec_WA")
-    if pd.isnull(vs30) and pd.isnull(vs30_topo):
-        # Need at least one vs30 value for residuals (not really, given
-        # some GMMs lack site terms, but good way to prevent confusing
-        # nans in the expected values which appear when computing stats)
-        raise ValueError(
-            f"A vs30 value (either measured or WA-based) must be provided for {site_id}")
-    elif pd.notnull(vs30): # Measured
-        vs30_measured = True
-    else:
-        assert pd.notnull(vs30_topo) # Topographic slope-based
-        vs30 = vs30_topo
-        vs30_measured = False
-    
-    site = RecordSite(site_id,
-                      station_code,
-                      station_code,
-                      site_lon,
-                      site_lat,
-                      elevation,
-                      vs30,
-                      vs30_measured,
-                      network_code=network_code)
-    
-    site.slope = utils.vfloat(metadata["slope_deg"], "slope_deg")
-    site.sensor_depth = utils.vfloat(
-        metadata["sensor_depth_m"], "sensor_depth_m")
-    
-    site.instrument_type = metadata["instrument_code"].strip()
-    housing_code = metadata["housing_code"].strip()
-    if housing_code and (housing_code in HOUSING):
-        site.building_structure = HOUSING[housing_code]
-
-    return site
-    
-
-def parse_ground_motion(location, row, record, headers, ia_factor=1.0):
-    """
-    Parse the ground-motion data (the Arias intensity values are multiplied
-    by ia_factor to convert them to m/s).
-    """
-    # Get the data
-    scalars, spectra = retreive_ground_motion_from_row(row, headers)
-    for comp in scalars:
-        if scalars[comp].get("ia") is not None:
-            scalars[comp]["ia"] *= ia_factor
-
-    # Build the hdf5 files
-    filename = os.path.join(location, "{:s}.hdf5".format(record.id))
-    if os.path.exists(filename):
-        raise ValueError(
-            f"Duplicate record in flatfile: event_id={row.get('event_id')!r}, "
-            f"network_code={row.get('network_code')!r}, "
-            f"station_code={row.get('station_code')!r} "
-            f"(record.id={record.id!r})"
-        )
-    fle = h5py.File(filename, "w-")
-    ims_grp = fle.create_group("IMS")
-    for comp, key in [("X", "U"), ("Y", "V"), ("V", "W")]:
-        comp_grp = ims_grp.create_group(comp)
-    
-        # Add on the scalars
-        scalar_grp = comp_grp.create_group("Scalar")
-        for imt in scalars[key]:
-            # Upper case except for "Housner" (PGA, PGV, PGD, T90, CAV, IA)
-            ikey = "Housner" if imt == "housner" else imt.upper()
-            dset = scalar_grp.create_dataset(ikey, (1,), dtype="f")
-            dset[:] = scalars[key][imt]
-    
-        # Add on the spectra
-        spectra_grp = comp_grp.create_group("Spectra")
-        response = spectra_grp.create_group("Response")
-        accel = response.create_group("Acceleration")
-        accel.attrs["Units"] = "cm/s/s"
-    
-        # Add on the periods
-        pers = spectra[key]["Periods"]
-        periods = response.create_dataset("Periods", pers.shape, dtype="f")
-        periods[:] = pers
-        periods.attrs["Low Period"] = np.min(pers)
-        periods.attrs["High Period"] = np.max(pers)
-        periods.attrs["Number Periods"] = len(pers)
-
-        # Add on the values
-        values = spectra[key]["Values"]
-        spectra_dset = accel.create_dataset("damping_05", values.shape, dtype="f")
-        spectra_dset[:] = np.copy(values)
-        spectra_dset.attrs["Damping"] = 5.0
-
-    # Add on the horizontal values
-    hcomp = ims_grp.create_group("H")
-    
-    # Scalars
-    hscalar = hcomp.create_group("Scalar")
-    for htype in HDEFS:
-        hcomp_scalars = hscalar.create_group(htype)
-        for imt in scalars[htype]:
-            key = imt.upper()
-            dset = hcomp_scalars.create_dataset(key, (1,), dtype="f")
-            dset[:] = scalars[htype][imt]
-    
-    # Spectra
-    hspectra = hcomp.create_group("Spectra")
-    hresponse = hspectra.create_group("Response")
-    pers = spectra["Geometric"]["Periods"]
-    hpers_dset = hresponse.create_dataset("Periods", pers.shape, dtype="f")
-    hpers_dset[:] = np.copy(pers)
-    hpers_dset.attrs["Low Period"] = np.min(pers)
-    hpers_dset.attrs["High Period"] = np.max(pers)
-    hpers_dset.attrs["Number Periods"] = len(pers)
-    haccel = hresponse.create_group("Acceleration")
-    for htype in ["Geometric", "rotD00", "rotD50", "rotD100"]:
-        htype_grp = haccel.create_group(htype)
-        hvals = spectra[htype]["Values"]
-        hspec_dset = htype_grp.create_dataset("damping_05", hvals.shape, dtype="f")
-        hspec_dset[:] = hvals
-        hspec_dset.attrs["Units"] = "cm/s/s"
-    fle.close()
-    record.datafile = filename
-
-    return record
-
-
-def retreive_ground_motion_from_row(row, header_list):
-    """
-    Get the ground motion data from a row (record) in the database.
-    """
-    imts = ["U", "V", "W", "rotD00", "rotD100", "rotD50"]
-    spectra = []
-    scalar_imts = ["pga", "pgv", "pgd", "T90", "housner", "ia", "CAV"]
-    scalars = []
-    for imt in imts:
-        periods = []
-        values = []
-        key = "{:s}_T".format(imt)
-        scalar_dict = {}
-        for header in header_list:
-            # Deal with the scalar case
-            for scalar in scalar_imts:
-                if header == "{:s}_{:s}".format(imt, scalar):
-                    # The value is a scalar
-                    value = row[header].strip()
-                    if value:
-                        scalar_dict[scalar] = np.fabs(float(value))
-                    else:
-                        scalar_dict[scalar] = None
-        scalars.append((imt, scalar_dict))
-        for header in header_list:
-            if key in header:
-                if header == "{:s}90".format(key):
-                    # Not a spectral period but T90
-                    continue
-                iky = header.replace(key, "").replace("_", ".")
-                periods.append(float(iky))
-                value = row[header].strip()
-                if value:
-                    values.append(np.fabs(float(value)))
-                else:
-                    values.append(np.nan)
-        periods = np.array(periods)
-        values = np.array(values)
-        idx = np.argsort(periods)
-        spectra.append((imt, {"Periods": periods[idx], "Values": values[idx]}))
-    
-    # Add on the as-recorded geometric mean
-    spectra = dict(spectra)
-    scalars = dict(scalars)
-    spectra["Geometric"] = {
-        "Values": np.sqrt(spectra["U"]["Values"] * spectra["V"]["Values"]),
-        "Periods": np.copy(spectra["U"]["Periods"])
-        }
-    scalars["Geometric"] = dict([(key, None) for key in scalars["U"]])
-    for key in scalars["U"]:
-        if scalars["U"][key] and scalars["V"][key]:
-            scalars["Geometric"][key] = np.sqrt(
-                scalars["U"][key] * scalars["V"][key])
-    
-    return scalars, spectra
-
-
-def parse_waveform_data(metadata, wfid):
-    """
-    Parse the waveform data.
-    """
-    if 'late_triggered_flag_01' in metadata:
-        late_trigger = utils.vint(
-            metadata["late_triggered_flag_01"], "late_triggered_flag_01")
-    else:
-        late_trigger = None
-
-    # U channel - usually east
-    if "U_azimuth_deg" in metadata:
-        xazimuth = utils.vfloat(metadata["U_azimuth_deg"], "U_azimuth_deg")
-    else:
-        xazimuth = None
-    xfilter = {"Low-Cut": utils.vfloat(metadata["U_hp"], "U_hp"),
-               "High-Cut": utils.vfloat(metadata["U_lp"], "U_lp")}
-    xcomp = Component(
-        wfid, xazimuth, waveform_filter=xfilter, units="cm/s/s")
-    xcomp.late_trigger = late_trigger
-
-    # V channel - usually North
-    if "V_azimuth_deg" in metadata:
-        vazimuth = utils.vfloat(metadata["V_azimuth_deg"], "V_azimuth_deg")
-    else:
-        vazimuth = None
-    vfilter = {"Low-Cut": utils.vfloat(metadata["V_hp"], "V_hp"),
-               "High-Cut": utils.vfloat(metadata["V_lp"], "V_lp")}
-    vcomp = Component(
-        wfid, vazimuth, waveform_filter=vfilter, units="cm/s/s")
-    vcomp.late_trigger = late_trigger
-    if "W_channel_code" in metadata:
-        zfilter = {"Low-Cut": utils.vfloat(metadata["W_hp"], "W_hp"),
-                   "High-Cut": utils.vfloat(metadata["W_lp"], "W_lp")}
-        zcomp = Component(
-            wfid, None, waveform_filter=zfilter, units="cm/s/s")
-        zcomp.late_trigger = late_trigger
-    else:
-        zcomp = None
-    
-    return xcomp, vcomp, zcomp
 
 
 class ESMFlatfileParser(SMDatabaseReader):
     """
     Parses the data from the flatfile to a set of metadata objects
     """
+    headers = HEADERS
+    id_columns = ["event_id", "network_code", "station_code", "location_code"]
+    mag_columns = ["EMEC_Mw", "Mw", "Ms", "ML"]
+    ia_factor = 0.01 # Arias intensity is in cm/s in the ESM flatfiles
 
-    def parse(self, location="./"):
+    def _get_nodal_planes(self, metadata, sof):
         """
-        Parse the flatfile.
+        Returns the two nodal planes (the second one is None if not available).
         """
-        assert os.path.isfile(self.input_files)
-        # Read in csv
-        with open(self.input_files, "r", encoding="utf-8", newline='') as f:
-            reader = csv.DictReader(f, delimiter=",")
-            headers = reader.fieldnames
-            for hdr in HEADERS:
-                if hdr not in headers:
-                    raise ValueError("Required header %s is missing in file" % hdr)
-            self.database = GroundMotionDatabase(self.id, self.name)
-            records = os.path.join(location, "records")
-            self.parse_rows(reader, lambda row, record: parse_ground_motion(
-                records, row, record, headers, ia_factor=CONV_IA_TO_MS))
+        if metadata["event_source_id"].strip():
+            # If there is an "event_source_id" in ESM18 flatfile, there is also
+            # full finite rupture info
+            plane = {"strike": utils.strike(metadata["es_strike"]),
+                     "dip": utils.dip(metadata["es_dip"]),
+                     "rake": utils.rake(metadata["es_rake"])}
+            if None in plane.values():
+                default = get_default_nodal_plane(sof)
+                plane = {key: default[key] if val is None else val
+                         for key, val in plane.items()}
+            return plane, None
 
-    @classmethod
-    def autobuild(cls, dbid, dbname, output_location, flatfile_location):
+        # No rupture model available so see if focal mechanism exists
+        plane_1, plane_2 = [
+            get_nodal_plane(metadata, [f"strike_{i}", f"dip_{i}", f"rake_{i}"])
+            for i in (1, 2)]
+
+        # If only have the second nodal plane use it as the first, and if there
+        # is absolutely no information base on style-of-faulting
+        return plane_1 or plane_2 or get_default_nodal_plane(sof), plane_2
+
+    def _get_vs30(self, metadata):
         """
-        Quick and dirty full database builder!
+        Returns the measured vs30, or the one from the topographic slope if
+        there is no measured value.
         """
-        if os.path.exists(output_location):
-            raise IOError("Target database directory %s already exists!"
-                          % output_location)
-        os.mkdir(output_location)
+        vs30 = utils.vfloat(metadata["vs30_m_sec"], "vs30_m_sec")
+        if vs30 is not None:
+            return vs30, True
 
-        # Add on the records folder
-        os.mkdir(os.path.join(output_location, "records"))
+        return utils.vfloat(metadata["vs30_m_sec_WA"], "vs30_m_sec_WA"), False
 
-        # Create an instance of the parser class
-        database = cls(dbid, dbname, flatfile_location)
-
-        # Parse the records
-        print("Parsing Records ...")
-        database.parse(location=output_location)
-
-        # Save itself to file
-        metadata_file = os.path.join(output_location, "metadatafile.pkl")
-        print("Storing metadata to file %s" % metadata_file)
-        with open(metadata_file, "wb+") as f:
-            pickle.dump(database.database, f)
-
-        return database
-
-    def _parse_record(self, metadata):
+    def _get_usable_periods(self, metadata, xcomp, ycomp):
         """
-        Parse a record.
+        Returns the shortest (not available) and longest usable periods.
         """
-        # Waveform ID not provided in file so concatenate Event and Station ID
-        wfid = "_".join([metadata["event_id"],
-                         metadata["network_code"],
-                         metadata["station_code"],
-                         metadata["location_code"]]
-                         )
-        wfid = wfid.replace("-", "_").replace("__", "_").strip()
-        
-        # Parse the event metadata
-        event = parse_event_data(metadata, parse_rupture_mechanism) # Differs here to ESM URL
-        
-        # Parse the distance metadata
-        distances = parse_distances(metadata, event.depth)
-        
-        # Parse the station metadata
-        site = parse_site_data(metadata)
-        
-        # Parse waveform data
-        xcomp, ycomp, vertical = parse_waveform_data(metadata, wfid)
-        return GroundMotionRecord(wfid,
-                                  event, distances, site,
-                                  xcomp, ycomp,
-                                  vertical=vertical,
-                                  longest_period=get_longest_usable_period(
-                                      xcomp, ycomp))
+        return None, get_longest_usable_period(xcomp, ycomp)
+
+    def _parse_site_data(self, metadata):
+        """
+        Parses the site information.
+        """
+        site = super()._parse_site_data(metadata)
+        site.slope = utils.vfloat(metadata["slope_deg"], "slope_deg")
+        site.sensor_depth = utils.vfloat(
+            metadata["sensor_depth_m"], "sensor_depth_m")
+        site.instrument_type = metadata["instrument_code"].strip()
+        site.building_structure = HOUSING.get(metadata["housing_code"].strip())
+
+        return site

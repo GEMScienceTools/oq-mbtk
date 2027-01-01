@@ -52,89 +52,63 @@ SITE_BOUNDS = {"NEHRP": NEHRP_VS30_BOUNDARIES, "EC8": EC8_VS30_BOUNDARIES}
 
 def get_eq_and_st_coordinates(db1):
     """
-    From the strong motion database, returns lists of latitudes and
-    longitudes of the events and stations.
+    From the strong motion database, returns arrays of the longitudes and
+    latitudes of the events and stations (without the duplicates).
     """
-    eq_coos, st_coos = [], []
-    for record in db1.records:
-        eq_coo = (record.event.longitude, record.event.latitude)
-        st_coo = (record.site.longitude, record.site.latitude)
-        if eq_coo not in eq_coos:
-            eq_coos.append(eq_coo)
-        if st_coo not in st_coos:
-            st_coos.append(st_coo)
-    e_lon, e_lat = [], []
-    for eq in eq_coos:
-        e_lon.append(eq[0])
-        e_lat.append(eq[1])
-    s_lon, s_lat = [], []
-    for st in st_coos:
-        s_lon.append(st[0])
-        s_lat.append(st[1])
+    eqs = dict.fromkeys((rec.event.longitude, rec.event.latitude) for rec in db1.records)
+    sts = dict.fromkeys((rec.site.longitude, rec.site.latitude) for rec in db1.records)
 
-    return np.array(e_lon), np.array(e_lat), np.array(s_lon), np.array(s_lat)
+    return *np.transpose(list(eqs)), *np.transpose(list(sts))
 
 
-def get_rx(db1):
+def get_distances(db1, dist_type):
     """
-    From the strong motion database, returns a list of the rx of each record.
-    A missing rx is computed from the finite rupture of the event, as done
-    when computing the residuals.
+    From the strong motion database, returns an array of the distance of each
+    record. A missing rjb, rrup or rx is computed from the finite rupture of the
+    event, as done when computing the residuals (a missing repi or rhypo is nan).
     """
-    rx = [DISTANCES["rx"](record) for record in db1.records]
-    if None in rx:
-        rx_by_record = {}
+    dists = [DISTANCES[dist_type](record) for record in db1.records]
+    if None in dists and dist_type in ("rjb", "rrup", "rx"):
+        by_record = {}
         for context, (_, records) in zip(
                 db1.get_contexts(), db1.get_event_and_records()):
-            rx_by_record.update(zip(map(id, records), context["Ctx"].rx))
-        rx = [rx_by_record[id(record)] for record in db1.records]
+            by_record.update(
+                zip(map(id, records), getattr(context["Ctx"], dist_type)))
+        dists = [by_record[id(record)] for record in db1.records]
 
-    return rx
+    return np.array(dists, dtype=float) # Converts Nones to nans
 
 
-def set_distance_axis(dist_type):
+def set_mag_dist_axes(dist_type):
     """
-    Set the scale and label of the distance axis. A linear scale is used for
-    rx because it is negative on the footwall.
+    Set the scale and label of the distance axis, the label of the magnitude
+    axis and the grid. A linear scale is used for rx because it is negative on
+    the footwall.
     """
     plt.xscale('linear' if dist_type == "rx" else 'log')
     plt.xlabel(DISTANCE_LABEL[dist_type], fontsize=14)
+    plt.ylabel("Magnitude", fontsize=14)
+    plt.grid()
 
 
 def get_mags_dists_vs30s(db1, dist_type):
     """
     From the strong motion database, returns arrays of the magnitude,
-    distance (nan if missing) and Vs30 of each record. The rjb and rrup
+    distance (see get_distances) and Vs30 of each record. The rjb and rrup
     values are at least 0.1 km as they are plotted on a log axis.
     """
-    mags, dists, vs30s = [], [], []
-    if dist_type == "rx":
-        dists = get_rx(db1)
-    for record in db1.records:
-        mags.append(record.event.magnitude.value)
-        vs30s.append(record.site.vs30)
-        if dist_type == "rjb":
-            rjb = DISTANCES[dist_type](record)
-            if rjb is not None:
-                dists.append(max(rjb, 0.1))
-            else:
-                dists.append(DISTANCES["repi"](record))
-        elif dist_type == "rrup":
-            rrup = DISTANCES[dist_type](record)
-            if rrup is not None:
-                dists.append(max(rrup, 0.1))
-            else:
-                dists.append(DISTANCES["rhypo"](record))
-        elif dist_type != "rx":
-            dists.append(DISTANCES[dist_type](record))
+    mags = np.array([record.event.magnitude.value for record in db1.records])
+    vs30s = np.array([record.site.vs30 for record in db1.records])
+    dists = get_distances(db1, dist_type)
+    if dist_type in ("rjb", "rrup"):
+        dists = np.maximum(dists, 0.1)
 
-    # dtype=float converts Nones to nans
-    return np.array(mags), np.array(dists, dtype=float), np.array(vs30s)
+    return mags, dists, vs30s
 
 
 def db_mag_dist_vs30(db1, dist_type, filename):
     """
-    Creates a plot of magnitude verses distance for a strong
+    Creates a plot of magnitude versus distance for a strong
     motion database.
 
     Each record's Vs30 is colormapped.
@@ -145,17 +119,15 @@ def db_mag_dist_vs30(db1, dist_type, filename):
     plt.figure()
     sc = plt.scatter(dists, mags, c=vs30s, cmap=cmap_vs30, norm=norm_vs30,
                      edgecolors='k', linewidths=0.5)
-    set_distance_axis(dist_type)
-    plt.ylabel("Magnitude", fontsize=14)
+    set_mag_dist_axes(dist_type)
     plt.colorbar(sc).set_label('Vs30 (m/s)', fontsize=14)
-    plt.grid()
     plt.savefig(filename)
     plt.close()
 
 
 def db_geographical_coverage(db1, filename):
     """
-    Creates a plot of the locations of event hypocenters and station
+    Creates a plot of the locations of event epicenters and station
     locations for a strong motion database.
     """
     fig = plt.figure(figsize=(10, 10))
@@ -166,7 +138,7 @@ def db_geographical_coverage(db1, filename):
     events = gpd.GeoDataFrame(
         geometry=[Point(xy) for xy in zip(eq_lons, eq_lats)], crs="EPSG:4326")
     stations.plot(ax=ax, marker='^', color='g', label='Station locations')
-    events.plot(ax=ax, marker='*', color='r', label='Event hypocenters')
+    events.plot(ax=ax, marker='*', color='r', label='Event epicenters')
     add_borders(ax)
     lons = np.concatenate([eq_lons, st_lons])
     lats = np.concatenate([eq_lats, st_lats])
@@ -196,7 +168,7 @@ def db_mag_dist_vs30_by_site(db1,
     """
     Plot magnitude-distance comparison by site NEHRP or Eurocode 8
     Site class.
-    """ 
+    """
     if classification not in SITE_BOUNDS:
         raise ValueError("Unrecognised Site Classifier!")
     selector = SMRecordSelector(db1)
@@ -208,10 +180,8 @@ def db_mag_dist_vs30_by_site(db1,
             mags, dists, _ = get_mags_dists_vs30s(site_db, dist_type)
             plt.plot(dists, mags, "o", mec='k',
                      mew=0.5, label="Site Class %s" % site_class)
-    set_distance_axis(dist_type)
-    plt.ylabel("Magnitude", fontsize=14)
-    plt.grid()
-    plt.legend(ncol=2,loc="lower right", numpoints=1)
+    set_mag_dist_axes(dist_type)
+    plt.legend(ncol=2, loc="lower right", numpoints=1)
     plt.title("Magnitude vs Distance (by %s Site Class)" % classification,
               fontsize=18)
     plt.savefig(filename)
@@ -222,20 +192,14 @@ def db_mag_dist_vs30_by_trt(db1, dist_type, filename):
     """
     Plot magnitude-distance comparison by tectonic region.
     """
-    trts=[]
-    for i in db1.records:
-        trts.append(i.event.tectonic_region)
-    trt_types=list(set(trts))
     selector = SMRecordSelector(db1)
     plt.figure()
-    for trt in trt_types:
+    for trt in dict.fromkeys(rec.event.tectonic_region for rec in db1.records):
         subdb = selector.select_trt_type(trt, as_db=True)
         mags, dists, _ = get_mags_dists_vs30s(subdb, dist_type)
         plt.plot(dists, mags, "o", mec='k', mew=0.5, label=trt)
-    set_distance_axis(dist_type)
-    plt.ylabel("Magnitude", fontsize=14)
+    set_mag_dist_axes(dist_type)
     plt.title("Magnitude vs Distance by TRT", fontsize=18)
     plt.legend(loc='lower right', numpoints=1)
-    plt.grid()
     plt.savefig(filename)
     plt.close()

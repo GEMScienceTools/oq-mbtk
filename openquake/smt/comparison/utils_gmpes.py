@@ -18,15 +18,16 @@
 """
 Module with utility functions for gmpes.
 """
-import numpy as np
-import pandas as pd
 import ast
 import re
+import warnings
 from types import SimpleNamespace
+import numpy as np
+import pandas as pd
 import toml
 
 from openquake.hazardlib import valid
-from openquake.hazardlib import scalerel 
+from openquake.hazardlib import scalerel
 from openquake.hazardlib.geo import Point, Mesh
 from openquake.hazardlib.geo.geodetic import npoints_towards
 from openquake.hazardlib.geo import utils as geo_utils
@@ -43,6 +44,20 @@ from openquake.smt.utils import make_rup, clean_gmm_label
 
 # Distance types the attenuation curves can be computed for
 DIST_TYPES = ['repi', 'rrup', 'rjb', 'rhypo']
+
+# OQ TRT and magnitude scaling relationship for each TRT in the toml
+TRTS = {
+    'active_crustal': (TRT.ACTIVE_SHALLOW_CRUST, scalerel.WC1994),
+    'stable': (TRT.STABLE_CONTINENTAL, scalerel.WC1994),
+    'slab': (TRT.SUBDUCTION_INTRASLAB, scalerel.strasser2010.StrasserIntraslab),
+    'interface': (TRT.SUBDUCTION_INTERFACE, scalerel.strasser2010.StrasserInterface),
+    -999: (None, scalerel.WC1994)
+    }
+
+# Errors raised by the GMMs if they do not support the period of an IMT
+UNSUPPORTED_IMT = re.compile('PGA-anchored fallback|[Uu]nsupported|not supported|'
+                             'outside of valid range|not in list|'
+                             "'SA_(RotD|geomean)|Invalid output name")
 
 # ModifiableGMPE modification and option set by each key in the toml
 MGMPE_OPTIONS = {
@@ -178,42 +193,24 @@ def get_sites_from_rupture(rup,
 
 def get_rup(mag, lon, lat, depth, ztor, aratio, strike, dip, rake, trt):
     """
-    Create an OQ rupture.
+    Create an OQ rupture (the TRT determines the magnitude scaling relationship).
     """
-    # If TRT specified assign it and an MSR
-    if trt == 'active_crustal':
-        rup_trt = TRT.ACTIVE_SHALLOW_CRUST
-        rup_msr = scalerel.WC1994()
-    elif trt == 'stable':
-        rup_trt = TRT.STABLE_CONTINENTAL
-        rup_msr = scalerel.WC1994()
-    elif trt == 'slab':
-        rup_trt = TRT.SUBDUCTION_INTRASLAB
-        rup_msr = scalerel.strasser2010.StrasserIntraslab()
-    elif trt == 'interface':
-        rup_trt = TRT.SUBDUCTION_INTERFACE
-        rup_msr = scalerel.strasser2010.StrasserInterface()
-    elif trt == -999:
-        rup_trt = None
-        rup_msr = scalerel.WC1994()
-    else:
+    if trt not in TRTS:
         raise ValueError(f"{trt} is not a supported trt (must be -999, "
                          f"'active_crustal', 'stable', 'slab' or 'interface')")
+    rup_trt, msr = TRTS[trt]
 
-    # Get rupture
-    rup = make_rup(lon,
-                   lat,
-                   depth,
-                   msr=rup_msr,
-                   mag=mag,
-                   aratio=aratio,
-                   strike=strike,
-                   dip=dip,
-                   rake=rake,
-                   trt=rup_trt,
-                   ztor=ztor)
-    
-    return rup
+    return make_rup(lon,
+                    lat,
+                    depth,
+                    msr=msr(),
+                    mag=mag,
+                    aratio=aratio,
+                    strike=strike,
+                    dip=dip,
+                    rake=rake,
+                    trt=rup_trt,
+                    ztor=ztor)
 
 
 def get_cmaker(gmpe, imts, mag, trt):
@@ -236,6 +233,14 @@ def get_cmaker(gmpe, imts, mag, trt):
     return ctxm
 
 
+def is_defined(gmpe, imt):
+    """
+    Return False if the IMT is not within those which the GMM is defined for.
+    """
+    names = {imt_type.__name__ for imt_type in gmpe.DEFINED_FOR_INTENSITY_MEASURE_TYPES}
+    return not names or from_string(str(imt)).name in names
+
+
 def get_mean_stds(gmpe, imts, mag, trt, ctx):
     """
     Get the mean, total sigma, tau and phi of a GMM for the given context as an
@@ -244,22 +249,20 @@ def get_mean_stds(gmpe, imts, mag, trt, ctx):
     """
     try:
         preds = get_cmaker(gmpe, imts, mag, trt).get_mean_stds([ctx])
-    except (KeyError, ValueError) as exc:
+    except Exception as exc:
         # Compute one IMT at a time to find those which are not supported
         if len(imts) > 1:
             return np.concatenate(
                 [get_mean_stds(gmpe, [imt], mag, trt, ctx) for imt in imts], axis=2)
-        # KeyError is raised if IMT not supported in a CoeffsTable; ValueError
-        # raised when PGA-anchored interpolation fallback is unavailable
+        # KeyError is raised if the IMT is not in a CoeffsTable, and the other
+        # errors if the GMM checks the IMT or interpolates between the periods
         key_miss = (isinstance(exc, KeyError) and exc.args
                     and str(exc.args[0]) == str(imts[0]))
-        interp_miss = (isinstance(exc, ValueError)
-                       and 'PGA-anchored fallback' in str(exc))
-        if key_miss or interp_miss:
-            # Provide nans as not plotted and skipped in interp for spectra
-            preds = np.full((4, 1, 1, len(ctx)), np.nan)
-        else:
+        if (is_defined(gmpe, imts[0]) and not key_miss
+            and not UNSUPPORTED_IMT.search(str(exc))):
             raise
+        # Provide nans as not plotted and skipped in interp for spectra
+        preds = np.full((4, 1, 1, len(ctx)), np.nan)
 
     # A conditional GMPE returns zeros if it does not support the IMT
     conditional = getattr(gmpe, 'conditional_model', None)
@@ -271,6 +274,27 @@ def get_mean_stds(gmpe, imts, mag, trt, ctx):
                 preds[:, :, i] = np.nan
 
     return preds
+
+
+def check_gmm(gmpe, imts, mean, props):
+    """
+    Warn if a GMM provides values for an IMT it is not defined for, or if it
+    requires site parameters which are not provided (OQ sets these to zero).
+    """
+    name = clean_gmm_label(str(gmpe))
+    others = [str(imt) for imt, vals in zip(imts, mean[0])
+              if not is_defined(gmpe, imt) and not np.isnan(vals).all()]
+    if others:
+        warnings.warn(f"{name} provides values for {', '.join(others)} but it is "
+                      f"not defined for this (check them before using them)")
+
+    # NOTE: f0 is optional, and xvf is only used if there is a faba taper model
+    missing = set(gmpe.REQUIRES_SITES_PARAMETERS) - set(props) - {'lon', 'lat', 'f0'}
+    if getattr(gmpe, 'faba_model', True) is None:
+        missing -= {'xvf'}
+    if missing:
+        warnings.warn(f"{name} requires site parameters which are missing from the "
+                      f"site properties (set to zero): {', '.join(sorted(missing))}")
 
 
 def att_curves(gmpe,
@@ -295,13 +319,16 @@ def att_curves(gmpe,
                dist_type,
                up_or_down_dip,
                volc_back_arc,
-               eshm20_region):
+               eshm20_region,
+               site_params=None):
     """
     Compute the ground-motion intensities for the given context created here.
 
     :param imts:
         An IMT or a list of different IMTs. It is much faster to compute several
         IMTs in one call because they share the same rupture and sites
+    :param site_params:
+        A dictionary of any other OQ site parameters (e.g. {'siteclass': 'C'})
     :return:
         The mean, total sigma, distances, tau and phi. Except for the distances
         each one is an array of shape (1, num. IMTs, num. sites)
@@ -324,7 +351,8 @@ def att_curves(gmpe,
              'z1pt4': z1pt4,
              'backarc': volc_back_arc,
              'vs30measured': False,
-             'region': eshm20_region} # Name of the OQ site param for the ESHM20 region
+             'region': eshm20_region, # Name of the OQ site param for the ESHM20 region
+             **(site_params or {})}
 
     # Check if sites are down-dip (hanging wall) or up-dip (footwall) of rup
     if up_or_down_dip == float(1):
@@ -353,6 +381,7 @@ def att_curves(gmpe,
 
     # Compute ground-motions
     mean, std, tau, phi = get_mean_stds(gmpe, imts, mag, trt_rup, ctx)
+    check_gmm(gmpe, imts, mean, props)
 
     return mean, std, ctx[dist_type], tau, phi
 
@@ -362,37 +391,24 @@ def get_rup_pars(strike, dip, rake, aratio, trt):
     Get (crude) proxies for strike, dip and aspect ratio if not
     provided by the user.
     """
-    # Strike
     if strike == -999:
-        strike_s = 0
-    else:
-        strike_s = strike
+        strike = 0
 
-    # Dip
     if dip == -999:
         if rake == 0 or abs(rake) == 180:
-            dip_s = 90  # Strike slip (rake = 0, +/-180)
+            dip = 90 # Strike slip (rake = 0, +/-180)
         else:
-            dip_s = 45  # Reverse or normal fault
-    else:
-        dip_s = dip
+            dip = 45 # Reverse or normal fault
 
-    # Prevent assigning neither a trt or an aratio
-    if trt == -999 and aratio == -999:
-        msg = ('An aratio must be provided by the user, or alternatively the user '
-               'must provide a TRT (a trt-dependent aratio is then assigned instead)')
-        raise ValueError(msg)
+    if aratio == -999:
+        # Prevent assigning neither a trt or an aratio
+        if trt == -999:
+            raise ValueError('An aratio must be provided by the user, or alternatively '
+                             'the user must provide a TRT (a trt-dependent aratio is '
+                             'then assigned instead)')
+        aratio = 5 if trt in ['slab', 'interface'] else 2 # Subduction or crustal
 
-    # Aspect ratio
-    if aratio != -999.0 and np.isfinite(aratio):
-        aratio_s = aratio
-    else:
-        if trt in ['slab', 'interface']:
-            aratio_s = 5
-        else:
-            aratio_s = 2 # Crustal 
-
-    return strike_s, dip_s, aratio_s
+    return strike, dip, aratio
 
 
 def _parse_gsim_arg(value):
@@ -507,27 +523,13 @@ def gmpe_check(gmpe):
     if '[ModifiableGMPE]' in gmpe:
         return build_mgmpe(gmpe)
 
-    # Regular GMPE
-    else:
-        # Clean to ensure arguments can be passed (the logic tree weights
-        # are retained in original GMM strings in utils_compare_gmpes.py)
-        params = pd.Series(gmpe.splitlines())
-        idx_to_drop = []
-        for idx_p, par in enumerate(params):
-            if 'lt_weight_gmc' in par:
-                idx_to_drop.append(idx_p)
-        params = params.drop(idx_to_drop)
-        gmpe_clean = params.iloc[0].strip()
-        if len(params) > 1:
-            for idx_p, par in enumerate(params):
-                if idx_p > 0:
-                    gmpe_clean = gmpe_clean + '\n' + par
-        else: # Ensures GSIM aliases work
-            gmpe_clean = gmpe_clean.replace('[','').replace(']','')
-        
-        gmm = valid.gsim(gmpe_clean)
+    # Drop the logic tree weights to ensure arguments can be passed (they are
+    # retained in original GMM strings in utils_compare_gmpes.py)
+    params = [par for par in gmpe.strip().splitlines() if 'lt_weight_gmc' not in par]
+    if len(params) == 1: # Ensures GSIM aliases work
+        return valid.gsim(params[0].strip().strip('[]'))
 
-    return gmm
+    return valid.gsim('\n'.join([params[0].strip()] + params[1:]))
 
 
 def is_ln_imt(imt):
@@ -570,136 +572,99 @@ def get_imtl_unit(i):
     return unit
 
 
+def get_branch_labels(nstd):
+    """
+    Get the labels of the exported median, median plus sigma and median minus
+    sigma for the given number of sigma.
+    """
+    return {'median': 'Median',
+            'median plus sigma': f'Median Plus Sigma (+ {nstd} epsilon)',
+            'median minus sigma': f'Median Minus Sigma (- {nstd} epsilon)'}
+
+
 def reformat_att_curves(att_curves, out=None):
     """
     Export the attenuation curves generated by plot_trellis_util
-    (found within openquake.smt.comparison.utils_gmpes) into a CSV
-    for the given config (i.e. run parameters).
+    (found within openquake.smt.comparison.utils_compare_gmpes) into
+    a CSV for the given config (i.e. run parameters).
     """
-    # Get the key describing the vs30 + truncation level
-    params_key = pd.Series(att_curves.keys()).values[0]
+    # Get the key describing the vs30 + number of sigma
+    (params_key, curves), = att_curves.items()
 
     # Get Nstd and make an integer if appropriate
     nstd = float(params_key.split("GMM sigma epsilon = ")[1])
     if nstd.is_integer():
         nstd = int(nstd)
+    labels = get_branch_labels(nstd)
 
     # Then get the values per gmm (per imt-mag combination)
-    gmm_vals = att_curves[params_key]['gmm att curves per imt-mag']
-    store = {}
-    for imt in gmm_vals.keys():
+    dists, store = {}, {}
+    for imt, per_scenario in curves['gmm att curves per imt-mag'].items():
         unit = get_imtl_unit(imt)
-        for scenario in gmm_vals[imt]:
-            curves = gmm_vals[imt][scenario]
-            for gmpe in curves: 
+        for scenario, per_gmm in per_scenario.items():
+            for gmpe, vals in per_gmm.items():
+
+                # Get the distance for given scenario
+                if "(km)" in gmpe:
+                    dists.setdefault(f"values of {gmpe} for {scenario}", vals)
+                    continue
+
+                # Get median and (if Nstd > 0) the median plus/minus sigma
                 gmm_str = clean_gmm_label(gmpe, drop_weight_info=True)
-                
-                # Next per GMM get medians and sigmas
-                if "(km)" not in gmpe:
-                    key = f"{imt} ({unit}) | {gmm_str} | {scenario}"
-                    
-                    # Add median
-                    store[f"Median | {key}"] = curves[gmpe][f'median ({unit})']
-                    
-                    # Will only be median plus/minus sigma if Nstd > 0
-                    if f"median plus sigma ({unit})" in curves[gmpe]:
-                        store[f"Median Plus Sigma (+ {nstd} epsilon) | {key}"
-                              ] = curves[gmpe][f"median plus sigma ({unit})"]
-                        store[f"Median Minus Sigma (- {nstd} epsilon) | {key}"
-                              ] = curves[gmpe][f"median minus sigma ({unit})"]
-                        
-                # Then get the distance for given scenario
-                else:
-                    dkey = f"values of {gmpe} for {scenario}"
-                    store.setdefault(dkey, curves[gmpe])
+                for branch, label in labels.items():
+                    if f"{branch} ({unit})" in vals:
+                        store[f"{label} | {imt} ({unit}) | {gmm_str} | {scenario}"
+                              ] = vals[f"{branch} ({unit})"]
 
     # Also get the GMC LT values
-    gmc_vals = att_curves[params_key]['gmc logic tree curves per imt-mag']
-    for lt in gmc_vals.keys():
-        for br in gmc_vals[lt].keys():
-            for scenario in gmc_vals[lt][br].keys():
+    for lt, per_branch in curves['gmc logic tree curves per imt-mag'].items():
+        for branch, per_scenario in per_branch.items():
+            label = labels[branch.split(" (")[0]]
+            for scenario, vals in per_scenario.items():
+                imt, rest = scenario.removeprefix("IMT = ").split(", ", 1)
+                store[f"{label} | {imt} ({get_imtl_unit(imt)}) | {lt} | {rest}"] = vals
 
-                # Get components for the key
-                imtx = scenario.split(",")[0].split("=")[1].split()[0]
-                rest = ','.join(scenario.split(",")[1:]).strip()
-                unit = get_imtl_unit(imtx)
-                branch = br.split("(")[0].strip().title()
-                if branch == "Median":
-                    key = f"{branch} | {imtx} ({unit}) | {lt} | {rest}"
-                elif branch == "Median Plus Sigma":
-                    key = f"{branch} (+ {nstd} epsilon) | {imtx} ({unit}) | {lt} | {rest}"
-                else:
-                    assert branch == "Median Minus Sigma"
-                    key = f"{branch} (- {nstd} epsilon) | {imtx} ({unit}) | {lt} | {rest}"
-                
-                # Store the LT curve
-                store[key] = gmc_vals[lt][br][scenario]
-
-    # Now into dataframe
-    df = pd.DataFrame(store)
-
-    # Reorder columns to get dist cols on left
-    df = df[[
-        col for col in df.columns if "(km)" in col] + [
-            col for col in df.columns if "(km)" not in col]]
+    # Now into dataframe with the distances on the left
+    df = pd.DataFrame({**dists, **store})
 
     # And export if required
     if out is not None:
         df.to_csv(out, index=False)
-        
+
     return df
 
 
 def reformat_spectra(spectra, out=None):
     """
     Export the response spectra generated by plot_spectra_util
-    (found within openquake.smt.comparison.utils_gmpes) into a
+    (found within openquake.smt.comparison.utils_compare_gmpes) into a
     CSV for the given config (i.e. run parameters).
     """
+    labels = get_branch_labels(spectra['nstd'])
     store = {}
-    eps = spectra['nstd']
-    branches = ['median', 'median plus sigma', 'median minus sigma']
-    for key in spectra.keys():
-        
+    for key in spectra:
+
         # Don't need weighted GMMs (only used for computing aggregated LTs)
         if key in ["periods", "nstd"] or "_wei" in key:
             continue
-        
+
         # Weighted gmm LTs
         if 'gmc' in key:
-            for sc in spectra[key]:
-                for idx_br, br in enumerate(spectra[key][sc]):
+            for sc, branches in spectra[key].items():
+                for label, vals in zip(labels.values(), branches):
+                    if vals: # Empty dict if no epsilon applied
+                        store[f"{label} (g) | {key} logic tree | {sc}"] = list(vals.values())
+            continue
 
-                    if br == {}:
-                        continue # Empty dict if no epsilon applied
-                    
-                    bl = branches[idx_br]
+        # Individual gmms
+        label = labels[{'med': 'median', 'add': 'median plus sigma',
+                        'min': 'median minus sigma'}[key]]
+        sep = ',' if key == 'med' else ' |'
+        for gmm, per_scenario in spectra[key].items():
+            gmm_str = clean_gmm_label(gmm, drop_weight_info=True)
+            for sc, vals in per_scenario.items():
+                store[f"{gmm_str} | {label} (g){sep} {sc}"] = vals
 
-                    if bl == "median plus sigma":
-                        s_key = f"{bl.title()} (+ {eps} epsilon) (g) | {key} logic tree | {sc}"
-                    elif bl == "median":
-                        s_key = f"{bl.title()} (g) | {key} logic tree | {sc}"       
-                    else:
-                        assert bl == "median minus sigma"
-                        s_key = f"{bl.title()} (- {eps} epsilon) (g) | {key} logic tree | {sc}"
-                    
-                    store[s_key] = np.array(list(br.values()))
-        else:
-
-            # Individual gmms
-            for gmm in spectra[key]:
-                gmm_str = clean_gmm_label(gmm, drop_weight_info=True)
-                for sc in spectra[key][gmm]:
-                    if key == "add":
-                        s_key = f"{gmm_str} | Median Plus Sigma (+ {eps} epsilon) (g) | {sc}"
-                    elif key == "med":
-                        s_key = f"{gmm_str} | Median (g), {sc}"
-                    else:
-                        assert key == "min"
-                        s_key = f"{gmm_str} | Median Minus Sigma (- {eps} epsilon) (g) | {sc}"
-                        
-                    store[s_key] = spectra[key][gmm][sc]
-                    
     # Make df
     df = pd.DataFrame(store, index=spectra['periods'])
     df.index.name = "Period (s)"
@@ -709,23 +674,3 @@ def reformat_spectra(spectra, out=None):
         df.to_csv(out, index=True)
 
     return df
-
-
-def matrix_to_df(matrix, ngmms):
-    """
-    Convert matrix of ground-motions (in natural log) to dataframe
-    with one column per IMT and values being the flattened
-    array of predictions from each GMPE.
-    
-    This function also checks that the number of arrays
-    per IMT is equal to the number of GMPEs specified in
-    the TOML as a sanity check.
-
-    Currently only used in ModifiableGMPE-based unit tests.
-    """
-    store = {}
-    for imt in matrix.keys():
-        assert len(matrix[imt]) == ngmms
-        store[str(imt)] = np.array(matrix[imt]).flatten()
-
-    return pd.DataFrame(store)
