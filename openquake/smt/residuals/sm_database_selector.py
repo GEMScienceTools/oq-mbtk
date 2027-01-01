@@ -158,8 +158,6 @@ class SMRecordSelector(object):
             upper_vs30 = np.inf
         idx = []
         for iloc, record in enumerate(self.database.records):
-            if record.site.vs30 is None:
-                continue
             if (record.site.vs30 >= lower_vs30) and\
                 (record.site.vs30 <= upper_vs30):
                 idx.append(iloc)

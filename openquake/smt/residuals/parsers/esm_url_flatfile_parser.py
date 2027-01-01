@@ -178,7 +178,6 @@ def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
         eq_id,
         eq_name,
         GCMTNodalPlanes(),
-        None,
         mechanism_type=sof)
     
     # See if focal mechanism exists and get it if so
@@ -664,7 +663,6 @@ class ESMFlatfileParserURL(SMDatabaseReader):
         # Parse waveform data
         xcomp, ycomp, vertical = parse_waveform_data(metadata, wfid)
         return GroundMotionRecord(wfid,
-                                  [None, None, None], # No time-history files
                                   event, distances, site,
                                   xcomp, ycomp,
                                   vertical=vertical,

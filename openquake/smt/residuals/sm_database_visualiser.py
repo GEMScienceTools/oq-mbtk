@@ -104,7 +104,7 @@ def set_distance_axis(dist_type):
 def get_mags_dists_vs30s(db1, dist_type):
     """
     From the strong motion database, returns arrays of the magnitude,
-    distance and Vs30 (nan if missing) of each record. The rjb and rrup
+    distance (nan if missing) and Vs30 of each record. The rjb and rrup
     values are at least 0.1 km as they are plotted on a log axis.
     """
     mags, dists, vs30s = [], [], []
@@ -129,9 +129,7 @@ def get_mags_dists_vs30s(db1, dist_type):
             dists.append(DISTANCES[dist_type](record))
 
     # dtype=float converts Nones to nans
-    return (np.array(mags, dtype=float),
-            np.array(dists, dtype=float),
-            np.array(vs30s, dtype=float))
+    return np.array(mags), np.array(dists, dtype=float), np.array(vs30s)
 
 
 def db_mag_dist_vs30(db1, dist_type, filename):
@@ -142,7 +140,7 @@ def db_mag_dist_vs30(db1, dist_type, filename):
     Each record's Vs30 is colormapped.
     """
     mags, dists, vs30s = get_mags_dists_vs30s(db1, dist_type)
-    norm_vs30 = mcolors.Normalize(np.nanmin(vs30s), np.nanmax(vs30s))
+    norm_vs30 = mcolors.Normalize(np.min(vs30s), np.max(vs30s))
     cmap_vs30 = plt.get_cmap('plasma')
     plt.figure()
     sc = plt.scatter(dists, mags, c=vs30s, cmap=cmap_vs30, norm=norm_vs30,
@@ -183,20 +181,12 @@ def db_geographical_coverage(db1, filename):
 
 def _site_selection(db1, site_class, classifier):
     """
-    Select records within a particular site class. The Vs30 is used for the
-    records without a site class.
+    Select records within the Vs30 range of a particular site class.
     """
     lower, upper = SITE_BOUNDS[classifier][site_class]
-    idx = []
-    for iloc, rec in enumerate(db1.records):
-        rec_class = getattr(rec.site, classifier.lower())
-        if rec_class:
-            if rec_class == site_class:
-                idx.append(iloc)
-        elif rec.site.vs30 is not None and lower <= rec.site.vs30 < upper:
-            idx.append(iloc)
 
-    return idx
+    return [iloc for iloc, rec in enumerate(db1.records)
+            if lower <= rec.site.vs30 < upper]
 
 
 def db_mag_dist_vs30_by_site(db1,
@@ -211,7 +201,6 @@ def db_mag_dist_vs30_by_site(db1,
         raise ValueError("Unrecognised Site Classifier!")
     selector = SMRecordSelector(db1)
     plt.figure()
-    total_idx = []
     for site_class in SITE_BOUNDS[classification]:
         site_idx = _site_selection(db1, site_class, classification)
         if site_idx:
@@ -219,13 +208,6 @@ def db_mag_dist_vs30_by_site(db1,
             mags, dists, _ = get_mags_dists_vs30s(site_db, dist_type)
             plt.plot(dists, mags, "o", mec='k',
                      mew=0.5, label="Site Class %s" % site_class)
-            total_idx.extend(site_idx)
-    unclassified = sorted(set(range(len(db1))) - set(total_idx))
-    if unclassified:
-        site_db = selector.select_records(unclassified, as_db=True)
-        mags, dists, _ = get_mags_dists_vs30s(site_db, dist_type)
-        plt.plot(dists, mags, "o", mfc="None", mec='k',
-                 mew=0.5, label="Unclassified", zorder=0)
     set_distance_axis(dist_type)
     plt.ylabel("Magnitude", fontsize=14)
     plt.grid()

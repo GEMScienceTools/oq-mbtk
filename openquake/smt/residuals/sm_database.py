@@ -33,7 +33,6 @@ from openquake.hazardlib.const import TRT
 
 from openquake.smt import utils
 from openquake.smt.residuals.context_db import ContextDB
-import openquake.smt.utils_intensity_measures as utils_imts
 
 
 MECHANISM_TYPE = {
@@ -192,13 +191,7 @@ class FocalMechanism(object):
     :param str eq_name:
         Earthquake name
     :param nodal_planes:
-        Nodal planes as instance of :class: GCMTNodalPlane
-    :param eigenvalues:
-        Eigenvalue decomposition
-    :param float scalar_moment:
-        Scalar seismic moment
-    :param numpy.ndarray moment_tensor:
-        (3, 3) Moment Tensor
+        Nodal planes as instance of :class: GCMTNodalPlanes
     :param str mechanism_type:
         Qualitative description of mechanism
     """
@@ -206,16 +199,10 @@ class FocalMechanism(object):
                  eq_id,
                  eq_name,
                  nodal_planes,
-                 eigenvalues,
-                 scalar_moment=None,
-                 moment_tensor=None,
                  mechanism_type=None):
         self.id = eq_id
         self.name = eq_name
         self.nodal_planes = nodal_planes
-        self.eigenvalues = eigenvalues
-        self.scalar_moment = scalar_moment
-        self.tensor = moment_tensor
         self.mechanism_type = mechanism_type
 
     def get_rake_from_mechanism_type(self):
@@ -223,25 +210,14 @@ class FocalMechanism(object):
         Returns an idealised "rake" based on a qualitative
         description of the style of faulting
         """
-        return MECHANISM_TYPE.get(self._get_mechanism_key(), 0.0)
+        return MECHANISM_TYPE.get(self.mechanism_type, 0.0)
 
     def get_dip_from_mechanism_type(self):
         """
         Returns an idealised "dip" based on a qualitative
         description of the style of faulting
         """
-        return DIP_TYPE.get(self._get_mechanism_key(), 90.0)
-
-    def _get_mechanism_key(self):
-        """
-        Returns the mechanism type without the " faulting" suffix, which is
-        used in the header of the ESM records (e.g. "Strike-slip faulting").
-        """
-        key = str(self.mechanism_type)
-        if key.lower().endswith(" faulting"):
-            key = key[:-len(" faulting")].title()
-
-        return key
+        return DIP_TYPE.get(self.mechanism_type, 90.0)
 
 
 class Earthquake(object):
@@ -382,39 +358,21 @@ class RecordSite(object):
         Site latitude
     :param float altitude:
         Site elevation (m)
-    :param site_class:
-        Qualitative description of site class ("Rock", "Stiff Soil" etc.)
     :param float vs30:
         30-m average shear wave velocity (m/s)
-    :param str vs30_measured:
-        Vs30 is "measured" or "Inferred"
-    :param str vs30_measured_type:
-        Method for measuring Vs30
-    :param float vs30_uncertainty:
-        Standard error of Vs30
-    :param str nehrp:
-        NEHRP Site Class
-    :param str ec8:
-        Eurocode 8 Site Class
+    :param bool vs30_measured:
+        True if Vs30 is measured, False if it is inferred
     :param str building_structure:
         Description of structure hosting the instrument
-    :param int number_floors:
-        Number of floors of structure hosting the instrument
-    :param int floor:
-        Floor number for location of instrument
     :param str instrument_type:
         Description of instrument type
-    :param str digitiser:
-        Description of digitiser
     :param str network_code:
         Code of strong motion recording network
     :param float z1pt0:
         Depth (m) to 1.0 km/s shear-wave velocity interface
-    :param float z1pt5:
-        Depth (m) to 1.5 km/s shear-wave velocity interface
     :param float z2pt5:
         Depth (km) to 2.5 km/s shear-wave velocity interface
-    :param book backarc:
+    :param bool backarc:
         True if site is in subduction backarc, False otherwise
 
     The topographic slope (degrees) is stored in the slope attribute.
@@ -429,7 +387,6 @@ class RecordSite(object):
                  vs30=None,
                  vs30_measured=None,
                  network_code=None,
-                 site_class=None,
                  backarc=False):
         self.id = site_id
         self.name = site_name
@@ -437,78 +394,16 @@ class RecordSite(object):
         self.longitude = longitude
         self.latitude = latitude
         self.altitude = altitude
-        self.site_class = site_class
         self.vs30 = vs30
         self.vs30_measured = vs30_measured
-        self.vs30_measured_type = None
-        self.vs30_uncertainty = None
-        self.nehrp = None
-        self.ec8 = None
         self.building_structure = None
-        self.number_floors = None
-        self.floor = None
         self.instrument_type = None
-        self.digitiser = None
         self.network_code = network_code
         self.sensor_depth = None
         self.z1pt0 = None
-        self.z1pt5 = None
         self.z2pt5 = None
         self.backarc = backarc
-        self.morphology = None
         self.slope = None
-
-    def get_ec8_class(self):
-        """
-        Returns the EC8 class associated with a site given a Vs30
-        """
-        if self.ec8:
-            return self.ec8
-        if self.vs30:
-            for key in EC8_VS30_BOUNDARIES:
-                in_group = (self.vs30 >= EC8_VS30_BOUNDARIES[key][0]) and\
-                    (self.vs30 < EC8_VS30_BOUNDARIES[key][1])
-                if in_group:
-                    self.ec8 = key
-                    return self.ec8
-        else:
-            print("Cannot determine EC8 site class - no Vs30!")
-        return None
-    
-    def get_nehrp_class(self):
-        """
-        Returns the NEHRP class associated with a site given a Vs30
-        """
-        if self.nehrp:
-            return self.nehrp
-        if self.vs30:
-            for key in NEHRP_VS30_BOUNDARIES:
-                in_group = (self.vs30 >= NEHRP_VS30_BOUNDARIES[key][0]) and\
-                    (self.vs30 < NEHRP_VS30_BOUNDARIES[key][1])
-                if in_group:
-                    self.nehrp = key
-                    return self.nehrp
-        else:
-            print("Cannot determine NEHRP site class - no Vs30!")
-        return None
-
-    def vs30_from_ec8(self):
-        """
-        Returns an approximation of Vs30 given an EC8 site class (e.g. for the case
-        when Vs30 is not measured but the site class is given).
-        """
-        if self.ec8 == 'A':
-            return 900
-        if self.ec8 == 'B':
-            return 580
-        if self.ec8 == 'C':
-            return 220
-        if self.ec8 == 'D':
-            return 100
-        if self.ec8 == 'E':
-            return 100
-        else:
-            print("Cannot determine Vs30 from EC8 site class")
 
 
 class Component(object):
@@ -518,36 +413,21 @@ class Component(object):
         Waveform unique identifier
     :param orientation:
         Orientation of record as either azimuth (degrees, float) or string
-    :param dict ims:
-        Intensity measures computed from component
-    :param float longest_period:
-        Longest usable period (s)
     :param dict waveform_filter:
         Waveform filter properties as dictionary
-    :param dict baseline:
-        Baseline correction metadata
     :param str units:
         Units of record
-        
     """
     def __init__(self,
                  waveform_id,
                  orientation,
-                 ims=None,
-                 longest_period=None,
                  waveform_filter=None,
-                 baseline=None,
                  units=None):
         self.id = waveform_id
         self.orientation = orientation
-        self.lup = longest_period
-        self.sup = None
         self.filter = waveform_filter
-        self.baseline = baseline
-        self.ims = ims
         self.units = units  # Equivalent to gain unit
         self.late_trigger = None
-
 
 
 class GroundMotionRecord(object):
@@ -555,8 +435,6 @@ class GroundMotionRecord(object):
     Class containing the full representation of the strong motion record
     :param str id:
         Ground motion record unique identifier
-    :param str time_series_files:
-        Path to time series files
     :param event:
         Earthquake event representation as :class: Earthquake
     :param distance:
@@ -569,33 +447,25 @@ class GroundMotionRecord(object):
         y-component of record as instance of :class: Component
     :param vertical:
          vertical component of record as instance of :class: Component
-    :param dict ims:
-        Intensity measures computed from record (general utility)
     :param float longest_period:
         Longest usable period of record-pair
     :param float shortest_period:
         Shortest usable period of record-pair
-    :param str spectra_files:
-        Path to spectra files
     :param str datafile:
-        Data file for strong motion record (general utility)
+        Path to the hdf5 file of the intensity measures of the record
     """
     def __init__(self,
                  gm_id,
-                 time_series_files,
                  event,
                  distance,
                  record_site,
                  x_comp,
                  y_comp,
                  vertical=None,
-                 ims=None,
                  longest_period=None,
                  shortest_period=None,
-                 spectra_files=None,
                  datafile=None):
         self.id = gm_id
-        self.time_series_files = time_series_files
         assert isinstance(event, Earthquake)
         self.event = event
         assert isinstance(distance, RecordDistance)
@@ -608,10 +478,8 @@ class GroundMotionRecord(object):
         if vertical:
             assert isinstance(vertical, Component)
         self.vertical = vertical
-        self.ims = ims
         self.average_lup = longest_period
         self.average_sup = shortest_period
-        self.spectra_files = spectra_files
         self.datafile = datafile
 
 
@@ -636,20 +504,16 @@ class GroundMotionDatabase(ContextDB):
     :param list records:
         Strong motion data as list of :class: GroundMotionRecord (defaults to
         None: empty list)
-    :param list site_ids:
-        List of site ids (defaults to None: empty list)
     """
     def __init__(self,
                  db_id,
                  db_name,
                  db_directory=None,
-                 records=None,
-                 site_ids=None):
+                 records=None):
         self.id = db_id
         self.name = db_name
         self.directory = db_directory
         self.records = list(records) if records is not None else []
-        self.site_ids = list(site_ids) if site_ids is not None else []
         self.scalar_imts = ["PGA", "PGV", "PGD", "IA", "CAV"]
 
     def __iter__(self):
@@ -686,11 +550,6 @@ class GroundMotionDatabase(ContextDB):
         values = []
         selection_string = "IMS/H/Spectra/Response/Acceleration/"
         for record in records:
-            if record.datafile is None:
-                raise ValueError(
-                    f"Record {record.id} has no file of intensity measures. The "
-                    f"ASA and ESM time series parsers do not compute these, so "
-                    f"their databases cannot be used to compute residuals.")
             with h5py.File(record.datafile, "r") as fle:
                 if imtx in self.scalar_imts:
                     values.append(self.get_scalar(fle, imtx, component))
@@ -699,7 +558,7 @@ class GroundMotionDatabase(ContextDB):
                     periods = fle["IMS/H/Spectra/Response/Periods"][:]
                     target_period = imt.from_string(imtx).period
                     values.append(
-                        utils_imts.get_interpolated_period(
+                        utils.get_interpolated_period(
                             target_period, periods, spectrum))
                 else:
                     raise ValueError("IMT %s is unsupported!" % imtx)
@@ -790,15 +649,10 @@ class GroundMotionDatabase(ContextDB):
         else:
             z2pt5 = ctx.z2pt5[idx_site]
 
-        # The distances do not depend on vs30 so use any value if missing
-        vs30 = ctx.vs30[idx_site]
-        if np.isnan(vs30):
-            vs30 = 760.
-
         site = SiteCollection([
                     Site(
                         pnt,
-                        vs30,
+                        ctx.vs30[idx_site],
                         z1pt0,
                         z2pt5
                         )
@@ -834,14 +688,13 @@ class GroundMotionDatabase(ContextDB):
 
         :param nodal_plane_index:
             1 or 2 for the first or second nodal plane, or 0 for the idealised
-            dip and rake of the mechanism type (with a strike of 0). The latter
-            is also used if the parser does not provide any nodal planes.
+            dip and rake of the mechanism type (with a strike of 0).
         """
         mechanism = event.mechanism
         if nodal_plane_index not in (0, 1, 2):
             raise ValueError(f"The nodal plane index must be 0, 1 or 2 "
                              f"({nodal_plane_index} is given)")
-        if nodal_plane_index == 0 or mechanism.nodal_planes is None:
+        if nodal_plane_index == 0:
             return {"strike": 0.0,
                     "dip": mechanism.get_dip_from_mechanism_type(),
                     "rake": mechanism.get_rake_from_mechanism_type()}
@@ -872,9 +725,9 @@ class GroundMotionDatabase(ContextDB):
         ctx.hypo_lon = record.event.longitude
 
         # Resolve the dimensions once for both the GSIM and the surface.
-        rupture = record.event.rupture # None if not provided by the parser
+        rupture = record.event.rupture
         msr, aratio, _ = self._msr_aratio_trt(record.event.tectonic_region)
-        width, length = getattr(rupture, "width", None), getattr(rupture, "length", None)
+        width, length = rupture.width, rupture.length
         if width is None or not np.isfinite(width) or width <= 0:
             width = np.sqrt(msr.get_median_area(ctx.mag, ctx.rake) / aratio)
         if length is None or not np.isfinite(length) or length <= 0:
@@ -885,7 +738,7 @@ class GroundMotionDatabase(ContextDB):
         # vertically on the hypocentre, matching PlanarSurface.from_hypocenter.
         # Do NOT substitute the hypocentre depth directly — it biases ztor too
         # deep since hypo_depth >= ztor.
-        if getattr(rupture, "ztor", None) is not None:
+        if rupture.ztor is not None:
             ctx.ztor = rupture.ztor
         else:
             height = ctx.width * np.sin(np.radians(ctx.dip))
@@ -915,11 +768,7 @@ class GroundMotionDatabase(ContextDB):
                 depth = 0.0
             ctx.depths.append(depth)
             ctx.vs30.append(record.site.vs30)
-            if record.site.vs30_measured is not None:
-                vs30_measured = record.site.vs30_measured
-            else:
-                vs30_measured = 0
-            ctx.vs30measured.append(vs30_measured)
+            ctx.vs30measured.append(record.site.vs30_measured)
             if record.site.z1pt0 is not None:
                 z1pt0 = record.site.z1pt0
             else:
@@ -1047,15 +896,11 @@ class GroundMotionDatabase(ContextDB):
         :param str component:
             Horizontal component of IM
         """
-        if not ("H" in fle["IMS"].keys()):
-            x_im = fle[f"IMS/X/Scalar/{i_m}"][0]
-            y_im = fle[f"IMS/Y/Scalar/{i_m}"][0]
-            return utils_imts.SCALAR_XY[component](x_im, y_im)
-        else:
-            if i_m in fle[f"IMS/H/Scalar/{component}"].keys():
-                return fle[f"IMS/H/Scalar/{component}/{i_m}"][0]
-            else:
-                raise ValueError("Scalar IM %s not in record database" % i_m)
+        scalars = fle[f"IMS/H/Scalar/{component}"]
+        if i_m not in scalars:
+            raise ValueError("Scalar IM %s not in record database" % i_m)
+
+        return scalars[i_m][0]
 
     def __len__(self):
         """

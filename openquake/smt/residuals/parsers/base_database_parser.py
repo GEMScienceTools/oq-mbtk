@@ -18,9 +18,8 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 
 """
-Abstract base class for a strong motion database reader.
+Abstract base class for the flatfile parsers.
 """
-import os
 import abc
 import warnings
 
@@ -39,20 +38,19 @@ def get_longest_usable_period(xcomp, ycomp):
 
 class SMDatabaseReader(metaclass=abc.ABCMeta):
     """
-    Abstract base class for strong motion database parser.
+    Abstract base class for a flatfile parser.
     """
 
     def __init__(self, db_id, db_name, input_files):
         """
-        Instantiate and conduct folder checks
+        :param str db_id: database identifier
+        :param str db_name: database name
+        :param str input_files: path to the flatfile
         """
         self.id = db_id
         self.name = db_name
         self.database = None
-        self.input_files = input_files # Can be a single file, or a directory
-                                       # depending on the parser (examine the
-                                       # one you wish to use to contextually
-                                       # understand this input argument more)
+        self.input_files = input_files
 
     @abc.abstractmethod
     def parse(self):
@@ -91,48 +89,3 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
             if len(skipped) == num_rows:
                 raise ValueError(msg)
             warnings.warn(msg, stacklevel=2)
-
-
-class SMTimeSeriesReader(metaclass=abc.ABCMeta):
-    """
-    Abstract base class for a reader of a ground motion time series. Returns
-    a dictionary containing basic time-history information for each component.
-    """
-    def __init__(self, input_files, units="cm/s/s"):
-        """
-        Instantiate and conduct folder checks.
-        """
-        # Missing files are None so that the order of the components is kept
-        self.input_files = [
-            fname if fname and os.path.exists(fname) else None
-            for fname in input_files]
-        self.time_step = None
-        self.number_steps = None
-        self.units = units
-        self.metadata = None
-
-    @abc.abstractmethod
-    def parse_record(self):
-        """
-        Parse the strong motion record
-        """
-
-
-class SMSpectraReader(metaclass=abc.ABCMeta):
-    """
-    Abstract Base Class for a reader of a ground motion spectra record
-    """
-    def __init__(self, input_files):
-        """
-        Intantiate with basic file checks.
-        """
-        # Missing files are None so that the order of the components is kept
-        self.input_files = [
-            fname if fname and os.path.exists(fname) else None
-            for fname in input_files]
-
-    @abc.abstractmethod
-    def parse_spectra(self):
-        """
-        Parses the spectra.
-        """

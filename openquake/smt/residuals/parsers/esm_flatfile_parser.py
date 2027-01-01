@@ -237,8 +237,7 @@ def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
         # of faulting only
         rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
         mechanism = FocalMechanism(
-            eq_id, eq_name, GCMTNodalPlanes(), None,
-            mechanism_type=sof)
+            eq_id, eq_name, GCMTNodalPlanes(), mechanism_type=sof)
 
         # See if focal mechanism exists
         fm_set = []
@@ -288,9 +287,8 @@ def parse_rupture_mechanism(metadata, eq_id, eq_name, mag):
     rupture = Rupture(eq_id, eq_name, mag, length, width, ztor)
 
     # Get mechanism type and focal mechanism
-    mechanism = FocalMechanism(                  # No nodal planes, so initially is
-        eq_id, eq_name, GCMTNodalPlanes(), None, # set as an eigenvalue moment tensor 
-        mechanism_type=sof)
+    mechanism = FocalMechanism(
+        eq_id, eq_name, GCMTNodalPlanes(), mechanism_type=sof)
     if strike is None:
         strike = 0.0
     if dip is None:
@@ -630,7 +628,6 @@ class ESMFlatfileParser(SMDatabaseReader):
         # Parse waveform data
         xcomp, ycomp, vertical = parse_waveform_data(metadata, wfid)
         return GroundMotionRecord(wfid,
-                                  [None, None, None], # No time-history files
                                   event, distances, site,
                                   xcomp, ycomp,
                                   vertical=vertical,

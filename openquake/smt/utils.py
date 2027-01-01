@@ -22,7 +22,6 @@ import os
 import re
 import numpy as np
 from scipy.constants import g
-from scipy.integrate import cumulative_trapezoid
 from shapely.geometry import MultiPolygon
 
 from openquake.hazardlib.geo import PlanarSurface, Point
@@ -177,32 +176,6 @@ def add_borders(ax):
 
 
 ### Utils for value validation ###
-def get_float(xval):
-    """
-    Returns a float value, or none
-    """
-    if xval.strip():
-        try:
-            return float(xval)
-        except:
-            return None
-    else:
-        return None
-
-
-def get_int(xval):
-    """
-    Returns an int value or none
-    """
-    if xval.strip():
-        try:
-            return int(xval)
-        except:
-            return None
-    else:
-        return None
-
-
 def positive_float(value, key, verbose=False):
     """
     Returns the float value if it is positive or zero, None otherwise.
@@ -359,7 +332,7 @@ def full_dtype_gmm():
     return gmpe
 
 
-### General utils for time series ###
+### Utils for the observed ground motions ###
 def convert_accel_units(acceleration, from_, to_='cm/s/s'):  # noqa
     """
     Converts acceleration from/to different units
@@ -398,62 +371,32 @@ def convert_accel_units(acceleration, from_, to_='cm/s/s'):  # noqa
         if to_ in cm_sec_square:
             return acceleration
 
-    raise ValueError("Unrecognised time history units. "
+    raise ValueError("Unrecognised acceleration units. "
                      "Should take either ''g'', ''m/s/s'' or ''cm/s/s''")
 
 
-def get_time_vector(time_step, number_steps):
+def get_interpolated_period(target_period, periods, values):
     """
-    Returns a time vector
+    Returns the spectra interpolated in loglog space
+
+    :param float target_period: Period required for interpolation
+    :param np.ndarray periods: Spectral Periods
+    :param np.ndarray values: Ground motion values
     """
-    return np.cumsum(time_step * np.ones(number_steps, dtype=float)) - time_step
+    if (target_period < np.min(periods)) or (target_period > np.max(periods)):
+        raise ValueError("Period not within calculated range: %s" %
+                         str(target_period))
+    lval = np.where(periods <= target_period)[0][-1]
+    uval = np.where(periods >= target_period)[0][0]
 
+    if (uval - lval) == 0:
+        return values[lval]
 
-def get_velocity_displacement(time_step, acceleration, units="cm/s/s",
-                              velocity=None, displacement=None):
-    """
-    Returns the velocity and displacement time series using simple integration
-    :param float time_step:
-        Time-series time-step (s)
-    :param numpy.ndarray acceleration:
-        Acceleration time-history
-    :returns:
-        velocity - Velocity Time series (cm/s)
-        displacement - Displacement Time series (cm)
-    """
-    acceleration = convert_accel_units(acceleration, units)
-    if velocity is None:
-        velocity = time_step * cumulative_trapezoid(acceleration, initial=0.)
-    if displacement is None:
-        displacement = time_step * cumulative_trapezoid(velocity, initial=0.)
-    return velocity, displacement
-
-
-def equalise_series(series_x, series_y):
-    """
-    For two time series from the same record but of different length
-    cuts both records down to the length of the shortest record
-    N.B. This assumes that the start times and the time-steps of the record
-    are the same - if not then this may introduce biases into the record
-    :param numpy.ndarray series_x:
-         X Time series
-    :param numpy.ndarray series_y:
-         Y Time series
-    """
-    n_x = len(series_x)
-    n_y = len(series_y)
-    if n_x > n_y:
-        return series_x[:n_y], series_y
-    elif n_y > n_x:
-        return series_x, series_y[:n_x]
-    else:
-        return series_x, series_y
-
-
-def nextpow2(nval):
-    m_f = np.log2(nval)
-    m_i = np.ceil(m_f)
-    return int(2.0 ** m_i)
+    d_y = np.log10(values[uval]) - np.log10(values[lval])
+    d_x = np.log10(periods[uval]) - np.log10(periods[lval])
+    return 10.0 ** (
+        np.log10(values[lval]) +
+        (np.log10(target_period) - np.log10(periods[lval])) * d_y / d_x)
 
 
 ### Utils for managing GMMs in the Residuals Module ###

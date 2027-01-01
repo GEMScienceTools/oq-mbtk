@@ -169,7 +169,6 @@ class GEMFlatfileParser(SMDatabaseReader):
         lp = utils.vfloat(metadata['longest_usable_period'], 'longest_usable_period')
 
         return GroundMotionRecord(wfid,
-                                  [None, None, None], # No time-history files
                                   event, distances, site,
                                   xcomp, ycomp,
                                   vertical=vertical,
@@ -262,7 +261,6 @@ class GEMFlatfileParser(SMDatabaseReader):
             eq_id,
             eq_name,
             GCMTNodalPlanes(),
-            None,
             mechanism_type=sof)
         
         # See if focal mechanism exists and get it if so

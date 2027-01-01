@@ -535,7 +535,6 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         # Longest usable period
         min_freq = utils.vfloat(metadata["lowest_usable_freq"], "lowest_usable_freq")
         return GroundMotionRecord(wfid,
-                                  [None, None, None], # No time-history files
                                   event, distances, site,
                                   xcomp, ycomp,
                                   vertical=vert,
@@ -616,7 +615,6 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
             eq_id,
             eq_name,
             GCMTNodalPlanes(),
-            None,
             mechanism_type=sof)
         
         # See if focal mechanism exists and get it if so

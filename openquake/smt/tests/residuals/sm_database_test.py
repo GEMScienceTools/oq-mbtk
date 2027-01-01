@@ -25,7 +25,6 @@ import tempfile
 import unittest
 import warnings
 from unittest import mock
-import h5py
 import numpy as np
 
 from openquake.hazardlib.geo import geodetic
@@ -63,19 +62,11 @@ class DatabaseTestCase(unittest.TestCase):
         self.assertEqual([rec.id for rec in selected],
                          [self.database.records[0].id])
 
-    def test_scalar_from_components(self):
-        # Without the horizontal values the X and Y components are combined
-        with h5py.File(os.path.join(self.tmp, "rec.hdf5"), "w") as fle:
-            fle["IMS/X/Scalar/PGA"] = np.array([4.0])
-            fle["IMS/Y/Scalar/PGA"] = np.array([9.0])
-            self.assertAlmostEqual(self.database.get_scalar(fle, "PGA"), 6.0)
-
     def test_site_selection(self):
-        # The stated site class is used first and then the vs30
+        # The lower vs30 of each site class is within the class
         for rec in self.database.records:
-            rec.site.nehrp, rec.site.vs30 = None, None
-        self.database.records[0].site.nehrp = "C"
-        self.database.records[0].site.vs30 = 300.0
+            rec.site.vs30 = 900.0
+        self.database.records[0].site.vs30 = 360.0
         self.database.records[1].site.vs30 = 300.0
         self.assertEqual(vis._site_selection(self.database, "C", "NEHRP"), [0])
         self.assertEqual(vis._site_selection(self.database, "D", "NEHRP"), [1])
@@ -93,10 +84,8 @@ class DatabaseTestCase(unittest.TestCase):
         np.testing.assert_array_equal(ctx.backarc, [False, True, False, False])
 
     def test_plots(self):
-        # Include a record above the rupture and one without a site class
+        # Include a record above the rupture
         self.database.records[0].distance.rjb = 0.0
-        site = self.database.records[1].site
-        site.nehrp, site.ec8, site.vs30 = None, None, None
         for rec in self.database.records:
             rec.event.tectonic_region = "active_crustal"
         fname = os.path.join(self.tmp, "plot.png")
@@ -106,10 +95,9 @@ class DatabaseTestCase(unittest.TestCase):
             for classification in ["NEHRP", "EC8"]:
                 vis.db_mag_dist_vs30_by_site(
                     self.database, dist_type, fname, classification)
-        mags, dists, vs30s = vis.get_mags_dists_vs30s(self.database, "rjb")
+        mags, dists, _ = vis.get_mags_dists_vs30s(self.database, "rjb")
         self.assertEqual(len(mags), len(self.database))
         self.assertEqual(dists[0], 0.1)
-        self.assertTrue(np.isnan(vs30s[1]))
 
     def test_site_coordinates_and_slope(self):
         """
