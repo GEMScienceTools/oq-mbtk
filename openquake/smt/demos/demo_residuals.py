@@ -15,7 +15,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 
-BASE = os.path.abspath('')
+BASE = os.path.dirname(os.path.abspath(__file__))
 
 
 """USER INPUTS"""

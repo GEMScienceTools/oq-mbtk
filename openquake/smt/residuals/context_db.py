@@ -22,8 +22,6 @@ data capable of yielding Contexts and Observations suitable for Residual analysi
 from types import SimpleNamespace
 
 import numpy as np
-import pandas as pd
-
 
 
 class _RecordContext(SimpleNamespace):
@@ -77,7 +75,8 @@ class ContextDB:
                            'z1pt0',
                            'z2pt5',
                            'backarc',
-                           'region')
+                           'region',
+                           'slope')
 
     def get_contexts(self, nodal_plane_index=1, imts=None,
                      component="Geometric"):
@@ -99,10 +98,12 @@ class ContextDB:
             self.update_context(ctx, records, nodal_plane_index)
             if compute_observations:
                 for imtx, values in dic["Observations"].items():
-                    values = self.get_observations(imtx, records, component)
-                    check = pd.notnull(values)
-                    dic["Observations"][imtx] = np.asarray(values, dtype=float)
-                    dic["Retained"][imtx] = np.argwhere(check).flatten()
+                    # dtype=float converts Nones to nans
+                    values = np.asarray(
+                        self.get_observations(imtx, records, component), dtype=float)
+                    dic["Observations"][imtx] = values
+                    # Values must be above 0 because the residuals use ln units
+                    dic["Retained"][imtx] = np.flatnonzero(values > 0)
                 dic["Num. Sites"] = len(records)
             dic['Ctx'].sids = np.arange(len(records), dtype=np.uint32)
             dic['Ctx'].custom_site_id = [sid.site.id for sid in records]

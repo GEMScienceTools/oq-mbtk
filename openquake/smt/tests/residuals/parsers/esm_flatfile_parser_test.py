@@ -21,6 +21,7 @@ Tests for execution of ESM Flatfile Parser.
 """
 import os
 import shutil
+import tempfile
 import unittest
 import pickle
 import numpy as np
@@ -91,7 +92,8 @@ class ESMFlatfileParserTestCase(unittest.TestCase):
     def setUpClass(cls):
         cls.datafile = os.path.join(
             BASE, "esm18_test_file.csv")
-        cls.db_file = os.path.join(BASE, "esm_flatfile_test")
+        cls.tmp = tempfile.mkdtemp()
+        cls.db_file = os.path.join(cls.tmp, "db")
         cls.gmpe_list = ["AkkarEtAlRjb2014", "ZhaoEtAl2016Asc"] # Z16 needs rvolc
         cls.imts = ["PGA", "SA(1.0)"]   
 
@@ -100,14 +102,10 @@ class ESMFlatfileParserTestCase(unittest.TestCase):
         Tests the parsing of the ESM flatfile.
         """
         # Parse
-        parser = ESMFlatfileParser.autobuild("000", "ESM Test",
-                                             self.db_file, self.datafile)
+        ESMFlatfileParser.autobuild("000", "ESM Test", self.db_file, self.datafile)
         with open(os.path.join(self.db_file, "metadatafile.pkl"), "rb") as f:
             db = pickle.load(f)
         
-        # Should contain 94 records
-        self.assertEqual(len(db), 94)
-
         # Record IDs should be equal to the specified target IDs
         self.assertListEqual([rec.id for rec in db], TARGET_IDS)
 
@@ -115,6 +113,10 @@ class ESMFlatfileParserTestCase(unittest.TestCase):
         # the constructed db is functioning correctly
         residuals = res.Residuals(self.gmpe_list, self.imts)
         residuals.compute_residuals(db, component="Geometric")
+        for gmpe in residuals.gmpe_list:
+            for imt in self.imts:
+                total = residuals.residuals[gmpe][imt]["Total"]
+                self.assertTrue(len(total) > 0 and np.isfinite(total).all())
 
         # Only the epicentral distances are provided in the flatfile, so the
         # others must be from the finite rupture (and not point source values)
@@ -131,11 +133,9 @@ class ESMFlatfileParserTestCase(unittest.TestCase):
             np.testing.assert_allclose(
                 ctx.rrup, surface.get_min_distance(mesh), atol=1e-3)
 
-        del parser
-
     @classmethod
     def tearDownClass(cls):
         """
         Remove the database.
         """
-        shutil.rmtree(cls.db_file)
+        shutil.rmtree(cls.tmp)

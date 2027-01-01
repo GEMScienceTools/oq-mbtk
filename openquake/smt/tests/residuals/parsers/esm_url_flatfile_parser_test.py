@@ -21,8 +21,10 @@ Tests parsing of a flatfile downloaded from ESM custom URL database.
 """
 import os
 import shutil
+import tempfile
 import unittest
 import pickle
+import numpy as np
 
 from openquake.smt.residuals import gmpe_residuals as res
 from openquake.smt.residuals.parsers.esm_url_flatfile_parser import \
@@ -52,8 +54,8 @@ class ESMFlatfileParserURLTestCase(unittest.TestCase):
     def setUpClass(cls):
         cls.ESM_flatfile_directory = os.path.join(
             BASE, "esm_url_test_file.csv")
-        cls.db_file = os.path.join(
-            BASE, "ESM_URL_conversion_test_metadata")    
+        cls.tmp = tempfile.mkdtemp()
+        cls.db_file = os.path.join(cls.tmp, "db")
         cls.gmpe_list = ["BooreEtAl2014", "ChiouYoungs2014"]
         cls.imts = ["PGA", "SA(1.0)"]   
 
@@ -62,29 +64,26 @@ class ESMFlatfileParserURLTestCase(unittest.TestCase):
         Tests the parsing of the reformatted ESM flatfile.
         """
         # Parse
-        parser = ESMFlatfileParserURL.autobuild(
+        ESMFlatfileParserURL.autobuild(
             "000", "ESM_conversion_test", self.db_file, self.ESM_flatfile_directory)
         with open(os.path.join(self.db_file, "metadatafile.pkl"), "rb") as f:
             db = pickle.load(f)
 
-        # Should contain 9 records
-        self.assertEqual(len(db), 9)
-        
         # Record IDs should be equal to the specified target IDs
-        for rec in db:
-            print(rec.id)
         self.assertListEqual([rec.id for rec in db], TARGET_IDS)
 
         # Also run an arbitrary residual analysis to check
         # the constructed db is functioning correctly
         residuals = res.Residuals(self.gmpe_list, self.imts)
         residuals.compute_residuals(db, component="Geometric")
-        
-        del parser
+        for gmpe in residuals.gmpe_list:
+            for imt in self.imts:
+                total = residuals.residuals[gmpe][imt]["Total"]
+                self.assertTrue(len(total) > 0 and np.isfinite(total).all())
 
     @classmethod
     def tearDownClass(cls):
         """
         Remove the database.
         """
-        shutil.rmtree(cls.db_file)
+        shutil.rmtree(cls.tmp)

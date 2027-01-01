@@ -27,7 +27,6 @@ from openquake.hazardlib import imt
 from openquake.hazardlib import scalerel 
 from openquake.hazardlib.site import Site, SiteCollection
 from openquake.hazardlib.geo.point import Point
-from openquake.hazardlib.geo import geodetic
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.calc.filters import magdepdist
 from openquake.hazardlib.const import TRT
@@ -185,22 +184,6 @@ class GCMTNodalPlanes(object):
         self.nodal_plane_2 = None
 
 
-class GCMTPrincipalAxes(object):
-    """
-    Class to represent the eigensystem of the tensor in terms of
-    T-, B- and P-plunge and azimuth
-    #_axis = {'eigenvalue':, 'azimuth':, 'plunge':}
-
-    :param dict | None t_axis: The eigensystem of the T-axis
-    :param dict | None b_axis: The eigensystem of the B-axis
-    :param dict | None p_axis: The eigensystem of the P-axis
-    """
-    def __init__(self):
-        self.t_axis = None
-        self.b_axis = None
-        self.p_axis = None
-
-
 class FocalMechanism(object):
     """
     Class to hold the full focal mechanism attribute set
@@ -211,7 +194,7 @@ class FocalMechanism(object):
     :param nodal_planes:
         Nodal planes as instance of :class: GCMTNodalPlane
     :param eigenvalues:
-        Eigenvalue decomposition as instance of :class: GCMTPrincipalAxes
+        Eigenvalue decomposition
     :param float scalar_moment:
         Scalar seismic moment
     :param numpy.ndarray moment_tensor:
@@ -240,19 +223,25 @@ class FocalMechanism(object):
         Returns an idealised "rake" based on a qualitative
         description of the style of faulting
         """
-        if self.mechanism_type in MECHANISM_TYPE:
-            return MECHANISM_TYPE[self.mechanism_type]
-        else:
-            return 0.0
+        return MECHANISM_TYPE.get(self._get_mechanism_key(), 0.0)
 
-    def _moment_tensor_to_list(self):
+    def get_dip_from_mechanism_type(self):
         """
-        Moment tensor to list
+        Returns an idealised "dip" based on a qualitative
+        description of the style of faulting
         """
-        if self.tensor is None:
-            return None
-        else:
-            return self.tensor.tolist()
+        return DIP_TYPE.get(self._get_mechanism_key(), 90.0)
+
+    def _get_mechanism_key(self):
+        """
+        Returns the mechanism type without the " faulting" suffix, which is
+        used in the header of the ESM records (e.g. "Strike-slip faulting").
+        """
+        key = str(self.mechanism_type)
+        if key.lower().endswith(" faulting"):
+            key = key[:-len(" faulting")].title()
+
+        return key
 
 
 class Earthquake(object):
@@ -325,7 +314,7 @@ class RecordDistance(object):
         Rupture distance (km)
     :param float r_x:
         Cross-track distance from site to up-dip projection of fault plane
-        to surface
+        to surface (km, negative on the footwall)
     :param float ry0:
         Along-track distance from site to surface projection of fault plane
     :param rvolc:
@@ -334,7 +323,8 @@ class RecordDistance(object):
         Direct point parameter for directivity effect centered on the site-
         and earthquake-specific average DPP used
     :param float azimuth:
-        Epicentre to station azimuth (degrees)
+        Epicentre to station azimuth (degrees clockwise from north). This is not
+        the azimuth used in the GMMs, which is relative to the fault strike
     """
     def __init__(self,
                  repi=None,
@@ -367,13 +357,6 @@ EC8_VS30_BOUNDARIES = {
     "S1": (-np.inf, 100)
 }
 
-# Eurocode 8 Site Class NSPT boundaries
-EC8_NSPT_BOUNDARIES = {
-    "B": (50.0, np.inf),
-    "C": (15.0, 50.0),
-    "D": (-np.inf, 15.0)
-}
-
 # NEHRP Site Class Vs30 boundaries
 NEHRP_VS30_BOUNDARIES = {
     "A": (1500.0, np.inf),
@@ -381,13 +364,6 @@ NEHRP_VS30_BOUNDARIES = {
     "C": (360.0, 760.0),
     "D": (180.0, 360.0),
     "E": (-np.inf, 180.0)
-}
-
-# NEHRP Site Class NSPT boundaries
-NEHRP_NSPT_BOUNDARIES = {
-    "C": (50.0, np.inf),
-    "D": (15.0, 50.0),
-    "E": (-np.inf, 15.0)
 }
 
 
@@ -416,8 +392,6 @@ class RecordSite(object):
         Method for measuring Vs30
     :param float vs30_uncertainty:
         Standard error of Vs30
-    :param float nspt:
-        Number of blows of standard penetration test
     :param str nehrp:
         NEHRP Site Class
     :param str ec8:
@@ -442,6 +416,8 @@ class RecordSite(object):
         Depth (km) to 2.5 km/s shear-wave velocity interface
     :param book backarc:
         True if site is in subduction backarc, False otherwise
+
+    The topographic slope (degrees) is stored in the slope attribute.
     """
     def __init__(self,
                  site_id,
@@ -466,7 +442,6 @@ class RecordSite(object):
         self.vs30_measured = vs30_measured
         self.vs30_measured_type = None
         self.vs30_uncertainty = None
-        self.nspt = None
         self.nehrp = None
         self.ec8 = None
         self.building_structure = None
@@ -496,21 +471,13 @@ class RecordSite(object):
                 if in_group:
                     self.ec8 = key
                     return self.ec8
-        elif self.nspt:
-            # Check to see if a site class can be determined from NSPT
-            for key in EC8_NSPT_BOUNDARIES:
-                in_group = (self.nspt >= EC8_NSPT_BOUNDARIES[key][0]) and\
-                    (self.nspt < EC8_NSPT_BOUNDARIES[key][1])
-                if in_group:
-                    self.ec8 = key
-                    return self.ec8
         else:
-            print("Cannot determine EC8 site class - no Vs30 or NSPT measures!")
+            print("Cannot determine EC8 site class - no Vs30!")
         return None
     
     def get_nehrp_class(self):
         """
-        Returns the NEHRP class associated with a site given a Vs30 or NSPT
+        Returns the NEHRP class associated with a site given a Vs30
         """
         if self.nehrp:
             return self.nehrp
@@ -521,16 +488,8 @@ class RecordSite(object):
                 if in_group:
                     self.nehrp = key
                     return self.nehrp
-        elif self.nspt:
-            # Check to see if a site class can be determined from NSPT
-            for key in NEHRP_NSPT_BOUNDARIES:
-                in_group = (self.nspt >= NEHRP_NSPT_BOUNDARIES[key][0]) and\
-                    (self.nspt < NEHRP_NSPT_BOUNDARIES[key][1])
-                if in_group:
-                    self.nehrp = key
-                    return self.nehrp
         else:
-            print("Cannot determine NEHRP site class - no Vs30 or NSPT measures!")
+            print("Cannot determine NEHRP site class - no Vs30!")
         return None
 
     def vs30_from_ec8(self):
@@ -655,18 +614,6 @@ class GroundMotionRecord(object):
         self.spectra_files = spectra_files
         self.datafile = datafile
 
-    def get_azimuth(self):
-        """
-        If the azimuth is missing, returns the epicentre to station azimuth
-        """
-        if self.distance.azimuth is None:
-            self.distance.azimuth = geodetic.azimuth(
-                self.event.longitude,
-                self.event.latitude,
-                self.site.longitude,
-                self.site.latitude)
-        return self.distance.azimuth
-
 
 class _FixedArea:
     # PlanarSurface.from_hypocenter takes an MSR and an aspect ratio.
@@ -739,6 +686,11 @@ class GroundMotionDatabase(ContextDB):
         values = []
         selection_string = "IMS/H/Spectra/Response/Acceleration/"
         for record in records:
+            if record.datafile is None:
+                raise ValueError(
+                    f"Record {record.id} has no file of intensity measures. The "
+                    f"ASA and ESM time series parsers do not compute these, so "
+                    f"their databases cannot be used to compute residuals.")
             with h5py.File(record.datafile, "r") as fle:
                 if imtx in self.scalar_imts:
                     values.append(self.get_scalar(fle, imtx, component))
@@ -838,10 +790,15 @@ class GroundMotionDatabase(ContextDB):
         else:
             z2pt5 = ctx.z2pt5[idx_site]
 
+        # The distances do not depend on vs30 so use any value if missing
+        vs30 = ctx.vs30[idx_site]
+        if np.isnan(vs30):
+            vs30 = 760.
+
         site = SiteCollection([
                     Site(
                         pnt,
-                        ctx.vs30[idx_site],
+                        vs30,
                         z1pt0,
                         z2pt5
                         )
@@ -870,6 +827,31 @@ class GroundMotionDatabase(ContextDB):
         self._update_sites_context(ctx, records)
         self._update_distances_context(ctx, records)
 
+    @staticmethod
+    def _get_nodal_plane(event, nodal_plane_index):
+        """
+        Returns a dict of the strike, dip and rake of an event.
+
+        :param nodal_plane_index:
+            1 or 2 for the first or second nodal plane, or 0 for the idealised
+            dip and rake of the mechanism type (with a strike of 0). The latter
+            is also used if the parser does not provide any nodal planes.
+        """
+        mechanism = event.mechanism
+        if nodal_plane_index not in (0, 1, 2):
+            raise ValueError(f"The nodal plane index must be 0, 1 or 2 "
+                             f"({nodal_plane_index} is given)")
+        if nodal_plane_index == 0 or mechanism.nodal_planes is None:
+            return {"strike": 0.0,
+                    "dip": mechanism.get_dip_from_mechanism_type(),
+                    "rake": mechanism.get_rake_from_mechanism_type()}
+        plane = getattr(mechanism.nodal_planes, f"nodal_plane_{nodal_plane_index}")
+        if plane is None:
+            raise ValueError(
+                f"Nodal plane {nodal_plane_index} is not available for {event.id}")
+
+        return plane
+
     def _update_rupture_context(self, ctx, records, nodal_plane_index=1):
         """
         Called by self.update_context
@@ -880,18 +862,8 @@ class GroundMotionDatabase(ContextDB):
         ctx.mag = record.event.magnitude.value
 
         # Assign nodal plane
-        if nodal_plane_index == 2:
-            ctx.strike = record.event.mechanism.nodal_planes.nodal_plane_2['strike']
-            ctx.dip = record.event.mechanism.nodal_planes.nodal_plane_2['dip']
-            ctx.rake = record.event.mechanism.nodal_planes.nodal_plane_2['rake']
-        elif nodal_plane_index == 1:
-            ctx.strike = record.event.mechanism.nodal_planes.nodal_plane_1['strike']
-            ctx.dip = record.event.mechanism.nodal_planes.nodal_plane_1['dip']
-            ctx.rake = record.event.mechanism.nodal_planes.nodal_plane_1['rake']
-        else:
-            ctx.strike = 0.0
-            ctx.dip = 90.0
-            ctx.rake = record.event.mechanism.get_rake_from_mechanism_type()
+        plane = self._get_nodal_plane(record.event, nodal_plane_index)
+        ctx.strike, ctx.dip, ctx.rake = plane["strike"], plane["dip"], plane["rake"]
 
         # Hypocentre info (needed for ztor fallback)
         ctx.hypo_loc = (0.5, 0.5)
@@ -900,9 +872,9 @@ class GroundMotionDatabase(ContextDB):
         ctx.hypo_lon = record.event.longitude
 
         # Resolve the dimensions once for both the GSIM and the surface.
-        rupture = record.event.rupture
+        rupture = record.event.rupture # None if not provided by the parser
         msr, aratio, _ = self._msr_aratio_trt(record.event.tectonic_region)
-        width, length = rupture.width, rupture.length
+        width, length = getattr(rupture, "width", None), getattr(rupture, "length", None)
         if width is None or not np.isfinite(width) or width <= 0:
             width = np.sqrt(msr.get_median_area(ctx.mag, ctx.rake) / aratio)
         if length is None or not np.isfinite(length) or length <= 0:
@@ -913,7 +885,7 @@ class GroundMotionDatabase(ContextDB):
         # vertically on the hypocentre, matching PlanarSurface.from_hypocenter.
         # Do NOT substitute the hypocentre depth directly — it biases ztor too
         # deep since hypo_depth >= ztor.
-        if rupture.ztor is not None:
+        if getattr(rupture, "ztor", None) is not None:
             ctx.ztor = rupture.ztor
         else:
             height = ctx.width * np.sin(np.radians(ctx.dip))
@@ -958,11 +930,16 @@ class GroundMotionDatabase(ContextDB):
             else:
                 z2pt5 = int(-999)
             ctx.z2pt5.append(z2pt5)
-            for attname in ("backarc", "region"):
+            # Use the defaults if missing so there is one value per record
+            # NOTE: 0 is the default region of the ESHM20 version of K20
+            for attname, default in (("backarc", False), ("region", 0)):
                 attval = getattr(record.site, attname, None)
-                if attval is not None:
-                    getattr(ctx, attname).append(attval)
-        
+                getattr(ctx, attname).append(
+                    default if attval is None else attval)
+            # Slope is stored in degrees but the GMMs use m/m
+            slope = record.site.slope
+            ctx.slope.append(None if slope is None else np.tan(np.radians(slope)))
+
         for attname in self.sites_context_attrs:
             attval = getattr(ctx, attname)
             # Remove attribute if its value is empty-like
@@ -974,6 +951,9 @@ class GroundMotionDatabase(ContextDB):
             else:
                 # dtype=float safely converts Nones to nans
                 setattr(ctx, attname, np.asarray(attval, dtype=float))
+
+        # Names used by the GMMs which require the site coordinates
+        ctx.lon, ctx.lat = ctx.lons, ctx.lats
 
     def _update_distances_context(self, ctx, records):
         """
@@ -1031,7 +1011,11 @@ class GroundMotionDatabase(ContextDB):
                 ctx.ry0.append(rec.distance.ry0)
             else:
                 ctx.ry0.append(getattr(site_ctx, 'ry0')[0])
-            
+
+            # Always take azimuth from regular ctx because the GMMs need it
+            # with respect to the strike, and not north as in the record
+            ctx.azimuth.append(getattr(site_ctx, 'azimuth')[0])
+
             # Cannot compute rvolc from regular ctx
             if rec.distance.rvolc is None:
                 # The regular ctx currently returns rvolc = 0
@@ -1073,12 +1057,6 @@ class GroundMotionDatabase(ContextDB):
             else:
                 raise ValueError("Scalar IM %s not in record database" % i_m)
 
-    def number_records(self):
-        """
-        Returns number of records
-        """
-        return len(self.records)
-
     def __len__(self):
         """
         Returns the number of records
@@ -1101,15 +1079,6 @@ class GroundMotionDatabase(ContextDB):
             if not record.event.id in event_list:
                 event_list.append(record.event.id)
         return np.array(event_list)
-
-    def _get_site_id(self, str_id):
-        """
-        Get site id 
-        """
-        if str_id not in self.site_ids:
-            self.site_ids.append(str_id)
-        _id = np.argwhere(str_id == np.array(self.site_ids))[0]
-        return _id[0]
 
     def rank_sites_by_record_count(self, threshold=0):
         """

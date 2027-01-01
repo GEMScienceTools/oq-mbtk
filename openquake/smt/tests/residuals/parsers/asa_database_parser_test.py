@@ -3,7 +3,6 @@ import unittest
 import numpy as np
 
 from openquake.smt.residuals.parsers.asa_database_parser import ASADatabaseParser, ASATimeSeriesParser
-from openquake.hazardlib import valid
 
 
 BASE = os.path.join(os.path.dirname(__file__), "data")
@@ -24,60 +23,36 @@ class ASADatabaseParserTest(unittest.TestCase):
         cls.database = instance.parse() # Parse the metadata of each record
         del instance
 
-    def test_nrecords(self):
+    def test_metadata(self):
         self.assertEqual(len(self.database.records), EXP_NRECS)
+        events = [rec.event for rec in self.database.records]
+        sites = [rec.site for rec in self.database.records]
+        for objs, attr, expected in [
+            (events, "id", ['1989-03-10_05:19:51', '2010-04-04_22:40:40']),
+            (events, "longitude", [-101.089, -115.33]),
+            (events, "latitude", [17.446, 32.32]),
+            (sites, "longitude", [-99.85157, -116.301]),
+            (sites, "latitude", [16.84851, 32.02]),
+            (sites, "instrument_type", ['DCA-333', 'GMS-18']),
+            (sites, "morphology", ['ARENA - LIMO - ARCILLA  ',
+                                   'Rocas graniticas no diferenciadas'])
+        ]:
+            self.assertEqual([getattr(obj, attr) for obj in objs], expected)
+        self.assertEqual([event.magnitude.value for event in events], [4.8, 7.2])
 
-    def test_pref_mags(self):
-        parsed_mags = []
-        for i in self.database.records:
-            parsed_mags.append(i.event.magnitude.value)
-        self.assertEqual(parsed_mags, [4.8, 7.2])
+    def test_contexts(self):
+        # There is no mechanism or Vs30 in the files
+        contexts = self.database.get_contexts()
+        self.assertEqual(len(contexts), EXP_NRECS)
+        for context, rec in zip(contexts, self.database.records):
+            ctx = context["Ctx"]
+            self.assertEqual((ctx.strike, ctx.dip, ctx.rake), (0., 90., 0.))
+            self.assertEqual(ctx.repi[0], rec.distance.repi)
+            self.assertTrue(0 < ctx.rjb[0] <= ctx.rrup[0])
+            self.assertTrue(np.isnan(ctx.vs30[0]))
+        with self.assertRaisesRegex(ValueError, "no file of intensity measures"):
+            self.database.get_contexts(imts=["PGA"])
 
-    def test_event_coords(self):
-        parsed_lons = []
-        for i in self.database.records:
-            parsed_lons.append(str(i.event.longitude))
-        parsed_lats = []
-        for i in self.database.records:
-            parsed_lats.append(str(i.event.latitude))
-        self.assertEqual(valid.longitudes(','.join(parsed_lons)),
-                         [-101.089, -115.33])
-        self.assertEqual(valid.latitudes(','.join(parsed_lats)),
-                         [17.446, 32.32])
-
-    def test_site_coords(self):
-        parsed_lons = []
-        for i in self.database.records:
-            parsed_lons.append(str(i.site.longitude))
-        parsed_lats = []
-        for i in self.database.records:
-            parsed_lats.append(str(i.site.latitude))
-        self.assertEqual(valid.longitudes(','.join(parsed_lons)),
-                         [-99.85157, -116.301])
-        self.assertEqual(valid.latitudes(','.join(parsed_lats)),
-                         [16.84851, 32.02])
-
-    def test_event_id(self):
-        parsed_evt_ids = []
-        for i in self.database.records:
-            parsed_evt_ids.append(i.event.id)
-        self.assertEqual(parsed_evt_ids,
-                         ['1989-03-10_05:19:51', '2010-04-04_22:40:40'])
-
-    def test_instrument(self):
-        parsed_instrument_types = []
-        for i in self.database.records:
-            parsed_instrument_types.append(i.site.instrument_type)
-        self.assertEqual(parsed_instrument_types, ['DCA-333', 'GMS-18'])
-
-    def test_morphology(self):
-        parsed_morphology = []
-        for i in self.database.records:
-            parsed_morphology.append(i.site.morphology)
-        self.assertEqual(
-            parsed_morphology, ['ARENA - LIMO - ARCILLA  ',
-                                'Rocas graniticas no diferenciadas'])
-        
     def test_time_series_units(self):
         # The PGA must have the same units as the acceleration
         files = self.database.records[0].time_series_files

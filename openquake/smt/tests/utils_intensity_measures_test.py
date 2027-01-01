@@ -34,7 +34,6 @@ from openquake.smt.utils import convert_accel_units
 
 
 BASE = os.path.dirname(__file__)
-TMP = os.path.join(tempfile.mkdtemp(), "tmp.png")
 
 
 class BaseIMSTestCase(unittest.TestCase):
@@ -69,11 +68,17 @@ class BaseIMSTestCase(unittest.TestCase):
 
     def setUp(self):
         """
-        Connect to hdf5 data store.
+        Connect to hdf5 data store and get the input record.
         """
         self.fle = h5py.File(os.path.join(
             BASE, "utils_intensity_measures_test_data.hdf5"), "r")
         self.periods = self.fle["INPUTS/periods"][:]
+        x_data = self.fle["INPUTS/RECORD1/XRECORD"]
+        y_data = self.fle["INPUTS/RECORD1/YRECORD"]
+        self.x_record, self.x_timestep = x_data[:], x_data.attrs["timestep"]
+        self.y_record, self.y_timestep = y_data[:], y_data.attrs["timestep"]
+        self.record_pair = (
+            self.x_record, self.x_timestep, self.y_record, self.y_timestep)
 
     def tearDown(self):
         """
@@ -88,10 +93,8 @@ class ResponseSpectrumTestCase(BaseIMSTestCase):
     """
     def test_response_spectrum(self):
         # Tests the Nigam & Jennings Response Spectrum
-        x_record = self.fle["INPUTS/RECORD1/XRECORD"][:]
-        x_time_step = self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"]
-        nigam_jennings = rsp.NigamJennings(x_record, x_time_step, self.periods,
-                                           damping=0.05, units="cm/s/s")
+        nigam_jennings = rsp.NigamJennings(
+            self.x_record, self.x_timestep, self.periods, damping=0.05, units="cm/s/s")
         sax, timeseries, acc, vel, dis = nigam_jennings()
         self._compare_sa_sets(sax, "TEST1/X/spectra")
         for key in ["Acceleration", "Velocity", "Displacement"]:
@@ -103,39 +106,19 @@ class ResponseSpectrumTestCase(BaseIMSTestCase):
                     self.fle["TEST1/X/timeseries/{:s}".format(key)][:],
                     1.0))
 
-    def test_get_response_spectrum_pair(self):
+    def test_response_spectrum_pair(self):
         # Tests the call to the response spectrum via ims
         sax, say = ims.get_response_spectrum_pair(
-            self.fle["INPUTS/RECORD1/XRECORD"][:],
-            self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"],
-            self.fle["INPUTS/RECORD1/YRECORD"][:],
-            self.fle["INPUTS/RECORD1/YRECORD"].attrs["timestep"],
-            self.periods, damping=0.05, units="cm/s/s",
+            *self.record_pair, self.periods, damping=0.05, units="cm/s/s",
             method="Nigam-Jennings")
         self._compare_sa_sets(sax, "TEST1/X/spectra")
         self._compare_sa_sets(say, "TEST1/Y/spectra")
 
-    def test_get_geometric_mean_spectrum(self):
         # Tests the geometric mean spectrum
-        sax, say = ims.get_response_spectrum_pair(
-            self.fle["INPUTS/RECORD1/XRECORD"][:],
-            self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"],
-            self.fle["INPUTS/RECORD1/YRECORD"][:],
-            self.fle["INPUTS/RECORD1/YRECORD"].attrs["timestep"],
-            self.periods, damping=0.05, units="cm/s/s",
-            method="Nigam-Jennings")
         sa_gm = ims.geometric_mean_spectrum(sax, say)
         self._compare_sa_sets(sa_gm, "TEST1/GM/spectra")
 
-    def test_envelope_spectrum(self):
         # Tests the envelope spectrum
-        sax, say = ims.get_response_spectrum_pair(
-            self.fle["INPUTS/RECORD1/XRECORD"][:],
-            self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"],
-            self.fle["INPUTS/RECORD1/YRECORD"][:],
-            self.fle["INPUTS/RECORD1/YRECORD"].attrs["timestep"],
-            self.periods, damping=0.05, units="cm/s/s",
-            method="Nigam-Jennings")
         sa_env = ims.envelope_spectrum(sax, say)
         self._compare_sa_sets(sa_env, "TEST1/ENV/spectra")
         self.assertEqual(sa_env["PGA"], max(sax["PGA"], say["PGA"]))
@@ -171,24 +154,25 @@ class ResponseSpectrumTestCase(BaseIMSTestCase):
     def test_gmrotd50(self):
         # Tests the function to get GMRotD50
         gmrotd50 = ims.gmrotdpp(
-            self.fle["INPUTS/RECORD1/XRECORD"][:],
-            self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"],
-            self.fle["INPUTS/RECORD1/YRECORD"][:],
-            self.fle["INPUTS/RECORD1/YRECORD"].attrs["timestep"],
-            self.periods, percentile=50.0, damping=0.05, units="cm/s/s",
+            *self.record_pair, self.periods, percentile=50.0, damping=0.05, units="cm/s/s",
             method="Nigam-Jennings")
         self._compare_sa_sets(gmrotd50, "TEST1/GMRotD50/spectra")
 
     def test_gmroti50(self):
         # Tests the function to get GMRotI50
         gmroti50 = ims.gmrotipp(
-            self.fle["INPUTS/RECORD1/XRECORD"][:],
-            self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"],
-            self.fle["INPUTS/RECORD1/YRECORD"][:],
-            self.fle["INPUTS/RECORD1/YRECORD"].attrs["timestep"],
-            self.periods, percentile=50.0, damping=0.05, units="cm/s/s",
+            *self.record_pair, self.periods, percentile=50.0, damping=0.05, units="cm/s/s",
             method="Nigam-Jennings")
         self._compare_sa_sets(gmroti50, "TEST1/GMRotI50/spectra")
+
+    def test_rotipp(self):
+        # Tests RotI50 and that the corresponding RotD50 is also given
+        args = (*self.record_pair, self.periods[::20], 50.0)
+        roti50 = ims.rotipp(*args)
+        rotd50 = ims.rotdpp(*args)[0]
+        key = "Pseudo-Acceleration"
+        np.testing.assert_allclose(roti50["RotD50"][key], rotd50[key])
+        np.testing.assert_allclose(roti50[key], rotd50[key], rtol=0.3)
 
 
 class ScalarIntensityMeasureTestCase(BaseIMSTestCase):
@@ -198,34 +182,28 @@ class ScalarIntensityMeasureTestCase(BaseIMSTestCase):
     def test_get_peak_measures(self):
         # Tests the PGA, PGV, PGD functions
         pga_x, pgv_x, pgd_x, _, _ = ims.get_peak_measures(
-            self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"],
-            self.fle["INPUTS/RECORD1/XRECORD"][:],
-            True,
-            True)
+            self.x_timestep, self.x_record, True, True)
         self.assertAlmostEqual(pga_x, 523.6900024, 3)
         self.assertAlmostEqual(pgv_x, 46.7632261, 3)
         self.assertAlmostEqual(pgd_x, 13.6729804, 3)
 
     def test_get_durations(self):
         # Tests the bracketed, uniform and significant duration
-        x_record = self.fle["INPUTS/RECORD1/XRECORD"][:]
-        x_timestep = self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"]
         self.assertAlmostEqual(
-            ims.get_bracketed_duration(x_record, x_timestep, 5.0),
+            ims.get_bracketed_duration(self.x_record, self.x_timestep, 5.0),
             19.7360000, 3)
 
         self.assertAlmostEqual(
-            ims.get_uniform_duration(x_record, x_timestep, 5.0),
+            ims.get_uniform_duration(self.x_record, self.x_timestep, 5.0),
             14.6820000, 3)
 
         self.assertAlmostEqual(
-            ims.get_significant_duration(x_record, x_timestep, 0.05, 0.95),
+            ims.get_significant_duration(self.x_record, self.x_timestep, 0.05, 0.95),
             4.0320000, 3)
 
     def test_arias_cav_arms(self):
         # Tests the functions for Ia, CAV, CAV5 and Arms
-        x_record = self.fle["INPUTS/RECORD1/XRECORD"][:]
-        x_timestep = self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"]
+        x_record, x_timestep = self.x_record, self.x_timestep
         # Arias intensity
         self.assertAlmostEqual(
             ims.get_arias_intensity(x_record, x_timestep),
@@ -247,13 +225,14 @@ class ScalarIntensityMeasureTestCase(BaseIMSTestCase):
             ims.get_arms(x_record, x_timestep),
             56.8495087, 3)
         # Husid plot execution
-        ims.plot_husid(x_record, x_timestep, TMP, 0.05, 0.95)
+        with tempfile.TemporaryDirectory() as tmp:
+            ims.plot_husid(
+                x_record, x_timestep, os.path.join(tmp, "husid.png"), 0.05, 0.95)
 
     def test_spectrum_intensities(self):
         # Tests Housner Intensity and Acceleration Spectrum Intensity
-        x_record = self.fle["INPUTS/RECORD1/XRECORD"][:]
-        x_timestep = self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"]
-        sax = ims.get_response_spectrum(x_record, x_timestep, self.periods)[0]
+        sax = ims.get_response_spectrum(
+            self.x_record, self.x_timestep, self.periods)[0]
         housner = ims.get_response_spectrum_intensity(sax)
         # Replace self.assertAlmostEqual(housner, 121.3103787, places=3)
         # which fails (and it shouldn't, probably due to rounding) for
@@ -268,18 +247,11 @@ class FourierSpectrumBuildSmooth(BaseIMSTestCase):
     """
     Test creation and smoothing of FAS.
     """
-    def test_create_fas(self):
-        x_record = self.fle["INPUTS/RECORD1/XRECORD"][:]
-        x_timestep = self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"]
-        ftime, fas = ims.get_fourier_spectrum(x_record, x_timestep)
+    def test_fas_and_konno_ohmachi_smoothing(self):
+        # Builds the FAS
+        freq, fas = ims.get_fourier_spectrum(self.x_record, self.x_timestep)
         np.testing.assert_array_almost_equal(
             fas, self.fle["TEST2/FAS_UNSMOOTHED"][:], 5)
-
-    def test_konno_ohmachi_smoothing(self):
-        # Builds the FAS
-        x_record = self.fle["INPUTS/RECORD1/XRECORD"][:]
-        x_timestep = self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"]
-        freq, fas = ims.get_fourier_spectrum(x_record, x_timestep)
         # Smoother inputs
         smoother_config = {"bandwidth": 30., "count": 1, "normalize": True}
         # Smooth the FAS
@@ -298,9 +270,10 @@ class FourierSpectrumBuildSmooth(BaseIMSTestCase):
                                           enforce_no_matrix=no_matrix), 1.0)
 
     def test_plot_fourier(self):
-        x_record = self.fle["INPUTS/RECORD1/XRECORD"][:]
-        x_timestep = self.fle["INPUTS/RECORD1/XRECORD"].attrs["timestep"]
-        ims.plot_fourier_spectrum(x_record, x_timestep, TMP)
+        with tempfile.TemporaryDirectory() as tmp:
+            ims.plot_fourier_spectrum(
+                self.x_record, self.x_timestep, os.path.join(tmp, "fas.png"))
+
 
 class UtilsTestCase(unittest.TestCase):
     """
@@ -348,31 +321,18 @@ class UtilsTestCase(unittest.TestCase):
             with self.assertRaises(ValueError):  # invalid units 'a'
                 func(acc, 'a')
 
-    def tst_scalar_xy(self):
-        argslist = [(np.nan, np.nan),
-                    (1, 2),
-                    (3.5, -4.706),
-                    (np.array([np.nan, 1, 3.5]),
-                     np.array([np.nan, 2, -4.706]))]
-    
+    def test_scalar_xy(self):
+        """
+        Test the combination of two components for scalars and arrays.
+        """
+        x, y = np.array([np.nan, 1, 3.5]), np.array([np.nan, 2, 4.706])
         expected = {
-            'Geometric': [np.nan, np.sqrt(1 * 2), np.sqrt(3.5 * -4.706),
-                          [np.nan, np.sqrt(1 * 2), np.sqrt(3.5 * -4.706)]],
-            'Arithmetic': [np.nan, (1+2.)/2., (3.5 - 4.706)/2,
-                           [np.nan, (1+2.)/2., (3.5 - 4.706)/2]],
-            'Larger': [np.nan, 2, 3.5, [np.nan, 2, 3.5]],
-            'Vectorial': [np.nan, np.sqrt(5.), np.sqrt(3.5**2 + 4.706**2),
-                          [np.nan, np.sqrt(5.), np.sqrt(3.5**2 + 4.706**2)]]
-        }
-
-        for i, args in enumerate(argslist):
-            for type_, exp in expected.items():
-                res = ims.SCALAR_XY[type_](*args)
-                equals = np.allclose(res, exp[i], rtol=1e-7, atol=0,
-                                     equal_nan=True)
-                if hasattr(equals, 'all'):
-                    equals = equals.all()
-                try:
-                    self.assertTrue(equals)
-                except AssertionError:
-                    asd = 9
+            'Geometric': [np.nan, np.sqrt(2), np.sqrt(3.5 * 4.706)],
+            'Arithmetic': [np.nan, 1.5, (3.5 + 4.706) / 2],
+            'Larger': [np.nan, 2, 4.706],
+            'Vectorial': [np.nan, np.sqrt(5), np.sqrt(3.5 ** 2 + 4.706 ** 2)]}
+        self.assertEqual(set(ims.SCALAR_XY), set(expected))
+        for type_, exp in expected.items():
+            self.assertNEqual(ims.SCALAR_XY[type_](x, y), exp)
+            for idx, value in enumerate(exp):
+                self.assertNEqual(ims.SCALAR_XY[type_](x[idx], y[idx]), value)

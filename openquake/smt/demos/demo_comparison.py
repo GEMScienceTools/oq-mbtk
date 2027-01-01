@@ -14,7 +14,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 
-BASE = os.path.abspath('')
+BASE = os.path.dirname(os.path.abspath(__file__))
 
 # Inputs
 INPUT = os.path.join(BASE, 'demo_input_files', 'demo_comparison.toml')
@@ -61,11 +61,11 @@ def main(input_toml=INPUT, out_dir=OUT):
     att_curves, spectra = run_comparison(input_toml, out_dir)
 
     # Reformat the att_curves dictionary into a csv
-    ac_df = reformat_att_curves(
+    reformat_att_curves(
         att_curves, os.path.join(out_dir, 'attenuation_curves.csv'))
 
     # Reformat the spectra dictionary into a csv too
-    rs_df = reformat_spectra(
+    reformat_spectra(
         spectra, os.path.join(out_dir, 'spectra.csv'))
 
     # Print that the analysis has finished

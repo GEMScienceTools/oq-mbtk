@@ -71,7 +71,6 @@ HEADERS = ["event_id",
            "z1pt0 (m)",
            "z2pt5 (km)",
            "epi_dist",
-           "epi_az",
            "JB_dist",
            "rup_dist",
            "Rx_dist",
@@ -81,6 +80,7 @@ HEADERS = ["event_id",
            "U_lp",
            "V_lp",
            "W_lp",
+           "lowest_usable_freq",
            "mainshock_aftershock_flag_from_db",
            "CJB_dist"]
 
@@ -156,7 +156,9 @@ def _parse_ngawest2(ngawest2, ngawest2_vert, Initial_ngawest2_size):
             ngawest2.loc[idx, 'fm_type'] = 'TF'
         
         # Vs30 meas flag (Appendix C, pp. 116 of NGAWest2 report)
-        ngawest2.loc[idx, 'vs30_meas'] = 'measured' if rec['Measured/Inferred Class'] == 0 else 'inferred'
+        # NOTE: The class is text because some of the inferred classes are e.g. "2a_4b"
+        is_measured = str(rec['Measured/Inferred Class']).strip() in ('0', '0.0')
+        ngawest2.loc[idx, 'vs30_meas'] = 'measured' if is_measured else 'inferred'
 
         # Station id
         delimited_station_id = str(rec['Station Name'])
@@ -197,7 +199,6 @@ def _parse_ngawest2(ngawest2, ngawest2_vert, Initial_ngawest2_size):
     "z2pt5 (km)":ngawest2["Northern CA/Southern CA - H11 Z2.5 (m)"]/1000, # Provided in metres
  
     "epi_dist":ngawest2['EpiD (km)'],
-    'epi_az':ngawest2['Source to Site Azimuth (deg)'],
     "JB_dist":ngawest2['Joyner-Boore Dist. (km)'],
     "rup_dist":ngawest2['ClstD (km)'],
     "Rx_dist":ngawest2['Rx'],
@@ -211,6 +212,7 @@ def _parse_ngawest2(ngawest2, ngawest2_vert, Initial_ngawest2_size):
     "U_hp":ngawest2['HP-H1 (Hz)'],
     "V_hp":ngawest2['HP-H2 (Hz)'],
     "W_hp":ngawest2_vert['HP-V (Hz)'],
+    "lowest_usable_freq":ngawest2['Lowest Usable Freq - Ave. Component (Hz)'],
     "U_lp":ngawest2['LP-H1 (Hz)'],
     "V_lp":ngawest2['LP-H2 (Hz)'],
     "W_lp":ngawest2_vert['LP-V (Hz)'],
@@ -411,41 +413,23 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
                 if hdr not in headers:
                     raise ValueError("Required header %s is missing in file" % hdr)
             self.database = GroundMotionDatabase(self.id, self.name)
-            counter = 0
-            for row in reader:
-                # Build the metadata
-                record = self._parse_record(row)
-                if record:
-                    # Parse the strong motion
-                    record = self._parse_ground_motion(
-                        os.path.join(location, "records"), row, record, headers)
-                    self.database.records.append(record)
-                else:
-                    print("Record with sequence number %s is null/invalid"
-                          % "{:s}-{:s}".format(
-                              row["event_id"], row["station_code"]))
-                if (counter % 100) == 0:
-                    print("Processed record %s - %s" % (str(counter), record.id))
-
-                counter += 1
+            records = os.path.join(location, "records")
+            self.parse_rows(reader, lambda row, record: self._parse_ground_motion(
+                records, row, record, headers))
 
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, ngaw2_horz,  ngaw2_vert):
         """
         Quick and dirty full database builder!
         """
-        # Import ngawest2 format strong-motion flatfiles
-        ngawest2 = pd.read_csv(ngaw2_horz)
-        ngawest2_vert = pd.read_csv(ngaw2_vert)
+        # Import ngawest2 format strong-motion flatfiles (low_memory=False prevents
+        # the event names being read as a mix of integers and strings)
+        ngawest2 = pd.read_csv(ngaw2_horz, low_memory=False)
+        ngawest2_vert = pd.read_csv(ngaw2_vert, low_memory=False)
 
         # Check RotD50 and vert records match
         assert all(ngawest2['Record Sequence Number'] == ngawest2_vert['Record Sequence Number'])
         initial_ngaw2_size = len(ngawest2)
-
-        # Remove the potential duplicate records
-        for df in [ngawest2, ngawest2_vert]:
-            df.drop_duplicates(subset=['Earthquake Name', 'Station Name'], keep='last', inplace=True)
-            df.reset_index(drop=True, inplace=True)
 
         # List of columns to drop rows where value == -999
         drop_cols = ['Hypocenter Latitude (deg)',
@@ -470,6 +454,13 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         ngawest2 = ngawest2.drop(idx_rake).reset_index(drop=True)
         ngawest2_vert = ngawest2_vert.drop(idx_rake).reset_index(drop=True)
 
+        # Remove the potential duplicate records (after the above so that a valid
+        # record is not replaced by one with missing values)
+        idx_dup = ngawest2.index[ngawest2.duplicated(
+            subset=['Earthquake Name', 'Station Name'], keep='last')]
+        ngawest2 = ngawest2.drop(idx_dup).reset_index(drop=True)
+        ngawest2_vert = ngawest2_vert.drop(idx_dup).reset_index(drop=True)
+
         # Replace -999 with None for certain columns
         none_cols = ['Depth to Top Of Fault Rupture Model',
                      'Joyner-Boore Dist. (km)',
@@ -484,7 +475,8 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
                      'HP-H1 (Hz)',
                      'HP-H2 (Hz)',
                      'LP-H1 (Hz)',
-                     'LP-H2 (Hz)']
+                     'LP-H2 (Hz)',
+                     'Lowest Usable Freq - Ave. Component (Hz)']
         for col in none_cols:
             ngawest2.loc[ngawest2[col] == -999, col] = None
         for col in ['HP-V (Hz)', 'LP-V (Hz)']:
@@ -539,11 +531,15 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         
         # Parse waveform data
         xcomp, ycomp, vert = self._parse_waveform_data(metadata, wfid)
+
+        # Longest usable period
+        min_freq = utils.vfloat(metadata["lowest_usable_freq"], "lowest_usable_freq")
         return GroundMotionRecord(wfid,
                                   [None, None, None], # No time-history files
                                   event, distances, site,
                                   xcomp, ycomp,
-                                  vertical=vert)
+                                  vertical=vert,
+                                  longest_period=1. / min_freq if min_freq else None)
 
     def _parse_event_data(self, metadata):
         """
@@ -663,10 +659,10 @@ class NGAWest2FlatfileParser(SMDatabaseReader):
         r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
         if pd.isnull(r_x):
             r_x = None
-        distances = RecordDistance(repi, rhypo, rjb, rrup, r_x)
-        distances.azimuth = utils.positive_float(metadata["epi_az"], "epi_az")
 
-        return distances
+        # NOTE: The azimuth in the flatfile is relative to the fault strike, so
+        # it is not the epicentre to station azimuth of RecordDistance
+        return RecordDistance(repi, rhypo, rjb, rrup, r_x)
 
     def _parse_site_data(self, metadata):
         """

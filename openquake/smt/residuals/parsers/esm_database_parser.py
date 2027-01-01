@@ -20,6 +20,7 @@
 Parser set for the European Strong Motion database format.
 """
 import os
+import re
 import numpy as np
 from datetime import datetime
 from linecache import getline
@@ -37,7 +38,8 @@ from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  RecordDistance)
 from openquake.smt.residuals.parsers.base_database_parser import (SMDatabaseReader,
                                                                   SMTimeSeriesReader,
-                                                                  SMSpectraReader)
+                                                                  SMSpectraReader,
+                                                                  get_longest_usable_period)
 
 
 FILE_INFO_KEY = [
@@ -150,7 +152,10 @@ class ESMDatabaseParser(SMDatabaseReader):
             code2 = ".".join(
                 [file_info[key] for key in ["DM", "Date", "Time", "Processing", "Waveform"]])
             
-            for x_term in ["HNE", "HN2", "HLE", "HL2", "HGE", "HG2"]:
+            # Only use the files of this instrument (e.g. HN or HG) because there
+            # can be several instruments at the same station
+            instrument = file_info["Channel"][:2]
+            for x_term in [instrument + "E", instrument + "2"]:
                 if file_dict["Time-Series"]["X"]:
                     continue
             
@@ -253,15 +258,20 @@ class ESMDatabaseParser(SMDatabaseReader):
         file_str = file_dict["Time-Series"]["X"]
         file_info = _get_filename_info(file_str)
         
-        # Waveform ID - in this case we use the file info string
-        wfid = "_".join([file_info[key] for key in [
-            "Net", "Station", "Location", "Date", "Time"]])
+        # Waveform ID - in this case we use the file info string (with the
+        # instrument code, as there can be several at the same station)
+        wfid = "_".join([file_info["Net"],
+                         file_info["Station"],
+                         file_info["Location"],
+                         file_info["Channel"][:2],
+                         file_info["Date"],
+                         file_info["Time"]])
         
         # Get event information
         event = self._parse_event(metadata["X"], file_str)
         
         # Get Distance information
-        distance = self._parse_distance_data(metadata["X"], file_str, event)
+        distance = self._parse_distance_data(metadata["X"], event)
         
         # Get site data
         site = self._parse_site_data(metadata["X"])
@@ -281,6 +291,7 @@ class ESMDatabaseParser(SMDatabaseReader):
             ycomp,
             vertical=zcomp,
             ims=None,
+            longest_period=get_longest_usable_period(xcomp, ycomp),
             spectra_files=[file_dict["SA"]["X"],
                            file_dict["SA"]["Y"],
                            file_dict["SA"]["Z"]]
@@ -350,7 +361,7 @@ class ESMDatabaseParser(SMDatabaseReader):
         
         return eqk
 
-    def _parse_distance_data(self, metadata, file_str, eqk):
+    def _parse_distance_data(self, metadata, eqk):
         """
         Parses the event metadata to return an instance of the :class:
         openquake.smt.sm_database.RecordDistance
@@ -399,7 +410,8 @@ class ESMDatabaseParser(SMDatabaseReader):
         
         # Only an estimate of site class is provided
         elif metadata["SITE_CLASSIFICATION_EC8"]:
-            site.ec8 = metadata["SITE_CLASSIFICATION_EC8"].rstrip("*")
+            # Class can have a suffix e.g. "B*" or "B (inferred from topography)"
+            site.ec8 = re.split(r"[*\s(]", metadata["SITE_CLASSIFICATION_EC8"])[0]
             site.vs30=site.vs30_from_ec8()
             site.vs30_measured = False
         else:
@@ -495,7 +507,7 @@ class ESMTimeSeriesParser(SMTimeSeriesReader):
         
         # Get acceleration data
         accel = np.genfromtxt(ifile, skip_header=64)
-        if "DIS" in ifile:
+        if os.path.basename(ifile).endswith("DIS.ASC"):
             pga = None
             pgd = np.fabs(get_float(metadata["PGD_" + metadata["UNITS"].upper()]))
         else:

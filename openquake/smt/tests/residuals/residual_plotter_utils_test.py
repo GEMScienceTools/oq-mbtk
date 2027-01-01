@@ -21,10 +21,9 @@ calculating the data used for plotting (see `residual_plotter`).
 """
 import os
 import shutil
+import tempfile
 import unittest
-import pickle
 import numpy as np
-from scipy.stats import linregress
 
 from openquake.smt.residuals.parsers.esm_url_flatfile_parser import ESMFlatfileParserURL
 import openquake.smt.residuals.gmpe_residuals as res
@@ -35,8 +34,7 @@ from openquake.smt.residuals.residual_plotter_utils import (
                                                     residuals_with_magnitude,
                                                     residuals_with_vs30,
                                                     residuals_with_distance,
-                                                    get_binning_params,
-                                                    _nanlinregress)
+                                                    get_binning_params)
 
 
 BASE = os.path.join(os.path.dirname(__file__), "data")
@@ -51,52 +49,49 @@ class ResidualsTestCase(unittest.TestCase):
         """
         Setup constructs the database from the ESM test data.
         """
-        ifile = os.path.join(BASE, "residual_tests_data.csv")
-        cls.out_location = os.path.join(BASE, "residual_tests")
-        if os.path.exists(cls.out_location):
-            shutil.rmtree(cls.out_location)
-        parser = ESMFlatfileParserURL.autobuild(
-            "000", "ESM ALL", cls.out_location, ifile)
-        del parser
-        cls.database_file = os.path.join(cls.out_location,
-                                         "metadatafile.pkl")
-        cls.database = None
-        with open(cls.database_file, "rb") as f:
-            cls.database = pickle.load(f)
+        cls.tmp = tempfile.mkdtemp()
+        database = ESMFlatfileParserURL.autobuild(
+            "000", "ESM ALL", os.path.join(cls.tmp, "db"),
+            os.path.join(BASE, "residual_tests_data.csv")).database
         cls.gsims = ["AkkarEtAlRjb2014",  "ChiouYoungs2014"]
         cls.imts = ["PGA", "SA(1.0)"]
+        cls.residuals = res.Residuals(cls.gsims, cls.imts)
+        cls.residuals.compute_residuals(database, component="Geometric")
 
-    def _plot_data_check(self, plot_data,
-                         expected_xlabel, expected_ylabel,
-                         additional_keys=None):
-        allkeys = ['x', 'y', 'xlabel', 'ylabel'] + \
-            ([] if not additional_keys else list(additional_keys))
+    def _plot_data_check(self, plot_data, res_types, expected_xlabel, expected_ylabel):
+        self.assertEqual(list(plot_data), res_types)
+        for res_data in plot_data.values():
+            self.assertEqual(len(res_data['x']), len(res_data['y']))
+            self.assertEqual(res_data['xlabel'], expected_xlabel)
+            self.assertEqual(res_data['ylabel'], expected_ylabel)
 
-        for res_type in plot_data:
-            res_data = plot_data[res_type]
-            # assert we have the specified keys:
-            self.assertTrue(len(res_data['x']) == len(res_data['y']))
-            self.assertTrue(res_data['xlabel'] == expected_xlabel)
-            self.assertTrue(res_data['ylabel'] == expected_ylabel)
-
-    def _hist_data_check(self, residuals, gsim, imt, plot_data, bin_width):
-        for res_type, res_data in plot_data.items():
-            pts = residuals.residuals[gsim][imt][res_type]
-            # FIXME: test below should be improved, it does not prevent
-            # "false negatives":
-            self.assertTrue(len(res_data['x']) != len(pts))
-
-    def _scatter_data_check(self, residuals, gsim, imt, plot_data):
-        for res_type, res_data in plot_data.items():
-            assert len(residuals.residuals[gsim][imt][res_type]) == len(res_data['x'])
-
-    def _binned_means_check(self, plot_data):
+    def _hist_data_check(self, gsim, imt, plot_data, bin_width):
         """
-        Check that the binned means are for the distance type of the x-axis.
+        Check the bins have the given width and include all of the residuals,
+        and that the area of the histogram is one.
+        """
+        for res_type, res_data in plot_data.items():
+            pts = self.residuals.residuals[gsim][imt][res_type]
+            np.testing.assert_allclose(np.diff(res_data['x']), bin_width)
+            self.assertLessEqual(res_data['x'][0], pts.min())
+            self.assertGreaterEqual(res_data['x'][-1] + bin_width, pts.max())
+            self.assertAlmostEqual(res_data['y'].sum() * bin_width, 1)
+            self.assertAlmostEqual(res_data['mean'], pts.mean())
+            self.assertAlmostEqual(res_data['stddev'], pts.std())
+
+    def _scatter_data_check(self, gsim, imt, plot_data):
+        for res_type, res_data in plot_data.items():
+            np.testing.assert_array_equal(
+                res_data['y'], self.residuals.residuals[gsim][imt][res_type])
+
+    def _binned_means_check(self, plot_data, var="distance"):
+        """
+        Check that the binned means are those of the points which are plotted
+        (i.e. for the same variable, and one inter-event residual per event).
         """
         for res_data in plot_data.values():
             x, y = res_data['x'], np.asarray(res_data['y'])
-            bounds, midpoints = get_binning_params("distance", x)
+            bounds, midpoints = get_binning_params(var, x)
             expected = []
             for idx, (lower, upper) in bounds.items():
                 in_bin = (x >= lower) & (
@@ -108,115 +103,73 @@ class ResidualsTestCase(unittest.TestCase):
 
     def test_residual_density_distribution(self):
         """
-        Tests basic execution of residual plot data - does not
-        test correctness of values.
+        Tests the histograms of the residuals for different bin widths.
         """
-        residuals = res.Residuals(self.gsims, self.imts)
-        residuals.compute_residuals(self.database, component="Geometric")
-        additional_keys = ['mean', 'stddev']
-        bin_w1, bin_w2 = 0.1, 0.2
-        
         for gsim in self.gsims:
             for imt in self.imts:
-                data1 = _get_residuals_density_distribution(
-                    residuals, gsim, imt, bin_width=bin_w1)
-                self._plot_data_check(
-                    data1, "Z (%s)" % imt, "Probability Density", additional_keys)
-                data2 = _get_residuals_density_distribution(
-                    residuals, gsim, imt, bin_width=bin_w2)
-                self._plot_data_check(
-                    data2, "Z (%s)" % imt, "Probability Density", additional_keys)
-
-                # assert histogram data is ok:
-                self._hist_data_check(residuals, gsim, imt, data1, bin_w1)
-                self._hist_data_check(residuals, gsim, imt, data2, bin_w2)
-
-                # assert bin width did its job:
-                for res_type in data1:
-                    self.assertTrue(len(data1[res_type]['x']) >
-                                    len(data2[res_type]['x']))
+                for bin_width in [0.1, 0.2]:
+                    data = _get_residuals_density_distribution(
+                        self.residuals, gsim, imt, bin_width=bin_width)
+                    self._plot_data_check(data, self.residuals.types[gsim][imt],
+                                          "Z (%s)" % imt, "Probability Density")
+                    self._hist_data_check(gsim, imt, data, bin_width)
 
     def test_residuals_vs_mag_depth_vs30(self):
         """
-        Tests basic execution of Resiuals vs (magnitude, depth,
-        vs30) plot data - does not test correctness of values.
+        Tests the residuals vs (magnitude, depth, vs30) plot data,
+        including the values of the binned means.
         """
-        residuals = res.Residuals(self.gsims, self.imts)
-        residuals.compute_residuals(self.database, component="Geometric")
-        additional_keys = ['slope', 'intercept', 'pvalue']
         values = [
-                  (residuals_with_depth, "Hypocentral Depth (km)"),
-                  (residuals_with_magnitude, "Magnitude (Mw)"),
-                  (residuals_with_vs30, "Vs30 (m/s)")
+                  (residuals_with_depth, "Hypocentral Depth (km)", "depth"),
+                  (residuals_with_magnitude, "Magnitude (Mw)", "magnitude"),
+                  (residuals_with_vs30, "Vs30 (m/s)", "vs30")
                   ]
 
         for gsim in self.gsims:
             for imt in self.imts:
-                for func, expected_xlabel in values:
+                for func, expected_xlabel, var in values:
 
-                    data1 = func(residuals, gsim, imt)
+                    # Inter-event residuals are not plotted against vs30
+                    res_types = [res_type for res_type in self.residuals.types[gsim][imt]
+                                 if not (var == "vs30" and res_type == "Inter event")]
+                    data1 = func(self.residuals, gsim, imt)
                     self._plot_data_check(
-                        data1, expected_xlabel, "Z (%s)" % imt, additional_keys)
+                        data1, res_types, expected_xlabel, "Z (%s)" % imt)
 
-                    # assert histogram data is ok:
-                    self._scatter_data_check(residuals, gsim, imt, data1)
+                    # Assert scatter data is ok
+                    self._scatter_data_check(gsim, imt, data1)
+
+                    # Assert binned means are ok
+                    self._binned_means_check(data1, var)
 
     def test_residuals_vs_distance(self):
         """
-        Tests basic execution of Resiuals vs distances plot
-        data, and that the residuals are binned with respect
-        to the distance type which is plotted.
+        Tests the residuals vs distances plot data, and that
+        the residuals are binned with respect to the distance
+        type which is plotted.
         """
-        residuals = res.Residuals(self.gsims, self.imts)
-        residuals.compute_residuals(self.database, component="Geometric")
-        additional_keys = ['slope', 'intercept', 'pvalue']
-
+        res_types = ["Total", "Intra event"]
         for gsim in self.gsims:
             for imt in self.imts:
                 for dist in DISTANCES.keys():
-                    data1 = residuals_with_distance(residuals, gsim, imt, dist)
+                    data1 = residuals_with_distance(self.residuals, gsim, imt, dist)
                     self._plot_data_check(
-                        data1, "%s (km)" % dist, "Z (%s)" % imt, additional_keys)
+                        data1, res_types, "%s (km)" % dist, "Z (%s)" % imt)
 
-                    # Assert histogram data is ok
-                    self._scatter_data_check(residuals, gsim, imt, data1)
+                    # Assert scatter data is ok
+                    self._scatter_data_check(gsim, imt, data1)
 
                     # Assert binned means are ok
                     self._binned_means_check(data1)
 
                 # Rrup is used if no distance type is given
-                default = residuals_with_distance(residuals, gsim, imt)
+                default = residuals_with_distance(self.residuals, gsim, imt)
                 self._plot_data_check(
-                    default, "rrup (km)", "Z (%s)" % imt, additional_keys)
-
-    def test_nanlinregress(self):
-        self._assert_linreg([1, 2], [3.5, -4], [1, 2], [3.5, -4])
-        self._assert_linreg([1, np.nan], [3.5, -4], [1], [3.5])
-        self._assert_linreg([1, 2], [np.nan, -4], [2], [4])
-        self._assert_linreg([1, np.nan], [np.nan, -4], [np.nan], [np.nan])
-        # a less edgy test case:
-        self._assert_linreg([1, np.nan, 4.5, 6], [np.nan, -4, 11, 0.005], [4.5, 6], [11, 0.005])
-
-    def _assert_linreg(self, nanx, nany, x, y):
-        # nanx, nany: values for _nanlinreg.
-        # x, y: values for scipy linreg.
-        # Asserts the results are the same
-        l_1 = linregress(np.asarray(x), np.asarray(y))
-        l_2 = _nanlinregress(np.asarray(nanx), np.asarray(nany))
-
-        if np.isnan(l_1.slope):
-            self.assertTrue(np.isnan(l_2.slope))
-        else:
-            self.assertEqual(l_1.slope, l_2.slope)
-
-        if np.isnan(l_1.intercept):
-            self.assertTrue(np.isnan(l_2.intercept))
-        else:
-            self.assertEqual(l_1.intercept, l_2.intercept)
+                    default, res_types, "rrup (km)", "Z (%s)" % imt)
 
     @classmethod
     def tearDownClass(cls):
         """
         Deletes the database.
         """
-        shutil.rmtree(cls.out_location)
+        shutil.rmtree(cls.tmp)

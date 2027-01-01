@@ -20,8 +20,10 @@ Tests parsing of the GEM globally homogenised flatfile.
 """
 import os
 import shutil
+import tempfile
 import unittest
 import pickle
+import numpy as np
 
 from openquake.smt.residuals import gmpe_residuals as res
 from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParser
@@ -46,8 +48,8 @@ class GEMFlatfileParserTestCase(unittest.TestCase):
     def setUpClass(cls):
         cls.GEM_flatfile_directory = os.path.join(
             BASE, "gem_flatfile_test_file.csv")
-        cls.db_file = os.path.join(
-            BASE, "gem_conversion_test_metadata")      
+        cls.tmp = tempfile.mkdtemp()
+        cls.db_file = os.path.join(cls.tmp, "db")
         # ASK14 contains an aftershock term requiring
         # is_aftershock and crjb in the rupture context 
         # K20's ESHM20 requires the region parameter which can be
@@ -58,17 +60,10 @@ class GEMFlatfileParserTestCase(unittest.TestCase):
 
     def test_gem_flatfile_parser(self):
         # Parse
-        parser = GEMFlatfileParser.autobuild(
-                                             "000",
-                                             "gem_conversion_test",
-                                             self.db_file,
-                                             self.GEM_flatfile_directory
-                                             )
+        GEMFlatfileParser.autobuild("000", "gem_conversion_test",
+                                    self.db_file, self.GEM_flatfile_directory)
         with open(self.metadata_pth, "rb") as f:
             db = pickle.load(f)
-        
-        # Should contain 5 records
-        self.assertEqual(len(db), 5)
         
         # Record IDs should be equal to the specified target IDs
         self.assertListEqual([rec.id for rec in db], TARGET_IDS)
@@ -84,12 +79,14 @@ class GEMFlatfileParserTestCase(unittest.TestCase):
         # the constructed db is functioning correctly
         residuals = res.Residuals(self.gmpe_list, self.imts)
         residuals.compute_residuals(db, component="rotD50")
-        
-        del parser
+        for gmpe in residuals.gmpe_list:
+            for imt in self.imts:
+                total = residuals.residuals[gmpe][imt]["Total"]
+                self.assertTrue(len(total) > 0 and np.isfinite(total).all())
 
     @classmethod
     def tearDownClass(cls):
         """
         Remove the database.
         """
-        shutil.rmtree(cls.db_file)
+        shutil.rmtree(cls.tmp)

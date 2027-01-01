@@ -21,7 +21,6 @@ Module managing residual plotting data.
 """
 import numpy as np
 import pandas as pd
-from scipy.stats import linregress
 
 from openquake.smt.residuals.gmpe_residuals import get_residual_units
 
@@ -84,27 +83,16 @@ def _get_histogram_data(data, bin_width=0.5):
     return vals.astype(float), bins
 
 
-def _get_lh_histogram_data(lh_values, bin_width=0.1):
-    """
-    Retreives the histogram of the likelihoods.
-    """
-    bins = np.arange(0.0, 1.0 + bin_width, bin_width)
-    vals = np.histogram(
-        lh_values[np.isfinite(lh_values)], bins, density=True)[0]
-    
-    return vals.astype(float), bins
-
-
 def _get_eq_vals(residuals, gmpe, imt, res_type, param):
     """
     Return an array of ctx[attr] values equal in length to the number of
     residuals for given parameter (an event-specific value e.g., mag, depth).
     """
     values = np.array([])
-    for i, ctx in enumerate(residuals.contexts):
+    for ctx in residuals.contexts:
         keep = ctx["Retained"][imt]
         if res_type == "Inter event":
-            nval = np.ones(len(residuals.unique_indices[gmpe][imt][i]))
+            nval = np.ones(1) # One residual per event
         else:
             nval = np.ones(len(ctx["Ctx"].repi))[keep]
         values = np.hstack([values, getattr(ctx["Ctx"], param) * nval])
@@ -168,14 +156,12 @@ def get_scatter_data(residuals, gmpe, imt, var, distance_type=None):
     """
     plot_data = {}
     
-    mean_res_df, sigma_res_df = bin_res_wrt_var(
+    mean_res_df = bin_res_wrt_var(
         residuals, gmpe, imt, var, distance_type)
     
     data = residuals.residuals[gmpe][imt]
     for res_type in data.keys():
 
-        if res_type in ["vals"]:
-            continue
         # Inter-event residual (tau) is a per-event quantity, so it has no
         # dependence on per-record explanatory variables (distance, vs30).
         if var in ("distance", "vs30") and res_type == "Inter event":
@@ -184,18 +170,12 @@ def get_scatter_data(residuals, gmpe, imt, var, distance_type=None):
         x = get_scatter_vals(var, residuals, gmpe, imt, res_type, distance_type)
         y = data[res_type]
 
-        slope, intercept, _, pval, _ = _nanlinregress(x, y)
-
         plot_data[res_type] = {
                                'x': x,
                                'y': y,
-                               'slope': slope,
-                               'intercept': intercept,
-                               'pvalue': pval,
                                'ylabel': _get_residual_label(residuals, imt),
                                'bin_midpoints': mean_res_df.x_data,
-                               'mean_res': mean_res_df[res_type],
-                               'sigma_res': sigma_res_df[res_type]
+                               'mean_res': mean_res_df[res_type]
                                }
             
         if var == "magnitude":
@@ -221,8 +201,8 @@ def residuals_with_magnitude(residuals, gmpe, imt):
 
     :return: a dict mapping each residual type (e.g. 'Intra event') to
     a dict with (at least) the mandatory keys 'x', 'y', 'xlabel', 'ylabel'
-    representing the plot data. Additional keys include 'slope', 'intercept'
-    and 'pvalue' representing the linear regression of the data
+    representing the plot data. Additional keys: 'bin_midpoints' and 'mean_res'
+    representing the mean residual within bins of the x values
     """
     return get_scatter_data(residuals, gmpe, imt, "magnitude")
 
@@ -237,8 +217,8 @@ def residuals_with_depth(residuals, gmpe, imt):
 
     :return: a dict mapping each residual type (e.g. 'Intra event') to
     a dict with (at least) the mandatory keys 'x', 'y', 'xlabel', 'ylabel'
-    representing the plot data. Additional keys include 'slope', 'intercept'
-    and 'pvalue' representing the linear regression of the data
+    representing the plot data. Additional keys: 'bin_midpoints' and 'mean_res'
+    representing the mean residual within bins of the x values
     """
     return get_scatter_data(residuals, gmpe, imt, "depth")
 
@@ -253,8 +233,8 @@ def residuals_with_vs30(residuals, gmpe, imt):
 
     :return: a dict mapping each residual type (e.g. 'Intra event') to
     a dict with (at least) the mandatory keys 'x', 'y', 'xlabel', 'ylabel'
-    representing the plot data. Additional keys include 'slope', 'intercept'
-    and 'pvalue' representing the linear regression of the data
+    representing the plot data. Additional keys: 'bin_midpoints' and 'mean_res'
+    representing the mean residual within bins of the x values
     """
     return get_scatter_data(residuals, gmpe, imt, "vs30")
 
@@ -271,32 +251,12 @@ def residuals_with_distance(residuals, gmpe, imt, distance_type="rrup"):
 
     :return: a dict mapping each residual type (e.g. 'Intra event') to
     a dict with (at least) the mandatory keys 'x', 'y', 'xlabel', 'ylabel'
-    representing the plot data. Additional keys include 'slope', 'intercept'
-    and 'pvalue' representing the linear regression of the data
+    representing the plot data. Additional keys: 'bin_midpoints' and 'mean_res'
+    representing the mean residual within bins of the x values
     """
     return get_scatter_data(residuals, gmpe, imt, "distance", distance_type)
 
 
-def _nanlinregress(x, y):
-    """
-    Calls scipy linregress only on finite numbers of x and y.
-    """
-    finite = np.isfinite(x) & np.isfinite(y)
-
-    if not finite.any():
-        # Empty arrays passed to linreg raise ValueError
-        # so force returning an object with nans
-        return linregress([np.nan], [np.nan])
-    xf, yf = x[finite], y[finite]
-    if len(xf) < 2 or np.min(xf) == np.max(xf):
-        # linregress raises on single-point or all-equal x (e.g. residuals
-        # for a single-event subset binned by magnitude). Return nan-filled
-        # result so plotters can still draw the points.
-        return linregress([np.nan], [np.nan])
-    return linregress(xf, yf)
-
-
-### Utils for binning residuals w.r.t. a given GMM input variable
 def get_ctx_vals(var_type, ctx, distance_type):
     """
     Get value(s) of the given ctx corresponding to the variable we
@@ -349,34 +309,14 @@ def _get_residual_means_and_stds(residuals, imts):
     return intra, inter, total
 
 
-def mean_and_sigma_per_bin(df, idx_res_per_val_bin):
+def mean_per_bin(df, idx_res_per_val_bin):
     """
-    Computes the mean and standard deviation for residuals per value bin.
+    Computes the mean of each type of residual per value bin (NaNs are
+    ignored, so each event counts once for the inter-event).
     """
-    # Set stores of mean and sigma per bin of the given variable
-    total_mean, total_sigma = {}, {}
-    intra_mean, intra_sigma = {}, {}
-    inter_mean, inter_sigma = {}, {}
-
-    # Get the mean and sigma for each component of the res assoc with each bin
-    for val_bin, indices in idx_res_per_val_bin.items():
-        idx_vals = pd.Series(indices.keys())
-        df_bin = df.iloc[idx_vals]
-        total_mean[val_bin] = df_bin["Total"].mean()
-        total_sigma[val_bin] = df_bin["Total"].std()
-
-        if 'Inter event' in df_bin.columns:
-            intra_mean[val_bin] = df_bin["Intra event"].mean()
-            inter_mean[val_bin] = df_bin["Inter event"].mean()
-            intra_sigma[val_bin] = df_bin["Intra event"].std()
-            inter_sigma[val_bin] = df_bin["Inter event"].std()
-
-    return {"total_mean": total_mean,
-            "total_sigma": total_sigma,
-            "intra_mean": intra_mean,
-            "intra_sigma": intra_sigma,
-            "inter_mean": inter_mean,
-            "inter_sigma": inter_sigma}
+    return {res_type: {val_bin: df[res_type].iloc[list(indices)].mean()
+                       for val_bin, indices in idx_res_per_val_bin.items()}
+            for res_type in df.columns if res_type != "vals"}
 
 
 def get_binning_params(var_type, vals):
@@ -396,7 +336,7 @@ def get_binning_params(var_type, vals):
     vals = np.asarray(vals)
     if len(vals) == 0:
         # Nothing to bin; return empty structures so plotters produce
-        # a scatter without any binned mean/sigma overlay.
+        # a scatter without any binned mean overlay.
         return {}, {}
     vmin, vmax = float(np.min(vals)), float(np.max(vals))
     if vmin == vmax:
@@ -429,7 +369,9 @@ def get_binning_params(var_type, vals):
 def get_res_df(var_type, residuals, gmpe, imt, distance_type):
     """
     Return a dataframe with the total, inter-event and intra event
-    residuals w.r.t. the variable of interest for plotting.
+    residuals w.r.t. the variable of interest for plotting. There is
+    one row per record, but the inter-event residual of each event is
+    only given once (NaN for the other records of the event).
     """
     store = []
     for ctx in residuals.contexts:
@@ -449,10 +391,11 @@ def get_res_df(var_type, residuals, gmpe, imt, distance_type):
 
         if "Inter event" in ctx['Residual'][gmpe][imt].keys():
 
-            # Inter event residual    
-            eq["Inter event"] = ctx['Residual'][gmpe][imt]['Inter event']
+            # Inter event residual (not repeated for each record)
+            inter = ctx['Residual'][gmpe][imt]['Inter event']
+            eq["Inter event"] = np.where(np.arange(len(inter)) == 0, inter, np.nan)
 
-            # Inter event residual
+            # Intra event residual
             eq["Intra event"] = ctx['Residual'][gmpe][imt]['Intra event']
 
         # Total residual
@@ -469,7 +412,7 @@ def get_res_df(var_type, residuals, gmpe, imt, distance_type):
 
 def bin_res_wrt_var(residuals, gmpe, imt, var_type, distance_type=None):
     """
-    Compute mean total, inter-event and inter-event residual within bins
+    Compute mean total, inter-event and intra-event residual within bins
     for a given explanatory variable. These binned residuals are plotted
     within the scatter plots of residuals (y-axis) w.r.t. the given
     explanatory var (x-axis).
@@ -496,27 +439,7 @@ def bin_res_wrt_var(residuals, gmpe, imt, var_type, distance_type=None):
                     data_point <= upper if is_last else data_point < upper):
                 idx_res_per_val_bin[idx][idx_dp] = data_point
 
-    # Get the mean and std per res assoc with each bin of the given var
-    means_and_sigmas = mean_and_sigma_per_bin(df, idx_res_per_val_bin)
-    
-    # Get final data to plot
-    if 'Inter event' in df.columns:
-        mean_res_wrt_val = pd.DataFrame({
-            'x_data': bin_mid_points,
-            'Total': means_and_sigmas['total_mean'],
-            'Inter event': means_and_sigmas['inter_mean'], 
-            'Intra event': means_and_sigmas['intra_mean']})
-        
-        sigma_res_wrt_val = pd.DataFrame({
-            'x_data': bin_mid_points,
-            'Total': means_and_sigmas['total_sigma'],
-            'Inter event': means_and_sigmas['inter_sigma'], 
-            'Intra event': means_and_sigmas['intra_sigma']})
-    else:
-        mean_res_wrt_val = pd.DataFrame(
-            {'x_data':bin_mid_points, 'Total': means_and_sigmas['total_mean']})
-        
-        sigma_res_wrt_val = pd.DataFrame({
-            'x_data':bin_mid_points, 'Total': means_and_sigmas['total_sigma']})
-        
-    return mean_res_wrt_val, sigma_res_wrt_val
+    # Get the mean per res assoc with each bin of the given var
+    means = mean_per_bin(df, idx_res_per_val_bin)
+
+    return pd.DataFrame({'x_data': bin_mid_points, **means})

@@ -22,6 +22,19 @@ Abstract base class for a strong motion database reader.
 """
 import os
 import abc
+import warnings
+
+
+def get_longest_usable_period(xcomp, ycomp):
+    """
+    Returns the longest usable period (s) of the horizontal components, taken
+    as 1 / the highest of their high-pass filter frequencies (as done for the
+    GEM flatfile). Returns None if the filter frequencies are not available.
+    """
+    freqs = [comp.filter["Low-Cut"] for comp in (xcomp, ycomp)
+             if comp.filter.get("Low-Cut")]
+
+    return 1.0 / max(freqs) if freqs else None
 
 
 class SMDatabaseReader(metaclass=abc.ABCMeta):
@@ -46,6 +59,38 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         """
         Parses the database
         """
+
+    def parse_rows(self, rows, parse_ground_motion):
+        """
+        Adds the record within each row of a flatfile to the database. The rows
+        with missing or invalid metadata are skipped, and the number of these is
+        given in a warning with the reasons for the first five.
+
+        :param rows: iterable of the rows of the flatfile (as dictionaries)
+        :param parse_ground_motion: function which takes a row and its record
+            and returns the record with the file of its intensity measures
+        """
+        skipped = []
+        num_rows = 0
+        for row in rows:
+            num_rows += 1
+            try:
+                record = self._parse_record(row)
+            except (KeyError, ValueError) as err:
+                skipped.append(f"{row['event_id']}, {row['station_code']}: "
+                               f"{type(err).__name__} {err}")
+                continue
+            self.database.records.append(parse_ground_motion(row, record))
+            if ((num_rows - 1) % 100) == 0:
+                print(f"Processed record {num_rows - 1} - {record.id}")
+
+        if skipped:
+            msg = (f"{len(skipped)} of the {num_rows} rows in the flatfile were "
+                   f"skipped because of missing or invalid metadata:\n"
+                   + "\n".join(skipped[:5]))
+            if len(skipped) == num_rows:
+                raise ValueError(msg)
+            warnings.warn(msg, stacklevel=2)
 
 
 class SMTimeSeriesReader(metaclass=abc.ABCMeta):

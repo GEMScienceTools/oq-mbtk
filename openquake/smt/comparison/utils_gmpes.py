@@ -22,14 +22,18 @@ import numpy as np
 import pandas as pd
 import ast
 import re
+from types import SimpleNamespace
+import toml
 
 from openquake.hazardlib import valid
 from openquake.hazardlib import scalerel 
-from openquake.hazardlib.geo import Point
+from openquake.hazardlib.geo import Point, Mesh
 from openquake.hazardlib.geo.geodetic import npoints_towards
 from openquake.hazardlib.geo import utils as geo_utils
-from openquake.hazardlib.site import Site, SiteCollection
+from openquake.hazardlib.geo.surface import MultiSurface
+from openquake.hazardlib.site import SiteCollection
 from openquake.hazardlib.const import TRT
+from openquake.hazardlib.imt import from_string
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.calc.filters import magdepdist, MINMAG, MAXMAG
 from openquake.hazardlib.gsim.mgmpe.modifiable_gmpe import ModifiableGMPE
@@ -37,10 +41,63 @@ from openquake.hazardlib.gsim.mgmpe.modifiable_gmpe import ModifiableGMPE
 from openquake.smt.utils import make_rup, clean_gmm_label
 
 
+# Distance types the attenuation curves can be computed for
+DIST_TYPES = ['repi', 'rrup', 'rjb', 'rhypo']
+
+# ModifiableGMPE modification and option set by each key in the toml
+MGMPE_OPTIONS = {
+    # Fix total sigma per imt
+    'fix_total_sigma': ('set_fixed_total_sigma', 'total_sigma'),
+    # Partition total sigma using a specified ratio of within:between
+    'with_betw_ratio': ('add_between_within_stds', 'with_betw_ratio'),
+    # Set epsilon for tau and use instead of total sigma
+    'set_between_epsilon': ('set_between_epsilon', 'epsilon_tau'),
+    # Add IMT-constant delta to total sigma, tau or phi
+    'add_delta_to_total_scalar': ('add_delta_to_total_std_scalar', 'delta'),
+    'add_delta_to_tau_scalar': ('add_delta_to_tau_std_scalar', 'delta'),
+    'add_delta_to_phi_scalar': ('add_delta_to_phi_std_scalar', 'delta'),
+    # Add IMT-dependent delta to total sigma, tau or phi
+    'add_delta_to_total_vector': ('add_delta_to_total_std_vector', 'delta'),
+    'add_delta_to_tau_vector': ('add_delta_to_tau_std_vector', 'delta'),
+    'add_delta_to_phi_vector': ('add_delta_to_phi_std_vector', 'delta'),
+    # Set total sigma to sqrt(tau**2 + delta**2)
+    'set_total_sigma_as_tau_plus_delta': ('set_total_std_as_tau_plus_delta', 'delta'),
+    # Scale median by constant factor over all imts or by imt-dependent factor
+    'median_scaling_scalar': ('set_scale_median_scalar', 'scaling_factor'),
+    'median_scaling_vector': ('set_scale_median_vector', 'scaling_factor'),
+    # Scale sigma by constant factor over all imts or by imt-dependent factor
+    'sigma_scaling_scalar': ('set_scale_total_sigma_scalar', 'scaling_factor'),
+    'sigma_scaling_vector': ('set_scale_total_sigma_vector', 'scaling_factor'),
+    }
+
+# ModifiableGMPE modification and its options for each sigma model, site term
+# and basin term (CEUS2020SiteTerm also requires a reference vs30)
+MGMPE_MODELS = {
+    'al_atik_2015_sigma': (
+        'sigma_model_alatik2015', {"tau_model": "global", "ergodic": False}),
+    'CY14SiteTerm': ('cy14_site_term', {}),
+    'BA08SiteTerm': ('ba08_site_term', {}),
+    'BSSA14SiteTerm': ('bssa14_site_term', {}),
+    'NRCan15SiteTerm': ('nrcan15_site_term', {'kind': 'base'}),
+    'NRCan15SiteTermLinear': ('nrcan15_site_term', {'kind': 'linear'}),
+    'CB14BasinTerm': ('cb14_basin_term', {}),
+    'M9BasinTerm': ('m9_basin_term', {}),
+    }
+
+
 def _get_first_point(sfc, from_point):
     """
     Get the first point in the collection of sites from the rupture.
     """
+    if isinstance(sfc, MultiSurface):
+        # Use the surface closest to the middle point of the rupture
+        mid = sfc.get_middle_point()
+        mesh = Mesh(np.array([mid.longitude]),
+                    np.array([mid.latitude]),
+                    np.array([mid.depth]))
+        dists = [surf.get_min_distance(mesh)[0] for surf in sfc.surfaces]
+        sfc = sfc.surfaces[np.argmin(dists)]
+
     if from_point == 'MP':
         return sfc.get_middle_point() # Get midpoint of rup surface
 
@@ -75,74 +132,48 @@ def get_sites_from_rupture(rup,
                            direction='positive',
                            hdist=100,
                            step=5.,
-                           site_props=''):
+                           site_props=None):
     """
     Get the sites from the rupture to create the context with.
     :param rup:
         Rupture object
     :param from_point:
-        A string. Options: 'MP', 'TC', 'BC', 'TL', 'TR', 'BR', 'BL'
+        A string. Options: 'EP', 'MP', 'TC', 'BC', 'TL', 'TR', 'BR', 'BL'
+        ('EP' is the epicentre and the others are points of the surface)
+    :param direction:
+        A string. Options: 'positive' (sites toward the azimuth) or 'negative'
+        (sites in the opposite direction, ordered from the furthest one)
+    :param site_props:
+        A dictionary of the OQ site parameters, which are the same for each site
     :return:
         A :class:`openquake.hazardlib.site.SiteCollection` instance
     """
-    from_pnt = _get_first_point(rup.surface, from_point)
-    r_lon = from_pnt.longitude
-    r_lat = from_pnt.latitude
-    r_dep = 0
-    vdist = 0
-    npoints = hdist / step
-    strike = rup.surface.strike
-    pointsp = []
-    pointsn = []
-
-    if direction == 'positive':
-        azi = (strike + toward_azimuth) % 360
-        pointsp = npoints_towards(r_lon,
-                                  r_lat,
-                                  r_dep,
-                                  azi,
-                                  hdist,
-                                  vdist,
-                                  npoints)
-        
+    if from_point == 'EP':
+        from_pnt = rup.hypocenter
+    else:
+        from_pnt = _get_first_point(rup.surface, from_point)
+    azi = rup.surface.get_strike() + toward_azimuth
     if direction == 'negative':
-        azi = (strike + toward_azimuth + 180) % 360
-        pointsn = npoints_towards(r_lon,
-                                  r_lat,
-                                  r_dep,
-                                  azi,
-                                  hdist,
-                                  vdist,
-                                  npoints)
+        azi += 180
+    lons, lats, _ = npoints_towards(from_pnt.longitude,
+                                    from_pnt.latitude,
+                                    0, # Depth
+                                    azi % 360,
+                                    hdist,
+                                    0, # Vertical distance
+                                    hdist / step)
+    if direction == 'negative':
+        lons, lats = lons[::-1], lats[::-1]
 
-    sites = []
-    keys = set(site_props.keys()) - set(['vs30', 'z1pt0', 'z2pt5', 'z1pt4'])
+    # Build from arrays because making an object per site is slow
+    sites = SiteCollection.from_points(
+        lons, lats, sitemodel=SimpleNamespace(**site_props), req_site_params=set(site_props))
 
-    if len(pointsn):
-        lons = reversed(pointsn[0][0:])
-        lats = reversed(pointsn[1][0:])
-        for lon, lat in zip(lons, lats):
-            site = Site(Point(lon, lat, 0.0),
-                        vs30=site_props['vs30'],
-                        z1pt0=site_props['z1pt0'],
-                        z2pt5=site_props['z2pt5'],
-                        z1pt4=site_props['z1pt4'])
-            for key in list(keys):
-                setattr(site, key, site_props[key])
-            sites.append(site)
+    # Keep the exact longitudes because from_points slightly rounds them, which
+    # can move the first site to the other side of the top edge (i.e. rx < 0)
+    sites.array['lon'] = lons
 
-    if len(pointsp):
-        for lon, lat in zip(pointsp[0], pointsp[1]):
-            site = Site(Point(lon, lat, 0.0),
-                        vs30=site_props['vs30'],
-                        z1pt0=site_props['z1pt0'],
-                        z2pt5=site_props['z2pt5'],
-                        z1pt4=site_props['z1pt4'])
-            for key in list(keys):
-                setattr(site, key, site_props[key])
-            sites.append(site)
-
-    return SiteCollection(sites)
+    return sites
 
 
 def get_rup(mag, lon, lat, depth, ztor, aratio, strike, dip, rake, trt):
@@ -162,10 +193,13 @@ def get_rup(mag, lon, lat, depth, ztor, aratio, strike, dip, rake, trt):
     elif trt == 'interface':
         rup_trt = TRT.SUBDUCTION_INTERFACE
         rup_msr = scalerel.strasser2010.StrasserInterface()
-    else:
+    elif trt == -999:
         rup_trt = None
         rup_msr = scalerel.WC1994()
-    
+    else:
+        raise ValueError(f"{trt} is not a supported trt (must be -999, "
+                         f"'active_crustal', 'stable', 'slab' or 'interface')")
+
     # Get rupture
     rup = make_rup(lon,
                    lat,
@@ -180,6 +214,63 @@ def get_rup(mag, lon, lat, depth, ztor, aratio, strike, dip, rake, trt):
                    ztor=ztor)
     
     return rup
+
+
+def get_cmaker(gmpe, imts, mag, trt):
+    """
+    Get the ContextMaker of a GMM for the given IMTs.
+    """
+    oqp = {'imtls': {str(imt): [] for imt in imts}, 'mags': [f'{mag:.2f}'],
+           # Use large max dist so no sites are dropped (e.g. rrup can
+           # be far larger than maxR for deep ruptures)
+           'maximum_distance': magdepdist([(MINMAG, 20000.), (MAXMAG, 20000.)])}
+    ctxm = ContextMaker(trt, [gmpe], oqp)
+
+    # Add main R types so can plot against repi, rrup, rjb and rhypo
+    # NOTE: They are not added to the GMM because some GMMs select what
+    # to compute from the distances they require
+    for r_type in DIST_TYPES:
+        ctxm.REQUIRES_DISTANCES.add(r_type)
+        ctxm.defaultdict[r_type] = 0.
+
+    return ctxm
+
+
+def get_mean_stds(gmpe, imts, mag, trt, ctx):
+    """
+    Get the mean, total sigma, tau and phi of a GMM for the given context as an
+    array of shape (4, 1, num. IMTs, num. sites). The values are nan for the IMTs
+    which are not supported by the GMM.
+    """
+    try:
+        preds = get_cmaker(gmpe, imts, mag, trt).get_mean_stds([ctx])
+    except (KeyError, ValueError) as exc:
+        # Compute one IMT at a time to find those which are not supported
+        if len(imts) > 1:
+            return np.concatenate(
+                [get_mean_stds(gmpe, [imt], mag, trt, ctx) for imt in imts], axis=2)
+        # KeyError is raised if IMT not supported in a CoeffsTable; ValueError
+        # raised when PGA-anchored interpolation fallback is unavailable
+        key_miss = (isinstance(exc, KeyError) and exc.args
+                    and str(exc.args[0]) == str(imts[0]))
+        interp_miss = (isinstance(exc, ValueError)
+                       and 'PGA-anchored fallback' in str(exc))
+        if key_miss or interp_miss:
+            # Provide nans as not plotted and skipped in interp for spectra
+            preds = np.full((4, 1, 1, len(ctx)), np.nan)
+        else:
+            raise
+
+    # A conditional GMPE returns zeros if it does not support the IMT
+    conditional = getattr(gmpe, 'conditional_model', None)
+    if conditional is not None:
+        for i, imt in enumerate(imts):
+            imt_obj = from_string(str(imt))
+            if (imt_obj not in conditional.models
+                and imt_obj.name not in conditional.base_names):
+                preds[:, :, i] = np.nan
+
+    return preds
 
 
 def att_curves(gmpe,
@@ -200,14 +291,26 @@ def att_curves(gmpe,
                z1pt4,
                maxR,
                step,
-               imt,
+               imts,
                dist_type,
                up_or_down_dip,
                volc_back_arc,
                eshm20_region):
     """
     Compute the ground-motion intensities for the given context created here.
+
+    :param imts:
+        An IMT or a list of different IMTs. It is much faster to compute several
+        IMTs in one call because they share the same rupture and sites
+    :return:
+        The mean, total sigma, distances, tau and phi. Except for the distances
+        each one is an array of shape (1, num. IMTs, num. sites)
     """
+    if dist_type not in DIST_TYPES:
+        raise ValueError('No valid distance type specified.')
+    if not isinstance(imts, (list, tuple)):
+        imts = [imts]
+
     # Make rupture if not provided from XML or CSV
     if oq_rup is None:
         rup = get_rup(mag, lon, lat, depth, ztor, aratio, strike, dip, rake, trt)
@@ -221,7 +324,7 @@ def att_curves(gmpe,
              'z1pt4': z1pt4,
              'backarc': volc_back_arc,
              'vs30measured': False,
-             'eshm20_region': eshm20_region}
+             'region': eshm20_region} # Name of the OQ site param for the ESHM20 region
 
     # Check if sites are down-dip (hanging wall) or up-dip (footwall) of rup
     if up_or_down_dip == float(1):
@@ -233,7 +336,7 @@ def att_curves(gmpe,
 
     # Get sites
     if dist_type in ['repi', 'rhypo']:
-        from_pnt = 'MP' # Sites from midpoint of rup surface
+        from_pnt = 'EP' # Sites from epicentre so distances start at repi = 0
     else:
         from_pnt = 'TC' # Sites from center of top edge
     sites = get_sites_from_rupture(rup,
@@ -244,52 +347,14 @@ def att_curves(gmpe,
                                    step=step,
                                    site_props=props)
 
-    # Add main R types to gmpe so can plot against repi, rrup, rjb and rhypo
-    core_r_types = ['repi', 'rrup', 'rjb', 'rhypo']
-    orig_r_types = list(gmpe.REQUIRES_DISTANCES)
-    for core in core_r_types:
-        if core not in orig_r_types:
-            orig_r_types.append(core)
-    gmpe.REQUIRES_DISTANCES = frozenset(orig_r_types)
-
     # Create context
-    mag_str = [f'{mag:.2f}']
-    oqp = {'imtls': {k: [] for k in [str(imt)]}, 'mags': mag_str,
-           'maximum_distance': magdepdist(  # Buffer so all sites in req range
-               [(MINMAG, maxR + 100), (MAXMAG, maxR + 100)])}
-    ctxm = ContextMaker(rup.tectonic_region_type, [gmpe], oqp)
-    ctxs = list(ctxm.get_ctxs([rup], sites))
-    ctxs = ctxs[0]
-    
-    # Compute ground-motions
-    try:
-        mean, std, tau, phi = ctxm.get_mean_stds([ctxs])
-    except (KeyError, ValueError) as exc:
-        # KeyError is raised if IMT not supported in a CoeffsTable; ValueError
-        # raised when PGA-anchored interpolation fallback is unavailable
-        key_miss = (isinstance(exc, KeyError) and exc.args
-                    and str(exc.args[0]) == str(imt))
-        interp_miss = (isinstance(exc, ValueError)
-                       and 'PGA-anchored fallback' in str(exc))
-        if key_miss or interp_miss:
-            # Provide nans as not plotted and skipped in interp for spectra
-            mean, std, tau, phi = np.full((4, 1, 1, len(ctxs)), np.nan)
-        else:
-            raise
+    trt_rup = rup.tectonic_region_type
+    ctx, = get_cmaker(gmpe, imts, mag, trt_rup).get_ctxs([rup], sites)
 
-    # Get distances
-    if dist_type == 'repi':
-        distances = ctxs.repi
-    elif dist_type == 'rrup':
-        distances = ctxs.rrup
-    elif dist_type == 'rjb':
-        distances = ctxs.rjb
-    elif dist_type == 'rhypo':
-        distances = ctxs.rhypo
-    else:
-        raise ValueError('No valid distance type specified.')
-    
-    return mean, std, distances, tau, phi
+    # Compute ground-motions
+    mean, std, tau, phi = get_mean_stds(gmpe, imts, mag, trt_rup, ctx)
+
+    return mean, std, ctx[dist_type], tau, phi
 
 
 def get_rup_pars(strike, dip, rake, aratio, trt):
@@ -363,6 +428,27 @@ def construct_gsim_dict(inputs):
     return kwargs
 
 
+def _get_mgmpe_model(model):
+    """
+    Get the name of the ModifiableGMPE modification (and the options for it)
+    from the string of a sigma model, site term or basin term.
+    """
+    # CEUS2020SiteTerm (Stewart et al. 2020)
+    if model.startswith('CEUS2020SiteTerm'):
+        ref_vs30 = re.search(r'_refVs30=([\d.]+)', model)
+        if ref_vs30 is None:
+            raise ValueError("If using the CEUS2020SiteTerm the user must also specify a "
+                             "ref vs30 to be used for the non-linear scaling component.")
+        return 'ceus2020_site_term', {"ref_vs30": float(ref_vs30.group(1)), 'wimp': 0.0}
+
+    if model not in MGMPE_MODELS:
+        raise ValueError(f"{model} is not a sigma model, site term or basin "
+                         f"term supported in the Comparison module "
+                         f"(supported: {sorted(MGMPE_MODELS)})")
+
+    return MGMPE_MODELS[model]
+
+
 def build_mgmpe(gmpe):
     """
     Build a ModifiableGMPE from a string of a GMPE parsed from a Comparison TOML.
@@ -372,203 +458,41 @@ def build_mgmpe(gmpe):
     can be seen by inspecting this code. For example, for the Al Atik sigma model,
     we always use the "global" tau model. An experienced user can of course modify
     below any hard-coded values if they deem necessary.
+
+    The modifications are applied in the order they are specified in the TOML, as
+    when specified in an OpenQuake XML.
     """
-    # All of the inputs for this model
-    params = pd.Series(gmpe.splitlines(), dtype=object)
+    # All of the inputs for this model (the first line is the class name)
+    params = toml.loads('\n'.join(gmpe.splitlines()[1:]))
 
-    # Underlying GMM to modify
-    base_gsim = re.search(r'gmpe\s*=\s*(.*)', params.iloc[1]).group(1).replace('"','')
+    # Construct dict of gsim kwargs for the underlying GMM to modify
+    kw_mgmpe = construct_gsim_dict(params.pop('gmpe'))
+    gsim_kwargs, = kw_mgmpe['gmpe'].values()
 
-    # Construct dict of gsim kwargs
-    kw_mgmpe = construct_gsim_dict(base_gsim)
-
-    # Get the mgmpe params
-    idx_params = []
-    for idx, par in enumerate(params):
-        if idx <= 1:
+    # NOTE: The modifications are applied in the order they are specified
+    for key, val in params.items():
+        if 'lt_weight' in key: # Skip if weight for logic tree
             continue
 
-        par = str(par).strip()
+        if key == 'conditional_gmpe': # Escape the new lines within the dict
+            val = val.replace('\\', '\\\\').replace('\n', '\\n')
+        if isinstance(val, str):
+            val = _parse_gsim_arg(val)
 
-        # Split key and value
-        if '=' in par:
-            key, val = par.split('=', 1)
-            key = key.strip()
-            val = val.strip().replace('"', '')
-        else:
-            key, val = par, None
+        if key in ['sigma_model', 'site_term', 'basin_term']:
+            name, options = _get_mgmpe_model(val)
+            kw_mgmpe[name] = options
 
-        if any(k in key for k in ['sigma_model', 'site_term', 'basin_term']):
-            idx_params.append(idx)
+        elif key in MGMPE_OPTIONS:
+            name, option = MGMPE_OPTIONS[key]
+            kw_mgmpe[name] = {option: val}
 
-        elif key == 'fix_total_sigma':
-            idx_params.append(idx)
-            fixed_sigma_vector = ast.literal_eval(val)
+        elif key == 'conditional_gmpe':
+            kw_mgmpe[key] = {imt: construct_gsim_dict(gmpe_str)
+                             for imt, gmpe_str in val.items()}
 
-        elif key == 'with_betw_ratio':
-            idx_params.append(idx)
-            with_betw_ratio = float(val)
-
-        elif key == 'set_between_epsilon':
-            idx_params.append(idx)
-            between_epsilon = float(val)
-
-        elif key == 'add_delta_to_total_scalar':
-            idx_params.append(idx)
-            delta_std_scalar = float(val)
-
-        elif key == 'add_delta_to_tau_scalar':
-            idx_params.append(idx)
-            delta_tau_scalar = float(val)
-
-        elif key == 'add_delta_to_phi_scalar':
-            idx_params.append(idx)
-            delta_phi_scalar = float(val)
-
-        elif key == 'add_delta_to_total_vector':
-            idx_params.append(idx)
-            delta_std_vector = ast.literal_eval(val)
-
-        elif key == 'add_delta_to_tau_vector':
-            idx_params.append(idx)
-            delta_tau_vector = ast.literal_eval(val)
-
-        elif key == 'add_delta_to_phi_vector':
-            idx_params.append(idx)
-            delta_phi_vector = ast.literal_eval(val)
-
-        elif key == 'set_total_sigma_as_tau_plus_delta':
-            idx_params.append(idx)
-            total_set_to_tau_and_delta = float(val)
-
-        elif 'scaling' in key:
-            idx_params.append(idx)
-            if key == 'median_scaling_scalar':
-                median_scalar = float(val)
-            elif key == 'median_scaling_vector':
-                median_vector = ast.literal_eval(val)
-            elif key == 'sigma_scaling_scalar':
-                sigma_scalar = float(val)
-            elif key == 'sigma_scaling_vector':
-                sigma_vector = ast.literal_eval(val)
-
-        elif key == "conditional_gmpe":
-            idx_params.append(idx)
-            re_match = re.search(r'conditional_gmpe\s*=\s*"(.+)"', par, re.DOTALL)
-            cgmpe_dict = ast.literal_eval(re_match.group(1))
-            cgmpes = {
-                imt: construct_gsim_dict(gmpe_str)
-                for imt, gmpe_str in cgmpe_dict.items()
-            }
-
-    # Add the non-gmpe kwargs
-    gsim_kwargs, = kw_mgmpe['gmpe'].values()
-    for idx_p, param in enumerate(params):
-        if idx_p > 1 and idx_p not in idx_params:
-            if 'lt_weight' not in param: # Skip if weight for logic tree
-                dic_key, dic_val = param.split('=', 1)
-                gsim_kwargs[dic_key.strip().replace('"','')] = _parse_gsim_arg(
-                    dic_val.strip().replace('"',''))
-
-    # Al Atik 2015 sigma model
-    if 'al_atik_2015_sigma' in gmpe:
-        kw_mgmpe['sigma_model_alatik2015'] = {"tau_model": "global", "ergodic": False}
-        
-    # Fix total sigma per imt
-    if 'fix_total_sigma' in gmpe:
-        kw_mgmpe['set_fixed_total_sigma'] = {'total_sigma': fixed_sigma_vector}
-
-    # Partition total sigma using a specified ratio of within:between
-    if 'with_betw_ratio' in gmpe:
-        kw_mgmpe['add_between_within_stds'] = {'with_betw_ratio': with_betw_ratio}
-
-    # Set epsilon for tau and use instead of total sigma
-    if 'set_between_epsilon' in gmpe:
-        kw_mgmpe['set_between_epsilon'] = {'epsilon_tau': between_epsilon}
-        
-    # Add IMT-constant delta to total sigma
-    if 'add_delta_to_total_scalar' in gmpe:
-        kw_mgmpe['add_delta_to_total_std_scalar'] = {'delta': delta_std_scalar}
-
-    # Add IMT-constant delta to tau
-    if 'add_delta_to_tau_scalar' in gmpe:
-        kw_mgmpe['add_delta_to_tau_std_scalar'] = {'delta': delta_tau_scalar}
-
-    # Add IMT-constant delta to phi
-    if 'add_delta_to_phi_scalar' in gmpe:
-        kw_mgmpe['add_delta_to_phi_std_scalar'] = {'delta': delta_phi_scalar}
-
-    # Add IMT-dependent delta to total sigma
-    if 'add_delta_to_total_vector' in gmpe:
-        kw_mgmpe['add_delta_to_total_std_vector'] = {'delta': delta_std_vector}
-
-    # Add IMT-dependent delta to tau
-    if 'add_delta_to_tau_vector' in gmpe:
-        kw_mgmpe['add_delta_to_tau_std_vector'] = {'delta': delta_tau_vector}
-
-    # Add IMT-constant delta to phi
-    if 'add_delta_to_phi_vector' in gmpe:
-        kw_mgmpe['add_delta_to_phi_std_vector'] = {'delta': delta_phi_vector}
-
-    # Set total sigma to sqrt(tau**2 + delta**2)
-    if 'set_total_sigma_as_tau_plus_delta' in gmpe:
-        kw_mgmpe['set_total_std_as_tau_plus_delta'] = {'delta': total_set_to_tau_and_delta}
-    
-    # Scale median by constant factor over all imts
-    if 'median_scaling_scalar' in gmpe:
-        kw_mgmpe['set_scale_median_scalar'] = {'scaling_factor': median_scalar}
-
-    # Scale median by imt-dependent factor
-    if 'median_scaling_vector' in gmpe:
-        kw_mgmpe['set_scale_median_vector'] = {'scaling_factor': median_vector}
-
-    # Scale sigma by constant factor over all imts
-    if 'sigma_scaling_scalar' in gmpe:
-        kw_mgmpe['set_scale_total_sigma_scalar'] = {'scaling_factor': sigma_scalar}
-
-    # Scale sigma by imt-dependent factor
-    if 'sigma_scaling_vector' in gmpe:
-        kw_mgmpe['set_scale_total_sigma_vector'] = {'scaling_factor': sigma_vector}
-
-    # CY14SiteTerm
-    if 'CY14SiteTerm' in gmpe:
-        kw_mgmpe['cy14_site_term'] = {}
-
-    # BA08SiteTerm
-    if 'BA08SiteTerm' in gmpe:
-        kw_mgmpe['ba08_site_term'] = {}
-
-    # BSSA14SiteTerm
-    if "BSSA14SiteTerm" in gmpe:
-        kw_mgmpe['bssa14_site_term'] = {}
-
-    # NRCan15SiteTerm ("base" kind)
-    if ('NRCan15SiteTerm' in gmpe and 'NRCan15SiteTermLinear' not in gmpe):
-        kw_mgmpe['nrcan15_site_term'] = {'kind': 'base'}
-
-    # NRCan15SiteTerm ("linear" kind)
-    if 'NRCan15SiteTermLinear' in gmpe:
-        kw_mgmpe['nrcan15_site_term'] = {'kind': 'linear'}
-
-    # CEUS2020SiteTerm (Stewart et al. 2020)
-    if 'CEUS2020SiteTerm' in gmpe:
-        ref_vs30 = re.search(r'_refVs30=([\d.]+)', gmpe)
-        if ref_vs30 is None:
-            raise ValueError("If using the CEUS2020SiteTerm the user must also specify a "
-                             "ref vs30 to be used for the non-linear scaling component.")
-        kw_mgmpe['ceus2020_site_term'] = {"ref_vs30": float(ref_vs30.group(1)), 'wimp': 0.0}
-
-    # CB14 basin term
-    if 'CB14BasinTerm' in gmpe:
-        kw_mgmpe['cb14_basin_term'] = {}
-
-    # M9 basin adjustment
-    if 'M9BasinTerm' in gmpe:
-        kw_mgmpe['m9_basin_term'] = {}
-        
-    # Conditional GMPE(s)
-    if 'conditional_gmpe' in gmpe:
-        kw_mgmpe['conditional_gmpe'] = cgmpes
+        else: # Argument of the underlying GMM
+            gsim_kwargs[key] = val
 
     return ModifiableGMPE(**kw_mgmpe)
 
@@ -604,6 +528,21 @@ def gmpe_check(gmpe):
         gmm = valid.gsim(gmpe_clean)
 
     return gmm
+
+
+def is_ln_imt(imt):
+    """
+    Return True if the GMMs provide the values of the IMT in natural log. This
+    is the case for all of the IMTs except for the macroseismic intensities.
+    """
+    return str(imt) not in ['MMI', 'JMA']
+
+
+def to_linear(vals, imt):
+    """
+    Convert the values provided by a GMM to the units of the IMT.
+    """
+    return np.exp(vals) if is_ln_imt(imt) else vals
 
 
 def get_imtl_unit(i):
@@ -774,8 +713,8 @@ def reformat_spectra(spectra, out=None):
 
 def matrix_to_df(matrix, ngmms):
     """
-    Convert matrix of ground-motions to dataframe with
-    one column per IMT and values being the flattened
+    Convert matrix of ground-motions (in natural log) to dataframe
+    with one column per IMT and values being the flattened
     array of predictions from each GMPE.
     
     This function also checks that the number of arrays

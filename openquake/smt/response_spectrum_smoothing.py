@@ -25,15 +25,13 @@ import numpy as np
 import warnings
 
 
-class BaseSpectralSmoother(object):
+class BaseSpectralSmoother(abc.ABC):
     """
     Abstract base class for method to apply smoothing to a spectrum.
 
     :param dict params:
         Smoothing model parameters
     """
-    __metaclass__ = abc.ABCMeta
-
     def __init__(self, params):
         """
         Instantiate with dictionary of parameters.

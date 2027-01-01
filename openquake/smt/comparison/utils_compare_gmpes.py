@@ -25,7 +25,6 @@ import pandas as pd
 from matplotlib import pyplot
 from scipy.cluster import hierarchy
 from scipy.spatial.distance import pdist, squareform
-from scipy import interpolate
 
 from openquake.hazardlib.imt import PGA, SA
 from openquake.smt.comparison.sammons import sammon
@@ -33,7 +32,9 @@ from openquake.smt.utils import clean_gmm_label, COLORS, GEM_FF_MAPPINGS
 from openquake.smt.comparison.utils_gmpes import (get_imtl_unit, 
                                                   att_curves,
                                                   get_rup_pars,
-                                                  gmpe_check)
+                                                  gmpe_check,
+                                                  is_ln_imt,
+                                                  to_linear)
 
 
 # Periods used in spectra plotting (truncated based on max_period in config)
@@ -49,6 +50,12 @@ PERIODS = [PGA(), SA(0.025), SA(0.04), SA(0.05), SA(0.07), SA(0.1), SA(0.15),
 # ensures we are always within interp range up to about requested
 # distance of 2000 km
 SPECTRA_RMAX = 2000
+
+# Title and number of sigmas from the median of each percentile of the
+# predictions used in the Sammon maps, clusters and distance matrices
+PERCENTILES = {'median': ('median', 0),
+               '84th_perc': ('84th percentile', 1),
+               '16th_perc': ('16th percentile', -1)}
 
 # Fltering params for plotting observations against GMPEs
 MAG_LIM = 0.25 # Mw
@@ -79,8 +86,24 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
     
     # Get colours
     colors = get_colors(config.custom_color_flag, config.custom_color_list) 
-    
-    # Compute attenuation curves
+
+    # Get attenuation curves of each GMM for each scenario (for all IMTs at once)
+    gmms = [gmpe_check(gmpe) for gmpe in config.gmpes_list]
+    scenarios = get_scenarios(config)
+    curves = [[get_curves(config, gmm, scenario, config.imt_list, config.maxR)
+               for gmm in gmms] for scenario in scenarios]
+
+    # Check each IMT is supported by at least one of the GMMs
+    for imt in config.imt_list:
+        if all(np.isnan(preds[imt][0]).all() for per_gmm in curves for _, preds in per_gmm):
+            raise ValueError(f"None of the GMPEs specified for the trellis "
+                             f"plots support {imt}.")
+
+    # Get the dip (used to describe each scenario)
+    _, dip_g, _ = get_rup_pars(
+        config.strike, config.dip, config.rake, config.aratio, config.trt)
+
+    # Plot attenuation curves
     store_gmm_curves, store_per_imt = {}, {} # For exporting gmm att curves
     store_gmm_curves[cfg_key] = {}
     store_gmm_curves[cfg_key]['gmm att curves per imt-mag'] = {}
@@ -88,27 +111,15 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
     fig = pyplot.figure(figsize=(len(config.mag_list)*5, len(config.imt_list)*4))
     max_pred, min_pred, axs = [], [], []
     for i, imt in enumerate(config.imt_list):
+        unit = get_imtl_unit(imt)
         store_per_mag = {}
-        for m, mag in enumerate(config.mag_list):
+        for m, (mag, depth_g, ztor_g) in enumerate(scenarios):
 
             # Add the axis
             ax = fig.add_subplot(len(config.imt_list), len(config.mag_list), m+1+i*len(config.mag_list))
-            axs.append(ax)
+            if is_ln_imt(imt): # Macroseismic intensities have their own ylims
+                axs.append(ax)
 
-            # Get depth params
-            depth_g = config.depth_list[m]
-            if config.ztor != -999:
-                ztor_g = config.ztor[m]
-            else:
-                ztor_g = None
-            
-            # Get rupture params
-            strike_g, dip_g, aratio_g = get_rup_pars(config.strike,
-                                                     config.dip,
-                                                     config.rake,
-                                                     config.aratio,
-                                                     config.trt) 
-            
             # If plotting data get the appropriate subset
             if data is not None:
                 subset = filter_flatfile_trellis(
@@ -126,43 +137,16 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
                 store_per_gmpe[gmpe] = {}
                 col = colors[g % len(colors)]
                 
-                # Perform gmpe check
-                gmm = gmpe_check(gmpe)
-
-                # Get attenuation curves
-                mean, std, r_vals, tau, phi = att_curves(gmm,
-                                                         mag,
-                                                         config.lon,
-                                                         config.lat,
-                                                         depth_g,
-                                                         ztor_g,
-                                                         aratio_g,
-                                                         strike_g,
-                                                         dip_g,
-                                                         config.rake,
-                                                         config.trt,
-                                                         config.rup,
-                                                         config.vs30,
-                                                         config.z1pt0,
-                                                         config.z2pt5,
-                                                         config.z1pt4,
-                                                         config.maxR,
-                                                         1, # Step of 1 km for site spacing
-                                                         imt,
-                                                         config.dist_type,
-                                                         config.up_or_down_dip,
-                                                         config.volc_back_arc,
-                                                         config.eshm20_region)
-
                 # Get mean, sigma components, mean plus/minus sigma
-                mean = mean[0][0]
-                std = std[0][0]
-                add_sigma = np.exp(mean+config.nstd*std)
-                min_sigma = np.exp(mean-config.nstd*std)
+                r_vals, preds = curves[m][g]
+                mean, std = preds[imt]
+                add_sigma = mean+config.nstd*std
+                min_sigma = mean-config.nstd*std
 
                 # For managing ylim
-                max_pred.append(np.max([np.exp(mean), add_sigma]))
-                min_pred.append(np.min([np.exp(mean), min_sigma]))
+                if is_ln_imt(imt):
+                    max_pred.append(np.exp(np.max([mean, add_sigma])))
+                    min_pred.append(np.exp(np.min([mean, min_sigma])))
 
                 # Plot predictions and get lt weighted predictions
                 lt_vals_gmc = trellis_data(gmpe,
@@ -172,32 +156,30 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
                                            min_sigma,
                                            col,
                                            config.nstd,
+                                           imt,
                                            lt_vals_gmc,
                                            lt_weights)
                 
-                # Get unit of imt for the store
-                unit = get_imtl_unit(imt)
-
                 # Store per gmpe
-                store_per_gmpe[gmpe]['median (%s)' % unit] = np.exp(mean)
+                store_per_gmpe[gmpe]['median (%s)' % unit] = to_linear(mean, imt)
                 store_per_gmpe[gmpe]['sigma (ln)'] = std
                 if config.nstd != 0:
-                    store_per_gmpe[gmpe]['median plus sigma (%s)' % unit] = add_sigma
-                    store_per_gmpe[gmpe]['median minus sigma (%s)' % unit] = min_sigma
+                    store_per_gmpe[gmpe]['median plus sigma (%s)' % unit] = to_linear(add_sigma, imt)
+                    store_per_gmpe[gmpe]['median minus sigma (%s)' % unit] = to_linear(min_sigma, imt)
                    
-                # Update plots
-                update_trellis_plots(mag,
-                                     imt,
-                                     m,
-                                     i,
-                                     depth_g,
-                                     config.vs30,
-                                     config.minR,
-                                     config.maxR,
-                                     r_vals,
-                                     config.imt_list,
-                                     config.dist_type)
-                
+            # Update plots
+            update_trellis_plots(mag,
+                                 imt,
+                                 m,
+                                 i,
+                                 depth_g,
+                                 config.vs30,
+                                 config.minR,
+                                 config.maxR,
+                                 r_vals,
+                                 config.imt_list,
+                                 config.dist_type)
+
             # Plot logic trees if specified and also store
             for key_gmc in lt_weights:
                 store_gmm_curves = trellis_logic_trees(config,
@@ -210,18 +192,18 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
                                                        imt,
                                                        mag,
                                                        depth_g,
+                                                       ztor_g,
                                                        dip_g,
                                                        config.rake,
                                                        cfg_key,
                                                        unit)
                     
             # Create key of magnitude and other scenario info
-            mag_key = f'Mw = {mag}, depth = {depth_g} km, dip = {dip_g} deg, rake = {config.rake} deg'
+            mag_key = get_scenario_key(mag, depth_g, ztor_g, dip_g, config.rake)
             
             # Add the distance values to each GMM (avoid's overwrite)
-            if config.dist_type in ["repi", "rhypo"]:
-                if r_vals[0] < 1E-09: r_vals[0] = 0 # Precision issue
-            store_per_gmpe['%s (km)' % config.dist_type] = r_vals
+            store_per_gmpe['%s (km)' % config.dist_type] = np.where(
+                r_vals < 1E-09, 0, r_vals) # Precision issue for repi and rhypo
 
             # Store the GMM's info
             store_per_mag[mag_key] = store_per_gmpe
@@ -245,9 +227,10 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
     store_gmm_curves[cfg_key]['gmm att curves per imt-mag'] = store_per_imt
     
     # Finalise plots
-    maxy = np.nanmax(max_pred) # nan if a GMM does not support an IMT
-    miny = np.nanmin(min_pred)
-    for ax in axs: ax.set_ylim(miny, 2*maxy) # Small buffer in log-space
+    if np.any(np.isfinite(max_pred)):
+        maxy = np.nanmax(max_pred) # nan if a GMM does not support an IMT
+        miny = np.nanmin(min_pred)
+        for log_ax in axs: log_ax.set_ylim(miny, 2*maxy) # Small buffer in log-space
     output = os.path.join(output_directory, 'TrellisPlots.png')
     if no_obs is False:
         # If any suitable data plotted add to legend
@@ -274,7 +257,7 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
     if obs_spectra_fname is not None:
         obs_spectra, max_period, eq_id, st_id = load_obs_spectra(obs_spectra_fname)
     else:
-        max_period = config.max_period
+        max_period = np.inf
         obs_spectra, eq_id, st_id = None, None, None
 
     # Load observed data if provided
@@ -284,13 +267,20 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
     else:
         data = None
 
-    # Truncate periods to max_period
+    # Truncate periods to max_period (or to that of the obs spectra if shorter)
+    max_period = min(max_period, config.max_period)
     imt_list = [imt for imt in PERIODS if imt.period <= max_period]
     periods = np.array([imt.period for imt in PERIODS if imt.period <= max_period])
     
     # Get gmc lt weights
     gmc_weights = {gmc: getattr(config, config.lt_mapping[gmc]['wei']) for gmc in config.lt_mapping.keys()}
     
+    # Get the spectra of each GMM for each scenario (for all distances at once)
+    gmms = [gmpe_check(gmpe) for gmpe in config.gmpes_list]
+    scenarios = get_scenarios(config)
+    spectra = [[get_spectra(config, gmm, scenario, imt_list) for gmm in gmms]
+               for scenario in scenarios]
+
     # Get colours and make the figure
     colors = get_colors(config.custom_color_flag, config.custom_color_list)     
     fig = pyplot.figure(figsize=(len(config.mag_list)*5, len(config.dist_list)*4))
@@ -300,19 +290,10 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
         # Keys for weighted GMM branches to compute LTs with
         'med_wei': {ltw: {gmm: {} for gmm in gmc_weights[ltw].keys()}
                     if gmc_weights[ltw] is not None else {} for ltw in gmc_weights},
-        'add_wei': {'lt_gmc_1': {gmm: {} for gmm in config.gmpes_list}, # Set for even those without
-                    'lt_gmc_2': {gmm: {} for gmm in config.gmpes_list}, # GMMs as makes assigning vals
-                    'lt_gmc_3': {gmm: {} for gmm in config.gmpes_list}, # later more straightfoward
-                    'lt_gmc_4': {gmm: {} for gmm in config.gmpes_list}},
-        'min_wei': {'lt_gmc_1': {gmm: {} for gmm in config.gmpes_list},
-                    'lt_gmc_2': {gmm: {} for gmm in config.gmpes_list},
-                    'lt_gmc_3': {gmm: {} for gmm in config.gmpes_list},
-                    'lt_gmc_4': {gmm: {} for gmm in config.gmpes_list}},
+        'add_wei': {ltw: {gmm: {} for gmm in config.gmpes_list} for ltw in gmc_weights}, # Set for even those without GMMs as
+        'min_wei': {ltw: {gmm: {} for gmm in config.gmpes_list} for ltw in gmc_weights}, # makes assigning vals more straightfoward
         # Keys for aggregated gmm LTs
-        'lt_gmc_1': {},
-        'lt_gmc_2': {},
-        'lt_gmc_3': {},
-        'lt_gmc_4': {},
+        **{ltw: {} for ltw in gmc_weights},
         # Keys for non-weighted individual gmms
         "med": {gmm: {} for gmm in config.gmpes_list},
         'add': {gmm: {} for gmm in config.gmpes_list},
@@ -324,24 +305,10 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
 
     # Plot the data
     for d, dist in enumerate(config.dist_list):
-        for m, mag in enumerate(config.mag_list):
+        for m, (mag, depth_g, ztor_g) in enumerate(scenarios):
             
             ax = fig.add_subplot(
                 len(config.dist_list), len(config.mag_list), m+1+d*len(config.mag_list))
-
-            # Get depth params
-            depth_g = config.depth_list[m]         
-            if config.ztor != -999:
-                ztor_g = config.ztor[m]
-            else:
-                ztor_g = None
-
-            # Get rupture params
-            strike_g, dip_g, aratio_g = get_rup_pars(config.strike,
-                                                     config.dip,
-                                                     config.rake,
-                                                     config.aratio,
-                                                     config.trt)
 
             # If plotting data get the appropriate subset
             if data is not None:
@@ -352,70 +319,24 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
 
             # Scenario key
             sk = f"{config.dist_type}={dist}km, Mw={mag}, depth={depth_g}km, vs30={config.vs30}m/s"
+            if ztor_g is not None:
+                sk += f", ztor={ztor_g}km"
 
             # Iterate over the GMMs
             for g, gmpe in enumerate(config.gmpes_list):     
 
-                # Set stores
-                rs_50p, sig, rs_ps, rs_ms = [], [], [], []
+                # Get the median spectrum and median plus/minus sigma
                 col = colors[g % len(colors)]
-
-                # Perform gmpe check
-                gmm = gmpe_check(gmpe)
-                
-                for i, imt in enumerate(imt_list): 
-
-                    # Get mean and sigma
-                    mu, std, r_vals, tau, phi = att_curves(gmm,
-                                                           mag,
-                                                           config.lon,
-                                                           config.lat,
-                                                           depth_g,
-                                                           ztor_g,
-                                                           aratio_g,
-                                                           strike_g,
-                                                           dip_g,
-                                                           config.rake,
-                                                           config.trt,
-                                                           config.rup,
-                                                           config.vs30,
-                                                           config.z1pt0,
-                                                           config.z2pt5,
-                                                           config.z1pt4,
-                                                           max(SPECTRA_RMAX, dist + 50), # Ensure r_vals covers requested dist (rup extent shrinks rrup)
-                                                           1,   # Step of 1 km for site spacing
-                                                           imt.string,
-                                                           config.dist_type,
-                                                           config.up_or_down_dip,
-                                                           config.volc_back_arc,
-                                                           config.eshm20_region) 
-                    
-                    # Interpolate for distances and store
-                    mu = mu[0][0]
-                    f = interpolate.interp1d(r_vals, mu)
-                    try:
-                        rs_50p_dist = np.exp(f(dist))
-                    except:
-                        raise_spectra_dist_error(dist, config.dist_type, r_vals)
-                    rs_50p.append(rs_50p_dist)
-                    
-                    f1 = interpolate.interp1d(r_vals, std[0])
-                    sigma_dist = f1(dist)
-                    sig.append(sigma_dist)
-                    
-                    if config.nstd != 0:
-                        rs_add_sigma_dist = np.exp(f(dist)+(config.nstd*sigma_dist))[0]
-                        rs_min_sigma_dist = np.exp(f(dist)-(config.nstd*sigma_dist))[0]
-                        rs_ps.append(rs_add_sigma_dist)
-                        rs_ms.append(rs_min_sigma_dist)
-                    
+                mean, std = spectra[m][g][0][d], spectra[m][g][1][d]
+                rs_50p = np.exp(mean)
+                rs_ps = np.exp(mean + config.nstd*std)
+                rs_ms = np.exp(mean - config.nstd*std)
 
                 # Plot individual GMPEs. Drop periods where the GMM did not
                 # return a value (NaN placeholder from att_curves when the IMT
                 # is outside the GMM's coefficient table) so the line connects
                 # across the gap instead of leaving isolated points invisible.
                 if 'plot_lt_only' not in str(gmpe):
-                    rs_50p = np.asarray(rs_50p)
                     valid = ~np.isnan(rs_50p)
                     ax.plot(periods[valid],
                             rs_50p[valid],
@@ -425,9 +346,9 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
                             label=clean_gmm_label(gmpe),
                             zorder=1)
                     if config.nstd > 0:
-                        ax.plot(periods[valid], np.asarray(rs_ps)[valid],
+                        ax.plot(periods[valid], rs_ps[valid],
                                 color=col, linewidth=0.75, linestyle='-.')
-                        ax.plot(periods[valid], np.asarray(rs_ms)[valid],
+                        ax.plot(periods[valid], rs_ms[valid],
                                 color=col, linewidth=0.75, linestyle='-.')
                 
                 # Weight the predictions using logic tree weights
@@ -437,6 +358,7 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
                                         rs_50p,
                                         rs_ps,
                                         rs_ms,
+                                        imt_list,
                                         lt_vals,
                                         sk)
 
@@ -453,17 +375,16 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
                                      config.vs30,
                                      eq_id,
                                      st_id)
-                
-                # Update plots
-                update_spectra_plots(
-                    ax, mag, depth_g, dist, config.vs30, d, m, config.dist_list, config.dist_type)
+
+            # Update plots
+            update_spectra_plots(
+                ax, mag, depth_g, dist, config.vs30, d, m, config.dist_list, config.dist_type)
 
             # Plot logic trees if required
             for key_gmc in gmc_weights:
                 if gmc_vals[key_gmc][0] != {}: # If none empty LT
                     lt_vals[key_gmc][sk] = spectra_logic_trees(config,
                                                                ax,
-                                                               config.gmpes_list,
                                                                config.nstd,
                                                                periods,
                                                                key_gmc,
@@ -509,110 +430,50 @@ def plot_ratios_util(config, output_directory):
     median attenuation) plots for given run configuration.
 
     NOTE: The ratios of any specified GMC logic trees against
-    the baseline GMM are not computed/plotted.
+    the baseline GMM are not computed/plotted. GMMs for which only
+    the logic tree is to be plotted are therefore left out.
     """
+    if all('plot_lt_only' in str(gmpe) for gmpe in config.gmpes_list):
+        raise ValueError("There are no GMPEs to plot the ratios of because "
+                         "only the plotting of logic trees is requested.")
+
     # Get colours
     colors = get_colors(config.custom_color_flag, config.custom_color_list) 
     
+    # Get baseline GMM attenuation curves for each scenario (for all IMTs at once)
+    scenarios = get_scenarios(config)
+    baseline = gmpe_check(config.baseline_gmm)
+    b_curves = [get_curves(config, baseline, scenario, config.imt_list, config.maxR)
+                for scenario in scenarios]
+    for imt in config.imt_list:
+        if all(np.isnan(preds[imt][0]).all() for _, preds in b_curves):
+            raise ValueError(f"The baseline GMPE specified for the "
+                             f"ratio plots does not support {imt}.")
+
+    # Get attenuation curves of each GMM, except if only its logic tree is to be plotted
+    gmms = {g: gmpe_check(gmpe) for g, gmpe in enumerate(config.gmpes_list)
+            if 'plot_lt_only' not in str(gmpe)}
+    curves = [{g: get_curves(config, gmm, scenario, config.imt_list, config.maxR)
+               for g, gmm in gmms.items()} for scenario in scenarios]
+
     # Compute ratio curves
     fig = pyplot.figure(figsize=(len(config.mag_list)*5, len(config.imt_list)*4))
     ratio_store, axs = [], []
     for i, imt in enumerate(config.imt_list):
-        for m, mag in enumerate(config.mag_list):
+        for m, (mag, depth_g, _) in enumerate(scenarios):
             ax = fig.add_subplot(len(config.imt_list), len(config.mag_list), m+1+i*len(config.mag_list))
             axs.append(ax)
-            
-            # Get depth params
-            depth_g = config.depth_list[m] 
-            if config.ztor != -999:
-                ztor_g = config.ztor[m]
-            else:
-                ztor_g = None
-            
-            # Get rupture params
-            strike_g, dip_g, aratio_g = get_rup_pars(config.strike,
-                                                     config.dip,
-                                                     config.rake,
-                                                     config.aratio,
-                                                     config.trt) 
 
-            # Load the baseline GMM and compute baseline
-            baseline = gmpe_check(config.baseline_gmm)
-
-            # Get baseline GMM attenuation curves
-            results = att_curves(baseline,
-                                 mag,
-                                 config.lon,
-                                 config.lat,
-                                 depth_g,
-                                 ztor_g,
-                                 aratio_g,
-                                 strike_g,
-                                 dip_g,
-                                 config.rake,
-                                 config.trt,
-                                 config.rup,
-                                 config.vs30,
-                                 config.z1pt0,
-                                 config.z2pt5,
-                                 config.z1pt4,
-                                 config.maxR,
-                                 1, # Step of 1 km for sites
-                                 imt,
-                                 config.dist_type,
-                                 config.up_or_down_dip,
-                                 config.volc_back_arc,
-                                 config.eshm20_region)
-            
             # Get baseline mean
-            b_mean = results[0][0][0]
-            if np.all(b_mean == 0):
-                # Should only occur in case of using a conditional GMPE
-                # which also does not support the requested IMT
-                assert imt not in baseline.params["conditional_gmpe"]
-                raise ValueError(f"A conditional GMPE which does not "
-                                 f"support {imt} has been specified "
-                                 f"for as the baseline model in GMPE "
-                                 f"ratio plotting.")
-            
-            # Now compute ratios for each GMM
-            for g, gmpe in enumerate(config.gmpes_list):        
-                
-                # Perform gmpe check
-                col = colors[g % len(colors)]
-                gmm = gmpe_check(gmpe)
-                
-                # Get attenuation curves for the GMM
-                results = att_curves(gmm,
-                                     mag,
-                                     config.lon,
-                                     config.lat,
-                                     depth_g,
-                                     ztor_g,
-                                     aratio_g,
-                                     strike_g,
-                                     dip_g,
-                                     config.rake,
-                                     config.trt,
-                                     config.rup,
-                                     config.vs30,
-                                     config.z1pt0,
-                                     config.z2pt5,
-                                     config.z1pt4,
-                                     config.maxR,
-                                     1, # Step of 1 km for sites
-                                     imt,
-                                     config.dist_type,
-                                     config.up_or_down_dip,
-                                     config.volc_back_arc,
-                                     config.eshm20_region)
+            b_mean = b_curves[m][1][imt][0]
 
-                # Get mean and r_vals
-                mean = results[0][0][0]
-                r_vals = results[2]
+            # Now compute ratios for each GMM
+            for g, (r_vals, preds) in curves[m].items():
+                col = colors[g % len(colors)]
+                mean = preds[imt][0]
 
                 # Compute GMM/baseline
-                ratio = np.exp(mean)/np.exp(b_mean)
+                ratio = to_linear(mean, imt)/to_linear(b_mean, imt)
                 ratio_store.append(ratio)
 
                 # Plot ratios
@@ -621,23 +482,23 @@ def plot_ratios_util(config, output_directory):
                                 color=col,
                                 linewidth=2, 
                                 linestyle='-',
-                                label=clean_gmm_label(gmpe))
-                
-                # Update plots                
-                update_ratio_plots(mag,
-                                   imt,
-                                   m,
-                                   i,
-                                   depth_g,
-                                   config.vs30,
-                                   config.minR,
-                                   config.maxR,
-                                   r_vals,
-                                   config.imt_list,
-                                   config.dist_type)
-    
-                # Add grid
-                pyplot.grid(axis='both', which='both', alpha=0.5)
+                                label=clean_gmm_label(config.gmpes_list[g]))
+
+            # Update plots
+            update_ratio_plots(mag,
+                               imt,
+                               m,
+                               i,
+                               depth_g,
+                               config.vs30,
+                               config.minR,
+                               config.maxR,
+                               r_vals,
+                               config.imt_list,
+                               config.dist_type)
+
+            # Add grid
+            pyplot.grid(axis='both', which='both', alpha=0.5)
 
     # Finalise plots
     for ax in axs: ax.set_ylim(1/2*np.nanmin(ratio_store), 2*np.nanmax(ratio_store)) # Small buffer in log-space
@@ -647,164 +508,156 @@ def plot_ratios_util(config, output_directory):
     pyplot.close()
 
 
-def compute_matrix_gmpes(config, mtxs_type):
+def compute_matrix_gmpes(config, percentiles=tuple(PERCENTILES)):
     """
-    Compute matrix of median ground-motion predictions for each gmpe for the
-    given run configuration for use within the Sammon maps and hierarchical
-    clustering dendrograms and Euclidean distance matrix plots.
+    Compute matrices of ground-motion predictions (in natural log) for each gmpe
+    for the given run configuration for use within the Sammon maps and
+    hierarchical clustering dendrograms and Euclidean distance matrix plots.
 
     If any gmpe logic trees are specified in the .toml, then these weights are
     used to compute the associated gmpe logic tree (i.e. we can compare not
     only gmpes, but which gmpes are most similar to the weighted logic tree
-    of them too).
+    of them too). The logic tree is the weighted mean of the natural log of
+    the predictions, and is nan if any of its gmpes do not support the imt.
 
-    :param mtxs_type:
-        type of predicted ground-motion matrix being computed in
-        compute_matrix_gmpes (either median, 84th or 16th percentile)
+    :param percentiles:
+        The percentiles of the predicted ground-motion to compute the matrices
+        for. They can be 'median', '84th_perc' and '16th_perc'
+    :return:
+        A dictionary with the matrices for each percentile
     """
     # Get lt weights
     lts = {gmc: getattr(config, config.lt_mapping[gmc]['wei'])
            for gmc in config.lt_mapping.keys()}
 
-    mtxs_median = {}
-    for i, imt in enumerate(config.imt_list): # Iterate through imt_list
+    # NOTE: No hypo depth constraint used here (i.e. ztor is None)
+    scenarios = [(mag, config.depths_eucl[m], None)
+                 for m, mag in enumerate(config.mags_eucl)]
 
-        # List for storing medians
-        matrix_medians = []
+    # Get predictions (in natural log, or in the units of the IMT for MMI and
+    # JMA) of each GMM for all mags per percentile and IMT
+    preds = {perc: {imt: [] for imt in config.imt_list} for perc in percentiles}
+    for g, gmpe in enumerate(config.gmpes_list):
+        gmm = gmpe_check(gmpe)
+        curves = [get_curves(config, gmm, scenario, config.imt_list, config.maxR)
+                  for scenario in scenarios]
+        for imt in config.imt_list:
 
-        # Need to also store GMM LT weighted medians
-        lt_preds = {
-            lt: {gm: [] for gm in getattr(config, config.lt_mapping[lt]['wei'])}
-            for lt in lts if lts[lt] is not None
-            }
-        
-        # Iterate over the GMMs
-        for g, gmpe in enumerate(config.gmpes_list): 
+            # Get means further than minR
+            mean, std = np.hstack([np.array(vals[imt])[:, r_vals >= config.minR]
+                                   for r_vals, vals in curves])
 
-            # If the GMM is in a logic tree then get weight and LT
-            if 'lt_weight_gmc' in gmpe:
-                lt_ini = gmpe.split("lt_weight_gmc")[1]
-                if 'plot_lt_only' in gmpe:
-                    lt = int(lt_ini.split("_plot_lt_only")[0])
-                else:
-                    lt = int(lt_ini.split("=")[0])
-                lt_key = f"lt_gmc_{lt}"
-                assert lt_key in lt_preds.keys() # Sanity check
-                wt = getattr(config, f"lt_weight_gmc{lt}")[gmpe]
-            else:
-                wt = None
-
-            medians = []
-            for m, mag in enumerate(config.mags_eucl): # Iterate though mags
-            
-                # Perform gmpe check
-                gmm = gmpe_check(gmpe)
-
-                # Get depth param
-                depth_g = config.depths_eucl[m] 
-                ztor_g = None # NOTE: No hypo depth constraint used here
-
-                # Get rupture params
-                strike_g, dip_g, aratio_g = get_rup_pars(config.strike,
-                                                         config.dip,
-                                                         config.rake,
-                                                         config.aratio,
-                                                         config.trt) 
-
-                mean, std, r_vals, tau, phi = att_curves(gmm,
-                                                         mag,
-                                                         config.lon,
-                                                         config.lat,
-                                                         depth_g,
-                                                         ztor_g,
-                                                         aratio_g,
-                                                         strike_g,
-                                                         dip_g,
-                                                         config.rake,
-                                                         config.trt,
-                                                         config.rup,
-                                                         config.vs30,
-                                                         config.z1pt0,
-                                                         config.z2pt5,
-                                                         config.z1pt4,
-                                                         config.maxR,
-                                                         1, # Step of 1 km for site spacing
-                                                         imt,
-                                                         config.dist_type,
-                                                         config.up_or_down_dip,
-                                                         config.volc_back_arc,
-                                                         config.eshm20_region) 
-                
-                # Get means further than minR
-                idx = np.argwhere(r_vals>=config.minR).flatten()
-                mean = [mean[0][0][idx]]
-                std = [std[0][0][idx]]
-                tau = [tau[0][0][idx]]
-                phi = [phi[0][0][idx]]
+            for perc in percentiles:
+                nstd = PERCENTILES[perc][1] # Median +/- 1std = ~84th/16th percentile
 
                 # If plotting percentiles check GMM has sigma model
-                if mtxs_type in ["16th_perc", "84th_perc"] and np.all(std[0]==0):
+                if nstd != 0 and np.all(std == 0):
                     raise ValueError(f"Cannot perform Euclidean analysis for a "
                                      f"GMPE which lacks a sigma model (GMPE {g+1})")
 
-                # Store required percentile of ground-shaking
-                if mtxs_type == 'median':
-                    preds = (np.exp(mean))
-                elif mtxs_type == '84th_perc':
-                    nstd = 1 # Median + 1std = ~84th percentile
-                    preds = (np.exp(mean+nstd*std[0]))
-                else:
-                    assert mtxs_type == '16th_perc'
-                    nstd = 1 # Median - 1std = ~16th percentile
-                    preds = (np.exp(mean-nstd*std[0])) 
-                medians = np.append(medians, preds)
+                preds[perc][imt].append(mean if nstd == 0 else mean + nstd*std)
 
-                # Store weighted median if gmm in an lt
-                if wt is not None:
-                    lt_preds[lt_key][gmpe] = np.append(lt_preds[lt_key][gmpe], preds*wt)
+    mtxs = {}
+    for perc in percentiles:
+        mtxs[perc] = {}
+        for imt in config.imt_list:
 
-            # Store medians for gmm for given mag
-            matrix_medians.append(medians)
-    
-        # Store medians for given imt
-        mtxs_median[str(imt)] = np.array(matrix_medians)
+            # Store predictions for given imt
+            mtxs[perc][imt] = np.array(preds[perc][imt])
 
-        # Sum the weighted predictions (preds*wt) to get the weighted means, for all mags, for each GMM
-        for gmm_lt in lt_preds.keys():
-            mtxs_median[f"{imt}_{gmm_lt}"] = pd.DataFrame(lt_preds[gmm_lt].values()).sum(axis=0)
+            # Sum the weighted predictions (preds*wt) to get the weighted means, for all mags, for each LT
+            # NOTE: The LT is nan if the IMT is not supported by all of its GMMs
+            for lt, weights in lts.items():
+                if weights is None:
+                    continue
+                lt_preds = np.zeros(mtxs[perc][imt].shape[1])
+                for gmpe, gmm_preds in zip(config.gmpes_list, preds[perc][imt]):
+                    wt = get_lt_weight(weights[gmpe], imt) if gmpe in weights else 0
+                    if wt > 0: # A GMM without weight might not support the IMT (i.e. nan)
+                        lt_preds += gmm_preds*wt
+                mtxs[perc][f"{imt}_{lt}"] = lt_preds
 
-    # Store gmpes_list to
-    mtxs_median['gmpe_list'] = config.gmpes_list.copy()
+        # Store gmpes_list too
+        mtxs[perc]['gmpe_list'] = config.gmpes_list.copy()
 
-    return mtxs_median
+    return mtxs
 
-    
+
+def get_euclidean_data(imt, gmpe_list, mtxs, lt_labels={}):
+    """
+    Get the predictions to plot for the given IMT in the Sammon maps, clusters
+    and Euclidean distance matrices. GMMs and logic trees without predictions
+    for the IMT (i.e. nan) are dropped.
+    :param imt:
+        IMT to get the predictions for
+    :param gmpe_list:
+        Labels of the GMMs e.g. ['BooreEtAl2014', 'CauzziEtAl2014']
+    :param mtxs:
+        Matrix of predicted ground-motion (in natural log) for each gmpe per imt
+    :param lt_labels:
+        Custom labels of the logic trees e.g. {'lt_gmc_1': 'Updated LT'}
+    :return:
+        The predictions, their labels, the index of the color of each one
+        (the same GMM or logic tree has the same index for each IMT) and if
+        each one is a logic tree
+    """
+    data = mtxs[imt]
+    labels = gmpe_list.copy()
+    gmm_configs = mtxs['gmpe_list'].copy()
+
+    # Add the weighted LTs if any too
+    for key in mtxs.keys():
+        check = f"{imt}_lt_gmc"
+        if key.startswith(check):
+            data = np.vstack((data, mtxs[key]))
+            lt = key.split(f"{imt}_")[1]
+            labels.append(lt_labels.get(lt, lt)) # Add label for the gmc
+            gmm_configs.append(check)
+
+    # If only need gmm LT drop the gmms included in it
+    keep = np.array(['plot_lt_only' not in gmm for gmm in gmm_configs])
+    data = data[keep]
+    labels = [gmm for k, gmm in zip(keep, labels) if k]
+    is_lt = np.array(['_lt_gmc' in gmm for gmm in gmm_configs])[keep]
+
+    # Drop the GMMs and LTs which do not support the IMT
+    col_idxs = np.flatnonzero(~np.isnan(data).any(axis=1))
+    if len(col_idxs) < 2:
+        raise ValueError(f"At least two GMMs or logic trees which support "
+                         f"{imt} are required for the Sammon maps, clusters "
+                         f"and Euclidean distance matrix plots.")
+
+    return data[col_idxs], [labels[idx] for idx in col_idxs], col_idxs, is_lt[col_idxs]
+
+
 def plot_sammons_util(imt_list,
                       gmpe_list,
                       mtxs,
                       namefig,
                       custom_color_flag,
                       custom_color_list,
-                      mtxs_type):
+                      mtxs_type,
+                      lt_labels={}):
     """
     Plot Sammon maps for given run configuration. The weighted
-    mean of the GMPE predictions is plotted if GMM logic tree
-    weights are specified.
+    mean of the natural log of the GMPE predictions is plotted
+    if GMM logic tree weights are specified.
     :param imt_list:
         A list e.g. ['PGA', 'SA(0.1)', 'SA(1.0)']
     :param gmpe_list:
         A list e.g. ['BooreEtAl2014', 'CauzziEtAl2014']
     :param mtxs:
-        Matrix of predicted ground-motion for each gmpe per imt
+        Matrix of predicted ground-motion (in natural log) for each gmpe per imt
     :param namefig:
         filename for outputted figure 
     :param mtxs_type:
         type of predicted ground-motion matrix being computed in
         compute_matrix_gmpes (either median or 84th or 16th percentile)
+    :param lt_labels:
+        Custom labels of the logic trees e.g. {'lt_gmc_1': 'Updated LT'}
     """
     # Setup
     colors = get_colors(custom_color_flag, custom_color_list)
-    texts = []
     if len(imt_list) < 3:
         nrows = 1
     else:
@@ -815,25 +668,8 @@ def plot_sammons_util(imt_list,
     coo_per_imt = {}
     for i, imt in enumerate(imt_list):
 
-        # Get the data matrix
-        data = mtxs[imt]
-
-        # gmm labels and configs
-        labels = gmpe_list.copy()
-        gmm_configs = mtxs['gmpe_list'].copy()
-
-        # Add the weighted LTs if any too
-        for key in mtxs.keys():
-            check = f"{imt}_lt_gmc"
-            if check in key:
-                data = np.vstack((data, mtxs[key]))
-                labels.append(key.split(f"{imt}_")[1]) # Add label for the gmc
-                gmm_configs.append(check)
-
-        # If only need gmm LT drop the gmms included in it
-        keep = np.array(['plot_lt_only' not in gmm for gmm in gmm_configs])
-        data = data[keep] 
-        labels = [gmm for k, gmm in zip(keep, labels) if k]
+        # Get the data matrix, labels and color indices
+        data, labels, col_idxs, is_lt = get_euclidean_data(imt, gmpe_list, mtxs, lt_labels)
 
         # Sammon mapping
         coo, cost = sammon(data, display=1) # NOTE: coo has the x and y coordinates of each gmm
@@ -842,55 +678,49 @@ def plot_sammons_util(imt_list,
         for g, gmpe in enumerate(labels):
 
             # Get colors and marker
-            if 'lt_gmc' in gmpe:
+            if is_lt[g]:
                 marker = 'x'
             else:
                 marker = 'o'
-            col = colors[g % len(colors)]
+            col = colors[col_idxs[g] % len(colors)]
             
             # Plot data
             pyplot.plot(coo[g, 0], coo[g, 1], marker, markersize=9, color=col, label=gmpe)
-            texts.append(pyplot.text(coo[g, 0]+np.abs(coo[g, 0])*0.02,
-                                     coo[g, 1]+np.abs(coo[g, 1])*0.02,
-                                     labels[g],
-                                     ha='left',
-                                     color=col))
+            pyplot.text(coo[g, 0]+np.abs(coo[g, 0])*0.02,
+                        coo[g, 1]+np.abs(coo[g, 1])*0.02,
+                        labels[g],
+                        ha='left',
+                        color=col)
             
         # Format plot
-        pyplot.title(str(imt), fontsize='16')
-        if mtxs_type == 'median':
-            pyplot.title(str(imt) + ' (median)', fontsize='14')
-        elif mtxs_type == '84th_perc':
-            pyplot.title(str(imt) + ' (84th percentile)', fontsize='14')
-        else:
-            assert mtxs_type == '16th_perc'
-            pyplot.title(str(imt) + ' (16th percentile)', fontsize='14')
+        pyplot.title(f'{imt} ({PERCENTILES[mtxs_type][0]})', fontsize='14')
         pyplot.grid(axis='both', which='both', alpha=0.5)
 
     # Tidy and save
     pyplot.savefig(namefig, bbox_inches='tight', dpi=200, pad_inches=0.2)
-    pyplot.tight_layout()
     pyplot.close()
     
     return coo_per_imt
 
 
-def plot_cluster_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
+def plot_cluster_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type, lt_labels={}):
     """
     Plot hierarchical clusters for given run configuration. The weighted
-    mean of the GMPE predictions is plotted if GMM logic tree weights are
-    specified.
+    mean of the natural log of the GMPE predictions is plotted if GMM logic
+    tree weights are specified.
     :param imt_list:
         A list e.g. ['PGA', 'SA(0.1)', 'SA(1.0)']
     :param gmpe_list:
         A list e.g. ['BooreEtAl2014', 'CauzziEtAl2014']
     :param mtxs:
-        Matrix of predicted ground-motion for each gmpe per imt 
+        Matrix of predicted ground-motion (in natural log) for each gmpe per imt
     :param namefig:
         filename for outputted figure 
     :param mtxs_type:
         type of predicted ground-motion matrix being computed in
         compute_matrix_gmpes (either median or 84th or 16th percentile)
+    :param lt_labels:
+        Custom labels of the logic trees e.g. {'lt_gmc_1': 'Updated LT'}
     """
     # Setup
     ncols = 2    
@@ -899,36 +729,18 @@ def plot_cluster_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
     else:
         nrows = int(np.ceil(len(imt_list) / 2)) 
     matrix_z = {}
-    ymax = [0] * len(imt_list)
+    labels_per_imt = {}
 
     # Loop over IMTs
     for i, imt in enumerate(imt_list):
 
-        # Get the data matrix
-        data = mtxs[imt]
-
-        # gmm labels and configs 
-        labels = gmpe_list.copy()
-        gmm_configs = mtxs['gmpe_list'].copy()
-        
-        # Add the weighted LTs if any too
-        for key in mtxs.keys():
-            check = f"{imt}_lt_gmc"
-            if check in key:
-                data = np.vstack((data, mtxs[key]))
-                labels.append(key.split(f"{imt}_")[1]) # Add label for LT
-                gmm_configs.append(check)
-
-        # If only need gmm LT drop the gmms included in it
-        keep = np.array(['plot_lt_only' not in gmm for gmm in gmm_configs])
-        data = data[keep] 
-        labels = [gmm for k, gmm in zip(keep, labels) if k]
+        # Get the data matrix and labels
+        data, labels_per_imt[imt], _, _ = get_euclidean_data(imt, gmpe_list, mtxs, lt_labels)
 
         # Agglomerative clustering
         Z = hierarchy.linkage(
             data, method='ward', metric='euclidean', optimal_ordering=True)
         matrix_z[imt] = Z
-        ymax[i] = Z.max(axis=0)[2]
 
     # Create the figure
     fig, axs = pyplot.subplots(nrows, ncols)
@@ -942,15 +754,10 @@ def plot_cluster_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
         
         # Plot dendrogram
         hierarchy.dendrogram(
-            matrix_z[imt], ax=ax, orientation='right', labels=labels)
-        ax.set_xlabel('Euclidean Distance', fontsize='12')
-        if mtxs_type == 'median':
-            ax.set_title(str(imt) + ' (median)', fontsize='12')
-        elif mtxs_type == '84th_perc':
-            ax.set_title(str(imt) + ' (84th percentile)', fontsize='12')
-        else:
-            assert mtxs_type == '16th_perc'
-            ax.set_title(str(imt) + ' (16th percentile)', fontsize='12')
+            matrix_z[imt], ax=ax, orientation='right', labels=labels_per_imt[imt])
+        unit = 'ln' if is_ln_imt(imt) else get_imtl_unit(imt)
+        ax.set_xlabel(f'Euclidean Distance ({unit} units)', fontsize='12')
+        ax.set_title(f'{imt} ({PERCENTILES[mtxs_type][0]})', fontsize='12')
             
     # Remove final plot if not required
     if len(imt_list) >= 3 and len(imt_list)/2 != int(len(imt_list)/2):
@@ -961,13 +768,12 @@ def plot_cluster_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
     
     # Save
     pyplot.savefig(namefig, bbox_inches='tight', dpi=200, pad_inches=0.5)
-    pyplot.tight_layout() 
     pyplot.close()
     
     return matrix_z
 
 
-def plot_matrix_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
+def plot_matrix_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type, lt_labels={}):
     """
     Plot Euclidean distance matrices for given run configuration.
     :param imt_list:
@@ -975,38 +781,24 @@ def plot_matrix_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
     :param gmpe_list:
         A list e.g. ['BooreEtAl2014', 'CauzziEtAl2014']
     :param mtxs:
-        Matrix of predicted ground-motion for each gmpe per imt 
+        Matrix of predicted ground-motion (in natural log) for each gmpe per imt
     :param namefig:
         filename for outputted figure.
     :param mtxs_type:
         type of predicted ground-motion matrix being computed in
         compute_matrix_gmpes (either median or 84th or 16th percentile)
+    :param lt_labels:
+        Custom labels of the logic trees e.g. {'lt_gmc_1': 'Updated LT'}
     """
     # Euclidean
     matrix_dist = {}
+    labels_per_imt = {}
 
     # Loop over IMTs
     for i, imt in enumerate(imt_list):
 
-        # Get the data matrix
-        data = mtxs[imt]   
-
-        # gmm labels and configs
-        labels = gmpe_list.copy()
-        gmm_configs = mtxs['gmpe_list'].copy()
-
-        # Add the weighted LTs if any too
-        for key in mtxs.keys():
-            check = f"{imt}_lt_gmc"
-            if check in key:
-                data = np.vstack((data, mtxs[key]))
-                labels.append(key.split(f"{imt}_")[1]) # Add label
-                gmm_configs.append(check)
-
-        # If only need gmm LT drop the gmms included in it
-        keep = np.array(['plot_lt_only' not in gmm for gmm in gmm_configs])
-        data = data[keep] 
-        labels = [gmm for k, gmm in zip(keep, labels) if k]
+        # Get the data matrix and labels
+        data, labels_per_imt[imt], _, _ = get_euclidean_data(imt, gmpe_list, mtxs, lt_labels)
 
         # Agglomerative clustering
         dist = squareform(pdist(data, 'euclidean'))
@@ -1031,15 +823,10 @@ def plot_matrix_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
         ax.imshow(matrix_dist[imt], cmap='gray') 
         
         # Add title
-        if mtxs_type == 'median':
-            ax.set_title(str(imt) + ' (median)', fontsize='14')
-        elif mtxs_type == '84th_perc':
-            ax.set_title(str(imt) + ' (84th percentile)', fontsize='14')
-        else:
-            assert mtxs_type == '16th_perc'
-            ax.set_title(str(imt) + ' (16th percentile)', fontsize='14')
+        ax.set_title(f'{imt} ({PERCENTILES[mtxs_type][0]})', fontsize='14')
 
         # Add axis ticks
+        labels = labels_per_imt[imt]
         ax.xaxis.set_ticks([n for n in range(len(labels))])
         ax.xaxis.set_ticklabels(labels, rotation=40)
         ax.yaxis.set_ticks([n for n in range(len(labels))])
@@ -1054,13 +841,71 @@ def plot_matrix_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type):
 
     # Save
     pyplot.savefig(namefig, bbox_inches='tight', dpi=200, pad_inches=0.2)
-    pyplot.tight_layout()        
     pyplot.close()
     
     return matrix_dist
 
 
 ### Utils for plots
+def get_scenarios(config):
+    """
+    Get the magnitude, depth and ztor (None if not specified) of each scenario.
+    """
+    return [(mag,
+             config.depth_list[m],
+             config.ztor[m] if config.ztor != -999 else None)
+            for m, mag in enumerate(config.mag_list)]
+
+
+def get_curves(config, gmm, scenario, imts, maxR):
+    """
+    Get the attenuation curves of a GMM for the given scenario.
+
+    :param gmm:
+        A GSIM instance
+    :param scenario:
+        The magnitude, depth and ztor (see get_scenarios)
+    :param imts:
+        A list e.g. ['PGA', 'SA(0.1)', 'SA(1.0)']
+    :return:
+        The distances, and a dictionary with the mean and the total sigma (as
+        provided by the GMM) of each IMT. They are nan for an unsupported IMT
+    """
+    mag, depth, ztor = scenario
+    imts = list(dict.fromkeys(imts)) # Each IMT is only needed once
+
+    # Get rupture params
+    strike, dip, aratio = get_rup_pars(
+        config.strike, config.dip, config.rake, config.aratio, config.trt)
+
+    # Get attenuation curves
+    mean, std, r_vals, _, _ = att_curves(gmm,
+                                         mag,
+                                         config.lon,
+                                         config.lat,
+                                         depth,
+                                         ztor,
+                                         aratio,
+                                         strike,
+                                         dip,
+                                         config.rake,
+                                         config.trt,
+                                         config.rup,
+                                         config.vs30,
+                                         config.z1pt0,
+                                         config.z2pt5,
+                                         config.z1pt4,
+                                         maxR,
+                                         1, # Step of 1 km for site spacing
+                                         imts,
+                                         config.dist_type,
+                                         config.up_or_down_dip,
+                                         config.volc_back_arc,
+                                         config.eshm20_region)
+
+    return r_vals, {imt: (mean[0][i], std[0][i]) for i, imt in enumerate(imts)}
+
+
 def get_colors(custom_color_flag, custom_color_list):
     """
     Get list of colors for plots.
@@ -1071,6 +916,25 @@ def get_colors(custom_color_flag, custom_color_list):
         return COLORS
 
 
+def get_scenario_key(mag, depth, ztor, dip, rake):
+    """
+    Get string describing the scenario (ztor is only included if specified).
+    """
+    key = f'Mw = {mag}, depth = {depth} km, dip = {dip} deg, rake = {rake} deg'
+    if ztor is not None:
+        key += f', ztor = {ztor} km'
+
+    return key
+
+
+def get_lt_weight(weight, imt):
+    """
+    Get the logic tree weight of a GMM for the given IMT (the weights within
+    a GMC XML can be IMT-dependent).
+    """
+    return weight if np.isscalar(weight) else weight[str(imt)]
+
+
 ### Trellis Utils ###
 def trellis_data(gmpe,
                  r_vals,
@@ -1079,37 +943,36 @@ def trellis_data(gmpe,
                  min_sigma,
                  col,
                  nstd,
+                 imt,
                  lt_vals_gmc,
                  lt_weights):
     """
     Plot predictions of a single GMPE (if required) and compute weighted
-    predictions from logic tree(s) (again if required).
+    predictions from logic tree(s) (again if required). The predictions
+    are in the units provided by the GMPE, and therefore the weights are
+    applied to the natural log of the predictions (except for MMI and JMA).
     """
     # If plotting not only the logic trees, plot each GMPE
     if 'plot_lt_only' not in str(gmpe): 
         pyplot.plot(
-            r_vals, np.exp(mean), color = col, linewidth=2, linestyle='-', label=clean_gmm_label(gmpe))
+            r_vals, to_linear(mean, imt), color = col, linewidth=2, linestyle='-', label=clean_gmm_label(gmpe))
         
         # Plot mean with plus/minus sigma too if required
         if nstd > 0:
-            pyplot.plot(r_vals, add_sigma, linewidth=0.75, color=col, linestyle='-.')
-            pyplot.plot(r_vals, min_sigma, linewidth=0.75, color=col, linestyle='-.')
+            pyplot.plot(r_vals, to_linear(add_sigma, imt), linewidth=0.75, color=col, linestyle='-.')
+            pyplot.plot(r_vals, to_linear(min_sigma, imt), linewidth=0.75, color=col, linestyle='-.')
     
     # Now compute the weighted logic trees
     for gmc in lt_vals_gmc.keys():
         if lt_weights[gmc] is None:
             pass
         elif gmpe in lt_weights[gmc]:
-            if lt_weights[gmc][gmpe] is not None:
+            wt = get_lt_weight(lt_weights[gmc][gmpe], imt)
+            if wt > 0: # A GMM without weight might not support the IMT
+                lt_vals_gmc[gmc][gmpe] = {'median': mean*wt}
                 if nstd > 0:
-                    lt_vals_gmc[gmc][gmpe] = {
-                                'median': np.exp(mean)*lt_weights[gmc][gmpe],
-                                'add_sigma': add_sigma*lt_weights[gmc][gmpe],
-                                'min_sigma': min_sigma*lt_weights[gmc][gmpe]
-                                }
-                else:
-                    lt_vals_gmc[gmc][
-                        gmpe] = {'median': np.exp(mean)*lt_weights[gmc][gmpe]}
+                    lt_vals_gmc[gmc][gmpe]['add_sigma'] = add_sigma*wt
+                    lt_vals_gmc[gmc][gmpe]['min_sigma'] = min_sigma*wt
                     
     return lt_vals_gmc
 
@@ -1124,6 +987,7 @@ def trellis_logic_trees(config,
                         i,
                         m,
                         dep,
+                        ztor,
                         dip,
                         rake,
                         cfg_key,
@@ -1149,6 +1013,7 @@ def trellis_logic_trees(config,
                         i,
                         m,
                         dep,
+                        ztor,
                         dip,
                         rake,
                         key_gmc,
@@ -1166,6 +1031,7 @@ def lt_trellis_plot(config,
                     i,
                     m,
                     dep,
+                    ztor,
                     dip,
                     rake,
                     key_gmc,
@@ -1175,15 +1041,17 @@ def lt_trellis_plot(config,
                     minus_sig_gmc):
     """
     Plot trellis from the given GMPE logic tree and add the curves to the
-    given dicts of median, plus sigma and minus sigma curves.
+    given dicts of median, plus sigma and minus sigma curves. Each curve is
+    the exponential of the weighted mean of the natural log of the curves of
+    the GMPEs (or the weighted mean of the curves for MMI and JMA).
     """
     # Get key describing mag-imt combo and some other event info  
-    mk = (f'IMT = {i}, Mw = {m}, depth = {dep} km, dip = {dip} deg, rake = {rake} deg')
+    mk = f'IMT = {i}, {get_scenario_key(m, dep, ztor, dip, rake)}'
 
     # Get logic tree 
     lt_df_gmc = pd.DataFrame(lt_vals_gmc, index=['median', 'add_sigma', 'min_sigma'])
     
-    lt_median = lt_df_gmc.loc['median'].sum()
+    lt_median = to_linear(lt_df_gmc.loc['median'].sum(), i)
     median_gmc[mk] = lt_median
     pyplot.plot(r_vals,
                 lt_median,
@@ -1194,8 +1062,8 @@ def lt_trellis_plot(config,
                 zorder=100)
 
     if nstd > 0:
-        lt_add = lt_df_gmc.loc['add_sigma'].sum()
-        lt_min = lt_df_gmc.loc['min_sigma'].sum()
+        lt_add = to_linear(lt_df_gmc.loc['add_sigma'].sum(), i)
+        lt_min = to_linear(lt_df_gmc.loc['min_sigma'].sum(), i)
 
         plus_sig_gmc[mk] = lt_add
         minus_sig_gmc[mk] = lt_min
@@ -1233,9 +1101,12 @@ def update_trellis_plots(mag, imt, m, i, dep, vs30, minR, maxR, r_vals, imt_list
     min_r_val = min(r_vals[r_vals>=1])
     pyplot.xlim(np.max([min_r_val, minR]), maxR)
 
-    # And make loglog
-    pyplot.loglog()
-    
+    # And make loglog (macroseismic intensities are plotted on a linear axis)
+    if is_ln_imt(imt):
+        pyplot.loglog()
+    else:
+        pyplot.semilogx()
+
 
 def filter_flatfile_trellis(data, imt, mag, depth, vs30, dist_type):
     """
@@ -1265,17 +1136,51 @@ def filter_flatfile_trellis(data, imt, mag, depth, vs30, dist_type):
     
 
 ### Spectra Utils ###
+def get_spectra(config, gmm, scenario, imts):
+    """
+    Get the spectra of a GMM for the given scenario by interpolating its
+    attenuation curves to each of the distances within the config.
+
+    :param gmm:
+        A GSIM instance
+    :param scenario:
+        The magnitude, depth and ztor (see get_scenarios)
+    :param imts:
+        A list of the IMTs (PGA and SA) of the spectra
+    :return:
+        The mean and the total sigma (in natural log) as two arrays of shape
+        (num. distances, num. periods)
+    """
+    # Ensure r_vals covers requested dists (rup extent shrinks rrup)
+    maxR = max(SPECTRA_RMAX, max(config.dist_list) + 50)
+    r_vals, preds = get_curves(config, gmm, scenario, [imt.string for imt in imts], maxR)
+
+    # Check the distances are within the attenuation curves
+    for dist in config.dist_list:
+        if dist < r_vals.min() or dist > r_vals.max():
+            raise_spectra_dist_error(dist, config.dist_type, r_vals)
+
+    # Interpolate for distances
+    order = np.argsort(r_vals, kind='stable')
+    mean, std = [np.transpose([np.interp(config.dist_list, r_vals[order], vals[i][order])
+                               for vals in preds.values()]) for i in range(2)]
+
+    return mean, std
+
+
 def spectra_data(gmpe,
                  nstd,
                  gmc_weights,
                  rs_50p,
                  rs_add_sigma,
                  rs_min_sigma,
+                 imts,
                  lt_vals,
                  sk):
     """
     Store the spectra for given GMM and if required handle the gmpe
-    logic trees.
+    logic trees. The logic tree weights are applied to the natural log
+    of the spectra.
     """
     # Store the non-weighted spectra values for given gmm
     lt_vals['med'][gmpe][sk] = rs_50p
@@ -1288,74 +1193,55 @@ def spectra_data(gmpe,
         if gmc_weights[gmc] is None:
             continue
         elif gmpe in gmc_weights[gmc]:
-            if gmc_weights[gmc][gmpe] is not None:
-                rs_50p_w = np.zeros(len(rs_50p))
-                rs_add_sigma_w = np.zeros(len(rs_add_sigma))
-                rs_min_sigma_w = np.zeros(len(rs_min_sigma))
-                for idx, rs in enumerate(rs_50p):
-                    rs_50p_w[idx] = rs*gmc_weights[gmc][gmpe]
-                    if nstd > 0:
-                        rs_add_sigma_w[idx] = rs_add_sigma[idx]*gmc_weights[gmc][gmpe]
-                        rs_min_sigma_w[idx] = rs_min_sigma[idx]*gmc_weights[gmc][gmpe]
+            wts = np.array([get_lt_weight(gmc_weights[gmc][gmpe], imt) for imt in imts])
 
-                # Store the weighted median for the gmm
-                lt_vals['med_wei'][gmc][gmpe][sk] = rs_50p_w
+            # Store the weighted median for the gmm
+            lt_vals['med_wei'][gmc][gmpe][sk] = weight_spectrum(rs_50p, wts)
 
-                # And if nstd > 0 store these weighted branches too
-                if nstd > 0:
-                    lt_vals['add_wei'][gmc][gmpe][sk] = rs_add_sigma_w
-                    lt_vals['min_wei'][gmc][gmpe][sk] = rs_min_sigma_w
+            # And if nstd > 0 store these weighted branches too
+            if nstd > 0:
+                lt_vals['add_wei'][gmc][gmpe][sk] = weight_spectrum(rs_add_sigma, wts)
+                lt_vals['min_wei'][gmc][gmpe][sk] = weight_spectrum(rs_min_sigma, wts)
 
-    return {
-        'lt_gmc_1': [lt_vals['med_wei']['lt_gmc_1'],
-                     lt_vals['add_wei']['lt_gmc_1'],
-                     lt_vals['min_wei']['lt_gmc_1']],
-        'lt_gmc_2': [lt_vals['med_wei']['lt_gmc_2'],
-                     lt_vals['add_wei']['lt_gmc_2'],
-                     lt_vals['min_wei']['lt_gmc_2']],
-        'lt_gmc_3': [lt_vals['med_wei']['lt_gmc_3'],
-                     lt_vals['add_wei']['lt_gmc_3'],
-                     lt_vals['min_wei']['lt_gmc_3']],
-        'lt_gmc_4': [lt_vals['med_wei']['lt_gmc_4'],
-                     lt_vals['add_wei']['lt_gmc_4'],
-                     lt_vals['min_wei']['lt_gmc_4']]
-                     }
+    return {gmc: [lt_vals['med_wei'][gmc],
+                  lt_vals['add_wei'][gmc],
+                  lt_vals['min_wei'][gmc]] for gmc in gmc_weights}
+
+
+def weight_spectrum(spectrum, weights):
+    """
+    Apply the logic tree weight for each period to the natural log of the
+    spectrum. A GMM without weight might not support the period (i.e. nan).
+    """
+    return np.where(weights > 0, np.log(spectrum)*weights, 0.)
 
 
 def spectra_logic_trees(config,
                         ax,
-                        gmpe_list,
                         nstd,
                         period,
                         key_gmc,
                         ltv,
                         sk):
     """
-    Manages plotting and handling of the spectra for each logic tree.
+    Manages plotting and handling of the spectra for each logic tree. Each
+    spectrum is the exponential of the weighted mean of the natural log of
+    the spectra of the GMPEs.
     """
-    # Get identifier for given GMC in the toml GMMs
-    check = f'lt_weight_gmc{key_gmc.split("lt_gmc_")[1]}'
-
-    # Store medians
-    wt_per_gmpe_gmc = {
-        gmpe: ltv[0][gmpe][sk] for gmpe in gmpe_list if check in str(gmpe)
-        }
+    # Store medians (only the GMMs within the given LT have a dict in here)
+    wt_per_gmpe_gmc = {gmpe: ltv[0][gmpe][sk] for gmpe in ltv[0]}
     # NOTE: The LT is nan for periods not supported by all of its GMMs
-    lt_median = pd.DataFrame(
-        wt_per_gmpe_gmc, index=period).sum(axis=1, skipna=False).to_dict()
+    lt_median = np.exp(pd.DataFrame(
+        wt_per_gmpe_gmc, index=period).sum(axis=1, skipna=False)).to_dict()
 
     # And plus/minus sigmas too if required
     if nstd > 0:
-        wt_add_sig = {
-            gmpe: ltv[1][gmpe][sk] for gmpe in gmpe_list if check in str(gmpe)
-        }
-        wt_min_sig = {
-            gmpe: ltv[2][gmpe][sk] for gmpe in gmpe_list if check in str(gmpe)
-        }
-        lt_add_sig = pd.DataFrame(
-            wt_add_sig, index=period).sum(axis=1, skipna=False).to_dict()
-        lt_min_sig = pd.DataFrame(
-            wt_min_sig, index=period).sum(axis=1, skipna=False).to_dict()
+        wt_add_sig = {gmpe: ltv[1][gmpe][sk] for gmpe in ltv[0]}
+        wt_min_sig = {gmpe: ltv[2][gmpe][sk] for gmpe in ltv[0]}
+        lt_add_sig = np.exp(pd.DataFrame(
+            wt_add_sig, index=period).sum(axis=1, skipna=False)).to_dict()
+        lt_min_sig = np.exp(pd.DataFrame(
+            wt_min_sig, index=period).sum(axis=1, skipna=False)).to_dict()
     else:
         lt_add_sig = {}
         lt_min_sig = {}

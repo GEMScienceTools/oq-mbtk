@@ -42,8 +42,6 @@ from openquake.smt.residuals.parsers.base_database_parser import SMDatabaseReade
 from openquake.smt import utils
 
 
-HDEFS = ["Geometric", "rotD00", "rotD50", "rotD100"]
-
 HEADERS = ["event_id",
            "event_time",
            "event_trt_from_classifier",
@@ -90,6 +88,10 @@ HEADERS = ["event_id",
 
 M_PRECEDENCE = ["Mw", "Ms", "ML"]
 
+# Options for the station backarc flag
+BACKARC_FLAGS = {"no info provided": False, "0": False, "0.0": False,
+                 "1": True, "1.0": True}
+
 
 class GEMFlatfileParser(SMDatabaseReader):
     """
@@ -109,22 +111,9 @@ class GEMFlatfileParser(SMDatabaseReader):
                 if hdr not in headers:
                     raise ValueError("Required header %s is missing in file" % hdr)
             self.database = GroundMotionDatabase(self.id, self.name)
-            counter = 0
-            for row in reader:
-                # Build the metadata
-                record = self._parse_record(row)
-                if record:
-                    # Parse the strong motion
-                    record = parse_ground_motion(
-                        os.path.join(location, "records"), row, record, headers)
-                    self.database.records.append(record)
-                else:
-                    print("Record with sequence number %s is null/invalid"
-                          % "{:s}-{:s}".format(row["event_id"], row["station_code"]))
-                if (counter % 100) == 0:
-                    print("Processed record %s - %s" % (str(counter), record.id))
-
-                counter += 1
+            records = os.path.join(location, "records")
+            self.parse_rows(reader, lambda row, record: parse_ground_motion(
+                records, row, record, headers))
 
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, flatfile_directory):
@@ -345,25 +334,19 @@ class GEMFlatfileParser(SMDatabaseReader):
             # some GMMs lack site terms, but good way to prevent confusing
             # nans in the expected values which appear when computing stats)
             raise ValueError(f"A vs30 value is missing for {site_id}")
-        if  metadata["vs30_meas_type"] == "measured":
+        # The method can be given after the flag e.g. "measured (MASW)"
+        if metadata["vs30_meas_type"].strip().lower().startswith("measured"):
             vs30_measured = 1
         else:
             vs30_measured = 0 # Inferred
 
         # Get station backarc flag
-        ba = metadata["st_backarc"]
-        if ba == "no info provided":
-            st_backarc = False
-        elif int(ba) == 0:
-            st_backarc = False
-        else:
-            try:
-                assert int(ba) == 1
-                st_backarc = True
-            except:
-                raise ValueError(
-                    "Invalid option for station backarc in GEM Flatfile "
-                    "(can be a value of 0, 1 or 'no info provided').")
+        ba = metadata["st_backarc"].strip()
+        if ba not in BACKARC_FLAGS:
+            raise ValueError(
+                f"Invalid option for station backarc in GEM Flatfile ({ba!r} is "
+                f"given, but must be 0, 1 or 'no info provided').")
+        st_backarc = BACKARC_FLAGS[ba]
 
         # Make the site object
         site = RecordSite(site_id,

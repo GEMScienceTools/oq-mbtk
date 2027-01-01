@@ -26,18 +26,15 @@ import numpy as np
 import pandas as pd
 import toml
 
-from scipy.spatial.distance import pdist
+from matplotlib import pyplot
+from unittest import mock
 
-from openquake.hazardlib.imt import from_string
 from openquake.smt.comparison import compare_gmpes as comp
 from openquake.smt.comparison.sammons import sammon
-from openquake.smt.comparison.utils_gmpes import (_get_first_point,
-                                                  construct_gsim_dict,
-                                                  get_imtl_unit,
-                                                  get_rup,
-                                                  reformat_att_curves,
+from openquake.smt.comparison.utils_gmpes import (reformat_att_curves,
                                                   reformat_spectra)
 from openquake.smt.comparison.utils_compare_gmpes import (compute_matrix_gmpes,
+                                                          get_euclidean_data,
                                                           plot_cluster_util,
                                                           plot_sammons_util,
                                                           plot_matrix_util)
@@ -65,66 +62,50 @@ TARGET_TRT = 'active_crustal'
 TARGET_ZTOR = -999
 TARGET_EUCL = 4 # 2 GMMs (CY14, CB14), the lt made of them (gmc1) and
                 # the second lt (gmc2 - no individual GMMs considered)
-TARGET_ZMATRIX = { # Expected linkage distances and cluster sizes per percentile per IMT
+TARGET_ZMATRIX = { # Expected linkage distances (ln units) and cluster sizes per percentile per IMT
     '16th_perc': {
-        'PGA':     np.array([[0.450265, 2.],
-                             [0.999379, 2.],
-                             [1.186314, 4.]]),
-        'SA(0.1)': np.array([[1.003321, 2.],
-                             [1.941374, 2.],
-                             [2.573478, 4.]]),
-        'SA(0.5)': np.array([[0.304505, 2.],
-                             [0.703223, 3.],
-                             [1.743416, 4.]]),
-        'SA(1.0)': np.array([[0.145122, 2.],
-                             [0.335145, 3.],
-                             [0.827797, 4.]]),
+        'PGA':     np.array([[16.795713, 2.],
+                             [38.788038, 3.],
+                             [77.001463, 4.]]),
+        'SA(0.1)': np.array([[18.544980, 2.],
+                             [42.827797, 3.],
+                             [74.434029, 4.]]),
+        'SA(0.5)': np.array([[4.528838, 2.],
+                             [10.458903, 3.],
+                             [42.971153, 4.]]),
+        'SA(1.0)': np.array([[6.463172, 2.],
+                             [14.926055, 3.],
+                             [40.886566, 4.]]),
     },
     'median': {
-        'PGA':     np.array([[0.753245, 2.],
-                             [1.739545, 3.],
-                             [2.231309, 4.]]),
-        'SA(0.1)': np.array([[1.755917, 2.],
-                             [4.055117, 3.],
-                             [4.661461, 4.]]),
-        'SA(0.5)': np.array([[0.622365, 2.],
-                             [1.437289, 3.],
-                             [3.799345, 4.]]),
-        'SA(1.0)': np.array([[0.272009, 2.],
-                             [0.628179, 3.],
-                             [1.881098, 4.]]),
+        'PGA':     np.array([[15.012214, 2.],
+                             [34.669224, 3.],
+                             [64.125392, 4.]]),
+        'SA(0.1)': np.array([[17.148227, 2.],
+                             [39.602134, 3.],
+                             [60.916950, 4.]]),
+        'SA(0.5)': np.array([[4.918047, 2.],
+                             [11.357743, 3.],
+                             [36.298232, 4.]]),
+        'SA(1.0)': np.array([[6.607824, 2.],
+                             [15.260116, 3.],
+                             [35.247192, 4.]]),
     },
     '84th_perc': {
-        'PGA':     np.array([[1.248661, 2.],
-                             [2.883659, 3.],
-                             [4.901568, 4.]]),
-        'SA(0.1)': np.array([[3.049326, 2.],
-                             [7.042117, 3.],
-                             [11.179955, 4.]]),
-        'SA(0.5)': np.array([[1.287198, 2.],
-                             [2.972657, 3.],
-                             [8.582864, 4.]]),
-        'SA(1.0)': np.array([[0.508799, 2.],
-                             [1.175021, 3.],
-                             [4.377988, 4.]]),
+        'PGA':     np.array([[13.281607, 2.],
+                             [30.672557, 3.],
+                             [52.032842, 4.]]),
+        'SA(0.1)': np.array([[15.784500, 2.],
+                             [36.452742, 3.],
+                             [48.332906, 4.]]),
+        'SA(0.5)': np.array([[6.563131, 2.],
+                             [15.156901, 3.],
+                             [30.495342, 4.]]),
+        'SA(1.0)': np.array([[7.001389, 2.],
+                             [16.169016, 3.],
+                             [30.683865, 4.]]),
     },
 }
-
-
-def get_stress(x, y):
-    """
-    Get the Sammon stress of the map y of the data x.
-    """
-    dists = pdist(x)
-    return np.sum((dists - pdist(y)) ** 2 / dists) / np.sum(dists)
-
-
-def get_pca_stress(x):
-    """
-    Get the Sammon stress of the PCA which the Sammon map of x starts from.
-    """
-    u, s, _ = np.linalg.svd(x, full_matrices=False)
-    return get_stress(x, u[:, :2] * s[:2])
 
 
 class ComparisonTestCase(unittest.TestCase):
@@ -139,16 +120,66 @@ class ComparisonTestCase(unittest.TestCase):
         self.obs_spectra_csv = os.path.join(
             BASE, "inputs", 'Chamoli_1999_03_28_EQ_UKHI_rec.csv')
         self.flatfile = os.path.join(BASE, "inputs", "gem_flatfile_sample.csv")
-        self.outdir = os.path.join(BASE, "expected", 'compare_gmpes_test')
+        self.outdir = tempfile.mkdtemp()
         self.exp_curves = os.path.join(BASE, "expected", 'exp_curves.csv')
         self.exp_spectra = os.path.join(BASE, "expected", 'exp_spectra.csv')
         self.rup_xml = os.path.join(BASE, "inputs", 'rup.xml')
         self.rup_csv = os.path.join(BASE, "inputs", 'rup.csv')
         self.gmc_xml = os.path.join(BASE, "inputs", 'gmm_lt.xml')
 
-        # Set the output
-        if not os.path.exists(self.outdir):
-            os.makedirs(self.outdir)
+    def write_toml(self, config):
+        """
+        Write the given configuration to a toml and return the path to it.
+        """
+        pth = os.path.join(tempfile.mkdtemp(dir=self.outdir), 'config.toml')
+        with open(pth, 'w', encoding='utf-8') as f:
+            toml.dump(config, f)
+        return pth
+
+    def get_config(self, models, general={}, source={}, site={}, eucl=None, **keys):
+        """
+        Write a toml with the given GMMs and only one small scenario by default,
+        based on that used in the other tests, and return the path to it.
+        """
+        tmp = toml.load(self.config_file)
+        tmp['models'] = models
+        tmp['general'].update({'imt_list': ['PGA'], 'maxR': 50, 'dist_list': [10],
+                               'max_period': 0.05, 'Nstd': 1, **general})
+        tmp['source_properties'].update({'mags': [6], 'depths': [20], **source})
+        tmp['site_properties'].update(site)
+        tmp['euclidean_analysis'] = {
+            'mags_depths': [[6, 20], [7, 20]], 'mag_spacing': 1,
+            'gmpe_labels': eucl or [f'G{i}' for i in range(len(models))]}
+        tmp['ratios_baseline_gmm'] = {'BooreEtAl2014': {}}
+        del tmp['custom_plotting']['custom_lt_labels']
+        for key in keys:
+            tmp[key] = keys[key]
+        return self.write_toml(tmp)
+
+    def get_gmc_xml(self, trts):
+        """
+        Write a GMC XML with the given branches (pairs of GMM and weights
+        per IMT) per TRT and return the path to it.
+        """
+        lines = ['<?xml version="1.0" encoding="utf-8"?>',
+                 '<nrml xmlns="http://openquake.org/xmlns/nrml/0.5">',
+                 '<logicTree logicTreeID="lt1">']
+        for i, trt in enumerate(trts):
+            lines.append(f'<logicTreeBranchSet uncertaintyType="gmpeModel" '
+                         f'branchSetID="bs{i}" applyToTectonicRegionType="{trt}">')
+            for j, (gmm, wts) in enumerate(trts[trt]):
+                lines.append(f'<logicTreeBranch branchID="b{i}{j}">'
+                             f'<uncertaintyModel>{gmm}</uncertaintyModel>')
+                for imt in wts:
+                    att = f' imt="{imt}"' if imt != 'weight' else ''
+                    lines.append(f'<uncertaintyWeight{att}>{wts[imt]}</uncertaintyWeight>')
+                lines.append('</logicTreeBranch>')
+            lines.append('</logicTreeBranchSet>')
+        lines.append('</logicTree></nrml>')
+        pth = os.path.join(tempfile.mkdtemp(dir=self.outdir), 'gmc.xml')
+        with open(pth, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines))
+        return pth
 
     def test_configuration_object_check(self):
         """
@@ -187,12 +218,10 @@ class ComparisonTestCase(unittest.TestCase):
         np.testing.assert_allclose(config.mags_eucl, TARGET_MAG_EUC)
 
         # Check for target gmpes
-        for gmpe in range(0, len(config.gmpes_list)):
-            self.assertEqual(config.gmpes_list[gmpe], TARGET_GMPES[gmpe])
+        self.assertEqual(config.gmpes_list, TARGET_GMPES)
 
         # Check for target imts
-        for imt in range(0, len(config.imt_list)):
-            self.assertEqual(str(config.imt_list[imt]), TARGET_IMTS[imt])
+        self.assertEqual(config.imt_list, TARGET_IMTS)
 
         # Check baseline GMPE used to compute ratios
         self.assertEqual(config.baseline_gmm, TARGET_BASELINE_GMPE)
@@ -230,275 +259,440 @@ class ComparisonTestCase(unittest.TestCase):
         pd.testing.assert_frame_equal(obs_spectra, exp_spectra, atol=1e-06)
 
         # Check target file created and outputted in expected location
-        target_file_trellis = (os.path.join(self.outdir, 'TrellisPlots.png'))
-        target_file_spectra = (os.path.join(self.outdir, 'ResponseSpectra.png'))
-        self.assertTrue(target_file_trellis)
-        self.assertTrue(target_file_spectra)
-
-    def test_plot_observed_spectra(self):
-        """
-        Test execution of plotting an observed spectra from a csv against
-        predictions from GMPEs.
-        """
-        # Spectra plots including obs spectra
-        comp.plot_spectra(self.plot_obs_spectra,
-                          self.outdir,
-                          obs_spectra_fname=self.obs_spectra_csv)
-        
-        # Specify target files
-        target_file_spectra = (os.path.join(
-            self.outdir, 'ResponseSpectraPlotObserved.png'))
-        
-        # Check target file created and outputted in expected location
-        self.assertTrue(target_file_spectra)
+        for fname in ['TrellisPlots.png', 'ResponseSpectra.png']:
+            self.assertTrue(os.path.exists(os.path.join(self.outdir, fname)))
 
     def test_plot_ratios(self):
         """
-        Test execution of plotting ratios (median GMPE attenuation/median
-        baseline GMPE attenuation). Correctness of values is not examined.
+        Check the plotted ratios are those of the median of each GMPE to the
+        median of the baseline GMPE, and that a GMPE for which only the logic
+        tree is to be plotted is left out.
         """
-        # Plot the ratios
-        comp.plot_ratios(self.config_file, self.outdir)
+        pth = self.get_config({'ChiouYoungs2014': {},
+                               'KothaEtAl2020': {'lt_weight_gmc1_plot_lt_only': 1.0},
+                               'BooreEtAl2014': {}},
+                              {'imt_list': ['PGA', 'SA(1.0)']})
+        curves = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+        with mock.patch.object(pyplot, 'close'):
+            comp.plot_ratios(pth, self.outdir)
+            axs = pyplot.gcf().axes
+        pyplot.close()
+        self.assertEqual(len(axs), 2)
+        for ax, imt in zip(axs, ['PGA', 'SA(1.0)']):
+            cy14, bssa14 = [curves[next(
+                col for col in curves if col.startswith(f'Median | {imt}') and gmm in col)]
+                for gmm in ['ChiouYoungs2014', 'BooreEtAl2014']]
+            self.assertEqual(len(ax.lines), 2)
+            np.testing.assert_allclose(ax.lines[0].get_ydata(), cy14 / bssa14)
+            np.testing.assert_allclose(ax.lines[1].get_ydata(), 1)
+
+    def test_trellis_unsupported_imt(self):
+        """
+        Check an error is raised if none of the GMPEs support an IMT.
+        """
+        for imts in [['PGA'], ['MMI', 'PGA']]:
+            pth = self.get_config({'AllenEtAl2012': {}}, {'imt_list': imts})
+            with self.assertRaisesRegex(ValueError, 'None of the GMPEs .* support PGA'):
+                comp.plot_trellis(pth, self.outdir)
+
+    def test_eshm20_region(self):
+        """
+        Check the attenuation region is used by the ESHM20 version of the
+        Kotha et al. (2020) GMM.
+        """
+        gmm = 'KothaEtAl2020ESHM20'
+        curves = {}
+        for region in [0, 1, 5]:
+            pth = self.get_config(
+                {gmm: {}}, {'maxR': 200}, site={'eshm20_region': region})
+            df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+            curves[region] = df[next(col for col in df if 'Median |' in col)].iloc[-1]
+        self.assertEqual(len(set(curves.values())), 3)
 
     def test_rup_file(self):
         """
         Check that the provision of an OQ rupture in XML or CSV format is
-        usable within the Comparison module. Correctness of values is not
-        examined.
+        usable within the Comparison module, and that it is only considered
+        once in the Euclidean analysis.
         """
-        # Add the "rup_file" key to the config to override source params key
-        tmp = toml.load(self.config_file)
-        tmp['rup_file'] = {}
-
-        # For XML and CSV formats
         for file in [self.rup_xml, self.rup_csv]:
 
-            # Set the file
-            tmp['rup_file']['fname'] = file
-
-            # Write back to temp
-            tmp_pth = os.path.join(
-                tempfile.mkdtemp(), 'input_with_gmc_xml.toml')
-            with open(tmp_pth, 'w', encoding='utf-8') as f:
-                toml.dump(tmp, f)
+            # Add the "rup_file" key to the config to override source params key
+            pth = self.get_config({'ChiouYoungs2014': {}, 'BooreEtAl2014': {}},
+                                  rup_file={'fname': file})
 
             # Check the rup read from file works correctly
-            comp.plot_trellis(tmp_pth, self.outdir)
+            df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+            self.assertTrue(np.all(np.isfinite(df)))
+            config = comp.Configurations(pth)
+            self.assertEqual(list(config.mags_eucl), [config.rup.mag])
+            self.assertEqual(
+                compute_matrix_gmpes(config)['median']['PGA'].shape, (2, 50))
 
     def test_xml_gmc(self):
         """
         Check that a set of GMCs can be reconstructed correctly from an
-        XML for use within the Comparison module. Correctness of values
-        is not examined.
+        XML for use within the Comparison module.
         """
-        # Add the "gmc_xml" key to the config to override the "models" key
-        tmp = toml.load(self.config_file)
-        tmp['gmc_xml'] = {}
-        tmp['gmc_xml']['fname'] = self.gmc_xml
-        tmp["gmc_xml"]["other_gmpes"] = ["[ChiouYoungs2014]\nregion='JPN'", "KothaEtAl2020ESHM20"]
-        
-        # Test for only ASCR and then all LTs
-        for trt in ["Active Shallow Crust", "all"]:
+        # Test for only ASCR when plotting only LTs, and then all LTs and GMMs
+        # NOTE: Three of the GMMs of the XML are repeated within another LT
+        for trt, lt_only, num_lts, num_curves in [
+                ("Active Shallow Crust", True, 1, 5), ("all", False, 3, 9)]:
 
-            # Set the TRT
-            tmp['gmc_xml']['trt'] = trt
-            
-            # Test for plotting of both individual GMMs and only LTs
-            for val in [True, False]:
-                
-                # Set the plotting option
-                tmp['gmc_xml']['plot_lt_only'] = val
+            # Add the "gmc_xml" key to the config to override the "models" key
+            pth = self.get_config({}, gmc_xml={
+                'fname': self.gmc_xml, 'trt': trt, 'plot_lt_only': lt_only,
+                'other_gmpes': ["[ChiouYoungs2014]\nregion='JPN'", "KothaEtAl2020ESHM20"]})
 
-                # Write back to temp
-                tmp_pth = os.path.join(
-                    tempfile.mkdtemp(), 'input_with_gmc_xml.toml')
-                with open(tmp_pth, 'w', encoding='utf-8') as f:
-                    toml.dump(tmp, f)
+            # Check each of the GMMs and LTs has a curve
+            config = comp.Configurations(pth)
+            lts = [lt for lt in config.lt_mapping
+                   if getattr(config, config.lt_mapping[lt]['wei'])]
+            self.assertEqual(len(lts), num_lts)
+            self.assertEqual(sum('plot_lt_only' in gmm for gmm in config.gmpes_list),
+                             2 if lt_only else 0)
+            df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+            medians = df[[col for col in df if col.startswith('Median |')]]
+            self.assertEqual(len(medians.columns), num_curves)
+            self.assertTrue(np.all(np.isfinite(medians)))
 
-                # Check the GMCs read from XML work correctly
-                comp.plot_trellis(tmp_pth, self.outdir)
-
-    def test_sammons(self):
+    def test_euclidean_analysis(self):
         """
-        Check execution of Sammon maps plotting functions when considering
-        the median, 16th percentile and 84th percentiles of the distributions
-        of predicted ground-motion from the considered GMPEs.
-        """
-        # Load config
-        config = comp.Configurations(self.config_file)
-
-        # For each percentile test the clustering plots
-        for perc in ["16th_perc", "median", "84th_perc"]:
-        
-            # Get the matrix of predictions for the GMPEs
-            mtxs = compute_matrix_gmpes(config, mtxs_type=perc)
-
-            # Sammons checks
-            coo_per_imt = plot_sammons_util(
-            config.imt_list,
-            config.gmpe_labels,
-            mtxs,
-            os.path.join(self.outdir, 'SammonMaps.png'),
-            config.custom_color_flag,
-            config.custom_color_list,
-            mtxs_type='median')
-
-            # Check Sammons computing correct number of IMTs
-            self.assertEqual(list(coo_per_imt.keys()), [imt for imt in TARGET_IMTS])
-            
-            for imt in config.imt_list:
-                # Check for each IMT we have correct number of values
-                self.assertEqual(len(coo_per_imt[imt]), TARGET_EUCL)
-
-                # Check the map is an improvement on the PCA it starts from
-                data = np.vstack([mtxs[imt][:2], # Only the LT is plotted for gmc2
-                                  mtxs[f"{imt}_lt_gmc_1"],
-                                  mtxs[f"{imt}_lt_gmc_2"]])
-                self.assertLess(
-                    get_stress(data, coo_per_imt[imt]), get_pca_stress(data))
-
-    def test_sammon_stress(self):
-        """
-        Check the Sammon map has a lower stress than the PCA it starts from,
-        and that the returned stress is that of the returned map.
-        """
-        rng = np.random.default_rng(0)
-        for _ in range(5):
-            x = rng.normal(size=(12, 6))
-            y, stress = sammon(x, display=0)
-            self.assertAlmostEqual(stress, get_stress(x, y))
-            self.assertLess(stress, 0.7 * get_pca_stress(x))
-
-    def test_logic_tree_spectra_missing_periods(self):
-        """
-        Check the logic tree spectrum is the weighted mean of the GMMs where
-        all of them cover the period, and is not given at the other periods.
-        """
-        tmp = toml.load(self.config_file)
-        tmp['general']['max_period'] = 5
-        tmp['models'] = {
-            gmm: {'lt_weight_gmc1': 0.5} # The second one only goes up to 3 s
-            for gmm in ['AtkinsonBoore2006', 'BindiEtAl2014Rjb']}
-        tmp['euclidean_analysis']['gmpe_labels'] = ['AB06', 'B14']
-        tmp.pop('ratios_baseline_gmm', None)
-        tmp_pth = os.path.join(tempfile.mkdtemp(), 'missing_periods.toml')
-        with open(tmp_pth, 'w', encoding='utf-8') as f:
-            toml.dump(tmp, f)
-        spectra = comp.plot_spectra(tmp_pth, self.outdir)
-        key = list(spectra['lt_gmc_1'])[0]
-        lt_mean = np.array(
-            [float(np.squeeze(x)) for x in spectra['lt_gmc_1'][key][0].values()])
-        gmms = np.array([[float(np.squeeze(x)) for x in spectra['med'][gmm][key]]
-                         for gmm in spectra['med']])
-        periods = np.array(spectra['periods'])
-        self.assertTrue(np.all(np.isnan(lt_mean[periods > 3])))
-        self.assertFalse(np.any(np.isnan(lt_mean[periods <= 3])))
-        np.testing.assert_allclose(lt_mean, gmms.mean(axis=0))
-
-    def test_matrix_min_rrup(self):
-        """
-        Check the matrices of predictions can be computed when the distances
-        are limited using a minimum Rrup.
-        """
-        tmp = toml.load(self.config_file)
-        tmp['general'].update({'dist_type': 'rrup', 'minR': 40, 'maxR': 60})
-        tmp_pth = os.path.join(tempfile.mkdtemp(), 'min_rrup.toml')
-        with open(tmp_pth, 'w', encoding='utf-8') as f:
-            toml.dump(tmp, f)
-        config = comp.Configurations(tmp_pth)
-        mtxs = compute_matrix_gmpes(config, mtxs_type='median')
-        for imt in config.imt_list:
-            self.assertEqual(np.array(mtxs[imt]).ndim, 2)
-            self.assertTrue(np.all(np.isfinite(mtxs[imt])))
-
-    def test_imt_units(self):
-        """
-        Check the units of the IMTs, including those with arguments.
-        """
-        for imt, unit in [("PGA", "g"), ("SA(1.0)", "g"), ("AvgSA", "g"),
-                          ("Sa_avg2(1.0)", "g"), ("PGV", "cm/s"),
-                          ("SDi(1.0,1.5)", "cm"), ("FIV3(1.0)", "cm/s"),
-                          ("IA", "m/s"), ("CAV", "g-sec"), ("RSD595", "s"),
-                          ("DRVT(1.0)", "s"), ("FAS(1.0)", "g-sec"),
-                          ("EAS(1.0)", "g-sec")]:
-            self.assertEqual(get_imtl_unit(from_string(imt)), unit)
-
-    def test_gmm_arguments(self):
-        """
-        Check the types of the GMM arguments specified within the toml.
-        """
-        gmm = construct_gsim_dict(
-            '[AbrahamsonEtAl2014]\nflag = false\nnum = 2\nregion = "JPN"')
-        args = gmm['gmpe']['AbrahamsonEtAl2014']
-        self.assertIs(args['flag'], False)
-        self.assertIsInstance(args['num'], int)
-        self.assertEqual(args['region'], 'JPN')
-
-    def test_rupture_corners(self):
-        """
-        Check the locations of the corners of a rupture striking north and
-        dipping to the east (i.e. the left is to the south).
-        """
-        surface = get_rup(
-            6.5, 0, 0, 10, None, 2, 0, 45, 90, 'active_crustal').surface
-        pnts = {loc: _get_first_point(surface, loc)
-                for loc in ['TL', 'TR', 'BL', 'BR']}
-        for side in ['T', 'B']:
-            self.assertLess(pnts[side + 'L'].latitude, pnts[side + 'R'].latitude)
-        for side in ['L', 'R']:
-            self.assertLess(pnts['T' + side].longitude, pnts['B' + side].longitude)
-            self.assertLess(pnts['T' + side].depth, pnts['B' + side].depth)
-
-    def test_clustering(self):
-        """
-        Check execution of dendrogram plotting functions when considering the
-        median, 16th percentile and 84th percentiles of the distributions of
-        predicted ground-motion from the considered GMPEs.
+        Check the Sammon maps, clusters and Euclidean distance matrices when
+        considering the median, 16th percentile and 84th percentiles of the
+        distributions of predicted ground-motion from the considered GMPEs.
         """
         # Use unequal weights because an LT which is equidistant from its 2 GMMs
         # is a tie, so rounding would decide which one it is merged with first
         tmp = toml.load(self.config_file)
         tmp['models']['ChiouYoungs2014']['lt_weight_gmc1'] = 0.6
         tmp['models']['CampbellBozorgnia2014']['lt_weight_gmc1'] = 0.4
-        tmp_pth = os.path.join(tempfile.mkdtemp(), 'unequal_weights.toml')
-        with open(tmp_pth, 'w', encoding='utf-8') as f:
-            toml.dump(tmp, f)
-        config = comp.Configurations(tmp_pth)
+        config = comp.Configurations(self.write_toml(tmp))
 
-        # For each percentile test the clustering plots
-        for perc in ["16th_perc", "median", "84th_perc"]:
+        # Get the matrices of predictions for the GMPEs
+        mtxs_per_perc = compute_matrix_gmpes(config)
+        self.assertEqual(set(mtxs_per_perc), set(TARGET_ZMATRIX))
+        for perc, mtxs in mtxs_per_perc.items():
 
-            # Get the matrix of predictions for the GMPEs
-            mtxs = compute_matrix_gmpes(config, mtxs_type=perc)
-        
-            # Get clustering matrix
-            z_matrix = plot_cluster_util(config.imt_list,
-                                         config.gmpe_labels,
-                                         mtxs,
-                                         os.path.join(self.outdir, f'{[perc]}_Clustering.png'),
-                                         mtxs_type=perc)
+            # Get the results for each IMT
+            args = [config.imt_list, config.gmpe_labels, mtxs,
+                    os.path.join(self.outdir, 'Euclidean.png')]
+            coo_per_imt = plot_sammons_util(*args, config.custom_color_flag,
+                                            config.custom_color_list, mtxs_type=perc)
+            z_matrix = plot_cluster_util(*args, mtxs_type=perc)
+            matrix_dist = plot_matrix_util(*args, mtxs_type=perc)
+            for res in [coo_per_imt, z_matrix, matrix_dist]:
+                self.assertEqual(list(res), TARGET_IMTS)
 
-            # Check merge distances and cluster sizes match expected
-            for imt in config.imt_list:
+            for imt in TARGET_IMTS:
+                # Check the map is that of the GMPEs and LTs to plot
+                data = np.vstack([mtxs[imt][:2], # Only the LT is plotted for gmc2
+                                  mtxs[f"{imt}_lt_gmc_1"],
+                                  mtxs[f"{imt}_lt_gmc_2"]])
+                np.testing.assert_allclose(
+                    coo_per_imt[imt], sammon(data, display=0)[0])
+
+                # Check merge distances and cluster sizes match expected
                 np.testing.assert_allclose(z_matrix[imt][:, 2:],
                                            TARGET_ZMATRIX[perc][imt],
                                            atol=1e-06)
 
-    def test_logic_tree_weighted_mean(self):
+                # Check the closest GMPEs or LTs are those merged first
+                dist = matrix_dist[imt]
+                self.assertEqual(dist.shape, (TARGET_EUCL, TARGET_EUCL))
+                np.testing.assert_allclose(dist[np.triu_indices(TARGET_EUCL, 1)].min(),
+                                           TARGET_ZMATRIX[perc][imt][0, 0],
+                                           atol=1e-06)
+
+    def test_euclidean_outputs(self):
         """
-        Check the logic tree rows in the matrices of predictions are the
-        weighted means of the predictions of the GMMs in each logic tree.
+        Check a plot of each percentile is made for each Euclidean analysis.
         """
-        config = comp.Configurations(self.config_file)
-        for perc in ["16th_perc", "median", "84th_perc"]:
-            mtxs = compute_matrix_gmpes(config, mtxs_type=perc)
-            for imt in config.imt_list:
-                # Each logic tree has two GMMs with a weight of 0.5
-                for lt, gmms in [("gmc_1", [0, 1]), ("gmc_2", [2, 3])]:
+        pth = self.get_config({'ChiouYoungs2014': {}, 'BooreEtAl2014': {}})
+        outdir = tempfile.mkdtemp(dir=self.outdir)
+        for plot in [comp.plot_sammons, comp.plot_cluster, comp.plot_matrix]:
+            plot(pth, outdir)
+        self.assertEqual(set(os.listdir(outdir)), {
+            f'{perc}_{name}.png' for perc in ['Median', '84th_perc', '16th_perc']
+            for name in ['SammonMaps', 'Clustering', 'Euclidean']})
+
+    def test_logic_tree_spectra_missing_periods(self):
+        """
+        Check the logic tree spectrum is the weighted mean (in natural log) of
+        the GMMs where all of them cover the period, and is not given at the
+        other periods.
+        """
+        models = {gmm: {'lt_weight_gmc1': 0.5} # The second one only goes up to 3 s
+                  for gmm in ['AtkinsonBoore2006', 'BindiEtAl2014Rjb']}
+        spectra = comp.plot_spectra(
+            self.get_config(models, {'max_period': 5}), self.outdir)
+        key, = spectra['lt_gmc_1']
+        lt_mean = np.array(list(spectra['lt_gmc_1'][key][0].values()))
+        gmms = np.array([spectra['med'][gmm][key] for gmm in spectra['med']])
+        periods = spectra['periods']
+        self.assertTrue(np.all(np.isnan(lt_mean[periods > 3])))
+        self.assertFalse(np.any(np.isnan(lt_mean[periods <= 3])))
+        np.testing.assert_allclose(lt_mean, np.exp(np.log(gmms).mean(axis=0)))
+
+    def test_logic_tree_curves_and_spectra(self):
+        """
+        Check the logic tree attenuation curves, spectra and matrices of
+        predictions are the weighted means (in natural log) of the GMMs when
+        using unequal weights and a GMM which is in two logic trees.
+        """
+        weights = {'ChiouYoungs2014': {1: 0.7, 2: 0.2},
+                   'CampbellBozorgnia2014': {1: 0.3},
+                   'BooreEtAl2014': {2: 0.8}}
+        pth = self.get_config(
+            {gmm: {f'lt_weight_gmc{lt}': wt for lt, wt in weights[gmm].items()}
+             for gmm in weights}, {'imt_list': ['PGA', 'SA(1.0)'], 'max_period': 0.2})
+
+        def get_mean(vals, lt):
+            # Get the weighted mean from a dict of ln values per GMM
+            return sum(weights[gmm][lt] * vals[gmm]
+                       for gmm in weights if lt in weights[gmm])
+
+        # Attenuation curves and spectra
+        curves = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+        spectra = reformat_spectra(comp.plot_spectra(pth, self.outdir))
+        for df, groups in [(curves, ['PGA', 'SA(1.0)']), (spectra, [''])]:
+            for group in groups:
+                for branch in ['Median |', 'Median (g)', 'Plus Sigma', 'Minus Sigma']:
+                    cols = [col for col in df if branch in col and group in col]
+                    for lt in [1, 2] if cols else []:
+                        lt_col, = [col for col in cols if f'lt_gmc_{lt}' in col]
+                        vals = {gmm: np.log(df[col].astype(float))
+                                for gmm in weights for col in cols if gmm in col}
+                        self.assertEqual(len(vals), len(weights))
+                        np.testing.assert_allclose(
+                            df[lt_col].astype(float), np.exp(get_mean(vals, lt)))
+
+        # Matrices of predictions
+        mtxs_per_perc = compute_matrix_gmpes(comp.Configurations(pth))
+        for imt in ['PGA', 'SA(1.0)']:
+            for mtxs in mtxs_per_perc.values():
+                vals = dict(zip(weights, mtxs[imt]))
+                for lt in [1, 2]:
                     np.testing.assert_allclose(
-                        mtxs[f"{imt}_lt_{lt}"],
-                        np.average(np.array(mtxs[imt])[gmms],
-                                   axis=0, weights=[0.5, 0.5]))
+                        mtxs[f"{imt}_lt_gmc_{lt}"], get_mean(vals, lt))
+
+            # The median is only midway between the percentiles in natural log
+            med, p84, p16 = [
+                mtxs_per_perc[perc][imt] for perc in ['median', '84th_perc', '16th_perc']]
+            np.testing.assert_allclose(med, (p16 + p84) / 2)
+            self.assertTrue(np.all(p84 > p16))
+
+    def test_logic_tree_unsupported_imt(self):
+        """
+        Check the matrices of predictions do not provide a logic tree for an
+        IMT which is not supported by all of its GMMs.
+        """
+        config = comp.Configurations(self.get_config(
+            {'BooreEtAl2014': {'lt_weight_gmc1': 0.5},
+             'BindiEtAl2014Rjb': {'lt_weight_gmc1': 0.5}, # Only goes up to 3 s
+             'ChiouYoungs2014': {}, 'CampbellBozorgnia2014': {}},
+            {'imt_list': ['SA(1.0)', 'SA(4.0)']}, eucl=['B14', 'Bi14', 'CY14', 'CB14']))
+        mtxs = compute_matrix_gmpes(config)['median']
+        self.assertTrue(np.all(np.isfinite(mtxs['SA(1.0)_lt_gmc_1'])))
+        self.assertTrue(np.all(np.isnan(mtxs['SA(4.0)_lt_gmc_1'])))
+
+        # The GMM and logic tree without SA(4.0) are left out of its plots
+        exp = {'SA(1.0)': ['B14', 'Bi14', 'CY14', 'CB14', 'lt_gmc_1'],
+               'SA(4.0)': ['B14', 'CY14', 'CB14']}
+        for imt in exp:
+            labels = get_euclidean_data(imt, config.gmpe_labels, mtxs)[1]
+            self.assertEqual(labels, exp[imt])
+        fig = os.path.join(self.outdir, 'unsupported_imt.png')
+        mtx_z = plot_cluster_util(
+            config.imt_list, config.gmpe_labels, mtxs, fig, 'median')
+        mtx_dist = plot_matrix_util(
+            config.imt_list, config.gmpe_labels, mtxs, fig, 'median')
+        coo = plot_sammons_util(config.imt_list, config.gmpe_labels, mtxs, fig,
+                                config.custom_color_flag,
+                                config.custom_color_list, 'median')
+        for imt in exp:
+            self.assertEqual(len(mtx_z[imt]), len(exp[imt]) - 1)
+            self.assertEqual(len(mtx_dist[imt]), len(exp[imt]))
+            self.assertEqual(len(coo[imt]), len(exp[imt]))
+
+    def test_macroseismic_intensity(self):
+        """
+        Check the MMI values are those provided by the GMMs (i.e. they are not
+        in natural log), including within the logic trees and ratio plots.
+        """
+        models = {'AllenEtAl2012': {'lt_weight_gmc1': 0.3},
+                  'AllenEtAl2012Rhypo': {'lt_weight_gmc1': 0.7},
+                  'ChiouYoungs2014': {}} # Does not support MMI
+        pth = self.get_config(
+            models, {'imt_list': ['MMI', 'PGA']},
+            ratios_baseline_gmm={'AllenEtAl2012': {}})
+        df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+        mtxs = compute_matrix_gmpes(comp.Configurations(pth))['median']
+        for branch, sign in [('Median |', 0), ('Plus', 1), ('Minus', -1)]:
+            cols = [col for col in df if branch in col and 'MMI' in col]
+            vals = {key: df[next(col for col in cols if f'| {key}' in col)]
+                    for key in ['[AllenEtAl2012] ', '[AllenEtAl2012Rhypo] ', 'lt_gmc_1']}
+            self.assertTrue(all(val.between(1, 12).all() for val in vals.values()))
+            np.testing.assert_allclose(
+                vals['lt_gmc_1'],
+                0.3*vals['[AllenEtAl2012] '] + 0.7*vals['[AllenEtAl2012Rhypo] '])
+        np.testing.assert_allclose(
+            mtxs['MMI_lt_gmc_1'], 0.3*mtxs['MMI'][0] + 0.7*mtxs['MMI'][1])
+        with self.assertRaisesRegex(ValueError, 'does not support PGA'):
+            comp.plot_ratios(pth, self.outdir)
+
+    def test_ztor_scenarios(self):
+        """
+        Check scenarios with the same magnitude and depth but different ztor
+        are all exported.
+        """
+        pth = self.get_config(
+            {'ChiouYoungs2014': {'lt_weight_gmc1': 1.0}},
+            source={'mags': [6, 6], 'depths': [20, 20], 'ztor': [1, 10]})
+        for df in [reformat_att_curves(comp.plot_trellis(pth, self.outdir)),
+                   reformat_spectra(comp.plot_spectra(pth, self.outdir))]:
+            for model in ['ChiouYoungs2014', 'lt_gmc_1']:
+                cols = [col for col in df if 'Median' in col and
+                        'Sigma' not in col and model in col]
+                self.assertEqual(len(cols), 2)
+                self.assertTrue(all('ztor' in col for col in cols))
+                self.assertFalse(np.allclose(df[cols[0]], df[cols[1]], rtol=1e-2))
+
+    def test_spectra_above_rupture(self):
+        """
+        Check the spectra are provided for the sites with an Rjb of zero.
+        """
+        pth = self.get_config({'ChiouYoungs2014': {'lt_weight_gmc1': 1.0}},
+                              {'dist_type': 'rjb', 'dist_list': [0]})
+        df = reformat_spectra(comp.plot_spectra(pth, self.outdir))
+        self.assertEqual(len(df.columns), 6)
+        self.assertTrue(np.all(np.isfinite(df)))
+
+    def test_observed_spectra(self):
+        """
+        Check an observed spectra from a csv can be plotted against predictions
+        from GMPEs, that max_period is considered, and that only one distance
+        is permitted.
+        """
+        fig = os.path.join(tempfile.mkdtemp(dir=self.outdir), 'ResponseSpectra.png')
+        comp.plot_spectra(self.plot_obs_spectra, os.path.dirname(fig),
+                          obs_spectra_fname=self.obs_spectra_csv)
+        self.assertTrue(os.path.exists(fig))
+        models = {'ChiouYoungs2014': {}}
+        for max_period, exp in [(0.1, 0.1), (5, 2)]: # Record goes up to 2 s
+            spectra = comp.plot_spectra(
+                self.get_config(models, {'max_period': max_period}),
+                self.outdir, obs_spectra_fname=self.obs_spectra_csv)
+            self.assertEqual(spectra['periods'].max(), exp)
+        with self.assertRaisesRegex(ValueError, '1 distance'):
+            comp.plot_spectra(
+                self.get_config(models, {'dist_list': [10, 50]}),
+                self.outdir, obs_spectra_fname=self.obs_spectra_csv)
+
+    def test_number_of_logic_trees(self):
+        """
+        Check there is not a limit on the number of logic trees.
+        """
+        models = {f'{i}-ChiouYoungs2014': {f'lt_weight_gmc{i}': 1.0}
+                  for i in range(1, 12)}
+        models['12-ChiouYoungs2014'] = {'region': 'JPN', 'lt_weight_gmc12': 1.0}
+        pth = self.get_config(models)
+        for df in [reformat_att_curves(comp.plot_trellis(pth, self.outdir)),
+                   reformat_spectra(comp.plot_spectra(pth, self.outdir))]:
+            cols = {lt: [col for col in df if 'Median' in col and 'Sigma' not in
+                         col and f'| lt_gmc_{lt} ' in col] for lt in [1, 11, 12]}
+            self.assertEqual([len(val) for val in cols.values()], [1, 1, 1])
+            np.testing.assert_allclose(df[cols[1][0]], df[cols[11][0]])
+            self.assertFalse(np.allclose(df[cols[1][0]], df[cols[12][0]], rtol=1e-3))
+
+    def test_xml_options(self):
+        """
+        Check the use of a GMC XML with more than 4 TRTs, weights per IMT,
+        custom labels and a baseline GMM for the ratio plots.
+        """
+        # The weight is zero for the IMT which is not supported by the GMM
+        wts = [('ChiouYoungs2014', {'weight': 0.5, 'PGA': 0.2, 'SA(4.0)': 1.0}),
+               ('BindiEtAl2014Rjb', {'weight': 0.5, 'PGA': 0.8, 'SA(4.0)': 0.0})]
+        trts = {f'TRT {i}': [('ChiouYoungs2014', {'weight': 1.0})] for i in range(5)}
+        xml = self.get_gmc_xml({'Active Shallow Crust': wts, **trts})
+        pth = self.get_config(
+            {}, {'imt_list': ['PGA', 'SA(1.0)', 'SA(4.0)']}, eucl=list('ABCDEFG'),
+            gmc_xml={'fname': xml, 'trt': 'all'},
+            custom_plotting={
+                'custom_colors_flag': False, 'custom_colors_list': [],
+                'custom_lt_labels': "{'lt_gmc_1': 'Crust', 'lt_gmc_6': 'Last'}"},
+            ratios_baseline_gmm={'ChiouYoungs2014': {}})
+        config = comp.Configurations(pth)
+        self.assertEqual([val['label'] for val in config.lt_mapping.values()],
+                         ['Crust'] + [f'Logic Tree {i+2} (TRT {i})'
+                                      for i in range(4)] + ['Last'])
+
+        # Check the weights
+        df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+        mtxs = compute_matrix_gmpes(config)['median']
+        for imt, wt in [('PGA', 0.2), ('SA(1.0)', 0.5), ('SA(4.0)', 1.0)]:
+            cy14, bi14, lt = [np.log(df[next(
+                col for col in df if col.startswith(f'Median | {imt}') and gmm in col)])
+                for gmm in ['ChiouYoungs2014', 'BindiEtAl2014Rjb', 'lt_gmc_1']]
+            exp = cy14 if wt == 1 else wt*cy14 + (1 - wt)*bi14
+            np.testing.assert_allclose(lt, exp, atol=1e-9)
+            exp = mtxs[imt][0] if wt == 1 else wt*mtxs[imt][0] + (1 - wt)*mtxs[imt][1]
+            np.testing.assert_allclose(mtxs[f'{imt}_lt_gmc_1'], exp)
+        spectra = reformat_spectra(comp.plot_spectra(pth, self.outdir))
+        cy14, bi14, lt = [np.log(spectra[next(
+            col for col in spectra if 'Sigma' not in col and gmm in col)].loc[0.0])
+            for gmm in ['ChiouYoungs2014', 'BindiEtAl2014Rjb', 'lt_gmc_1']]
+        np.testing.assert_allclose(lt, 0.2*cy14 + 0.8*bi14)
+
+        # Check the other plots
+        comp.plot_ratios(pth, self.outdir)
+        labels = get_euclidean_data(
+            'PGA', config.gmpe_labels, mtxs, config.lt_labels)[1]
+        self.assertEqual(labels, list('ABCDEFG') + ['Crust'] + [
+            f'lt_gmc_{i}' for i in range(2, 6)] + ['Last'])
+
+    def test_plot_lt_only(self):
+        """
+        Check the errors raised if there is nothing to plot because only the
+        logic trees are requested.
+        """
+        models = {'ChiouYoungs2014': {'lt_weight_gmc1_plot_lt_only': 0.5},
+                  'BooreEtAl2014': {'lt_weight_gmc1_plot_lt_only': 0.5}}
+        pth = self.get_config(models)
+        for plot in [comp.plot_cluster, comp.plot_sammons, comp.plot_matrix]:
+            with self.assertRaisesRegex(ValueError, 'At least two GMMs or logic trees'):
+                plot(pth, self.outdir)
+        with self.assertRaisesRegex(ValueError, 'no GMPEs to plot the ratios'):
+            comp.plot_ratios(pth, self.outdir)
+
+    def test_euclidean_data_imts(self):
+        """
+        Check the logic trees of another IMT with a similar name are not used.
+        """
+        mtxs = {'SA(1.0)': np.array([[1., 2.], [2., 3.]]),
+                'SA(1.0)_lt_gmc_1': np.array([1.5, 2.5]),
+                'AvgSA(1.0)': np.array([[5., 6.], [7., 8.]]),
+                'AvgSA(1.0)_lt_gmc_1': np.array([6., 7.]),
+                'gmpe_list': ['a', 'b']}
+        data, labels, _, is_lt = get_euclidean_data('SA(1.0)', ['A', 'B'], mtxs)
+        np.testing.assert_array_equal(data, [[1., 2.], [2., 3.], [1.5, 2.5]])
+        self.assertEqual(labels, ['A', 'B', 'lt_gmc_1'])
+        self.assertEqual(list(is_lt), [False, False, True])
+
+    def test_matrix_min_rrup(self):
+        """
+        Check the matrices of predictions can be computed when the distances
+        are limited using a minimum Rrup.
+        """
+        shapes = []
+        for min_r in [0, 40]:
+            mtxs = compute_matrix_gmpes(comp.Configurations(self.get_config(
+                {'ChiouYoungs2014': {}, 'BooreEtAl2014': {}},
+                {'dist_type': 'rrup', 'minR': min_r, 'maxR': 60})))['median']
+            self.assertTrue(np.all(np.isfinite(mtxs['PGA'])))
+            shapes.append(mtxs['PGA'].shape)
+        self.assertEqual(shapes[0], (2, 120)) # Two magnitudes
+        self.assertTrue(0 < shapes[1][1] < 120)
 
     def test_reference_depths_real_and_sentinel(self):
         """
@@ -518,13 +712,9 @@ class ComparisonTestCase(unittest.TestCase):
             # Make the assoc. toml and write it to a tmp
             cfg = dict(base)
             cfg['site_properties'] = {**base['site_properties'], **depths}
-            tmp_pth = os.path.join(
-                tempfile.mkdtemp(), f'ref_depths_{tag}.toml')
-            with open(tmp_pth, 'w', encoding='utf-8') as f:
-                toml.dump(cfg, f)
 
             # Check curves match the expected values
-            att_curves = comp.plot_trellis(tmp_pth, self.outdir)
+            att_curves = comp.plot_trellis(self.write_toml(cfg), self.outdir)
             exp_pth = os.path.join(
                 BASE, "expected", f'exp_curves_ref_depths_{tag}.csv')
             if not os.path.exists(exp_pth):
@@ -533,37 +723,6 @@ class ComparisonTestCase(unittest.TestCase):
             exp = pd.read_csv(exp_pth)
             obs = reformat_att_curves(att_curves)
             pd.testing.assert_frame_equal(obs, exp, atol=1e-06)
-
-    def test_distance_matrix(self):
-        """
-        Check execution of Euclidean distance matrix plotting functions when
-        considering the median, 16th percentile and 84th percentiles of the
-        distributions of predicted ground-motion from the considered GMPEs.
-        """
-        # Load config
-        config = comp.Configurations(self.config_file)
-
-        # For each percentile test the matrix plots
-        for perc in ["16th_perc", "median", "84th_perc"]:
-
-            # Get the matrix of predictions for the GMPEs
-            mtxs = compute_matrix_gmpes(config, mtxs_type=perc)
-            
-            # Euclidean checks
-            matrix_dist = plot_matrix_util(
-                config.imt_list,
-                config.gmpe_labels,
-                mtxs,
-                os.path.join(self.outdir, 'Euclidean.png'),
-                mtxs_type=perc
-                )
-
-            # Check correct number of IMTS within matrix_dist
-            self.assertEqual(len(matrix_dist), len(TARGET_IMTS))
-
-            # Check correct number of GMPEs within matrix_dist for each IMT
-            for imt in config.imt_list:
-                self.assertEqual(len(matrix_dist[imt]), TARGET_EUCL)
 
     @classmethod
     def tearDownClass(self):

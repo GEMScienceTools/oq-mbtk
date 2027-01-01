@@ -17,30 +17,32 @@ Within a residual analysis, the information provided in each ground-motion recor
 
 When computing the expected ground-motions by each GMPE, the SMT leverages the OpenQuake Engine's capabilities to construct a finite rupture for each event from the available information for each earthquake, from which the distance types required for each GMPE (e.g. rjb, rrup) can be computed relative to each site (i.e. station) in the flatfile if missing for the given record. NOTE: The distance metrics in the flatfile will inherently be the result of a different finite rupture from that modelled within OpenQuake Engine for distance metric computation - if the user requires complete consistency between the considered distance metrics, the user can just remove all distance metrics provided apriori within the inputted flatfile/ground-motion database to ensure all of the metrics are computed using OpenQuake Engine instead.
 
-Parsers are provided in the smt for the most widely used flatfile formats (e.g. ESM, NGAWest2). The currently available parsers within the smt module can be found in ``oq-mbtk\openquake\smt\residuals\parsers``. Some of the parsers here can read in non-flatfile format ground-motion databases - e.g. the ``ASADatabaseParser`` (found in ``oq-mbtk\openquake\smt\residuals\parsers\asa_database_parser.py``) can be used to parse ASA format files to construct an equivalent ground-motion database.
+Parsers are provided in the smt for the most widely used flatfile formats (e.g. ESM, NGAWest2). The currently available parsers within the smt module can be found in ``oq-mbtk\openquake\smt\residuals\parsers``. Some of the parsers here can read in non-flatfile format ground-motion databases - e.g. the ``ASADatabaseParser`` (found in ``oq-mbtk\openquake\smt\residuals\parsers\asa_database_parser.py``) can be used to parse the metadata of ASA format files into a ground-motion database. NOTE: The ASA and ESM time series parsers (``ASADatabaseParser`` and ``ESMDatabaseParser``) do not compute the intensity measures of the records, and therefore an error is raised if the resulting databases are used to compute residuals.
 
-In this example, we will consider the ESM (Engineering Strong-Motion database) 2018 format parser for the parsing of a subset of the ESM 2018 flatfile comprising of active shallow crustal earthquakes from Albania and the surrounding regions. The example residual analysis considered here consequently focuses on identifying the most appropriate GMPEs for predicting ground-motions generated from active shallow crustal earthquakes in Albania.
+The rows of a flatfile with missing or invalid metadata (e.g. no magnitude) are skipped by the parsers. A warning provides the number of skipped rows and the reasons for the first five of them. An error is raised if all of the rows are invalid.
+
+In this example, we will consider the parser for flatfiles downloaded from the ESM (Engineering Strong-Motion database) flatfile web service (https://esm-db.eu/esmws/flatfile/1/) for the parsing of a subset of the ESM comprising of active shallow crustal earthquakes from Albania and the surrounding regions. The ``ESMFlatfileParser`` (found in ``oq-mbtk\openquake\smt\residuals\parsers\esm_flatfile_parser.py``) should be used instead for the ESM 2018 flatfile, which has different columns. The example residual analysis considered here consequently focuses on identifying the most appropriate GMPEs for predicting ground-motions generated from active shallow crustal earthquakes in Albania.
    
 Parsing a Ground-Motion Flatfile into Metadata
 **********************************************
 
-Herein we provide a brief description of the various steps for the parsing of the ESM18 example flatfile. Note that we use the symbol ``>`` as the prompt in a terminal throughout the smt documentation, hence every time you find some code starting with this symbol this indicates a command you must type in your terminal. 
+Herein we provide a brief description of the various steps for the parsing of the example ESM flatfile. Note that we use the symbol ``>`` as the prompt in a terminal throughout the smt documentation, hence every time you find some code starting with this symbol this indicates a command you must type in your terminal. 
 
-1. First we must import the ``ESMFlatfileParser`` and the required python modules for managing the output directories:
+1. First we must import the ``ESMFlatfileParserURL`` and the required python modules for managing the output directories:
     
     .. code-block:: ini
     
         > # Import required python modules
         > import os
         > import shutil
-        > from openquake.smt.residuals.parsers.esm_flatfile_parser import ESMFlatfileParser
+        > from openquake.smt.residuals.parsers.esm_url_flatfile_parser import ESMFlatfileParserURL
 
 2. Next we need to specify the base path, the flatfile path and the database output location:
 
     .. code-block:: ini
     
-        > # Specify base path
-        > DATA = os.path.abspath('')
+        > # Specify base path (here the folder of the demo inputs)
+        > DATA = os.path.join('openquake', 'smt', 'demos', 'demo_input_files')
         >
         > # Specify flatfile paths
         > flatfile = os.path.join(DATA, 'demo_flatfile.csv')
@@ -52,23 +54,23 @@ Herein we provide a brief description of the various steps for the parsing of th
         > if os.path.exists(database):
         >     shutil.rmtree(database)
 
-3. Now we can parse the metadata from the ESM 2018 flatfile using the ``ESMFlatfileParser`` with the autobuild class method:
+3. Now we can parse the metadata from the flatfile using the ``ESMFlatfileParserURL`` with the autobuild class method:
 
     .. code-block:: ini
     
         > # Specify metadata database ID and metadata database name:
         > DB_ID='000'
-        > DB_NAME='ESM18_Albania'
+        > DB_NAME='ESM_Albania'
         >
         > # Parse flatfile
-        > parser = ESMFlatfileParser.autobuild(DB_ID, DB_NAME, database, flatfile)
+        > parser = ESMFlatfileParserURL.autobuild(DB_ID, DB_NAME, database, flatfile)
 
-4. The flatfile will now be parsed by the ``ESMFlatfileParser``, and a pickle (``.pkl``) file of the metadata (the parsed ground-motion database) will be outputted in the specified output location. We can now use this metadata to perform a GMPE residual analysis.
+4. The flatfile will now be parsed by the ``ESMFlatfileParserURL``, and a pickle (``.pkl``) file of the metadata (the parsed ground-motion database) will be outputted in the specified output location. We can now use this metadata to perform a GMPE residual analysis.
 
 Computing the Ground-Motion Residuals
 *************************************
 
-Following the parsing of a flatfile into a pickled ground-motion database object, we can now specify the inputs for the performing of a residual analysis. Residual analysis compares the predicted and expected (i.e. observed) ground-motion for a combination of source, site and path parameters to evaluate the performance of GMPEs. Residuals are computed using the mixed effects methodology of Abrahamson and Youngs (1992), in which the total residual is split into an inter-event component and an intra-event component. Abrahamson and Youngs (1992) should be consulted for a detailed overview of ground-motion residuals.
+Following the parsing of a flatfile into a pickled ground-motion database object, we can now specify the inputs for the performing of a residual analysis. Residual analysis compares the observed and expected (i.e. predicted) ground-motion for a combination of source, site and path parameters to evaluate the performance of GMPEs. Residuals are computed using the mixed effects methodology of Abrahamson and Youngs (1992), in which the total residual is split into an inter-event component and an intra-event component. Abrahamson and Youngs (1992) should be consulted for a detailed overview of ground-motion residuals.
 
 We can specify the inputs to perform a residual analysis with as follows:
 
@@ -123,13 +125,13 @@ We can specify the inputs to perform a residual analysis with as follows:
        > import openquake.smt.residuals.residual_plotter as rspl
        >   
        > # Create path to parsed database's metadata file
-       > metadata = os.path.join(metadata_directory, 'metadatafile.pkl')
+       > metadata = os.path.join(database, 'metadatafile.pkl')
        >
        > # Load database metadata
        > sm_database = pickle.load(open(metadata, "rb"))
        >
        > # If the output folder already exists delete, then create output folder
-       > out_folder = os.path.join(BASE, 'residuals')
+       > out_folder = os.path.join(DATA, 'residuals')
        > if os.path.exists(out_folder):
        >    shutil.rmtree(out_folder)
        > os.mkdir(out_folder)
@@ -141,12 +143,16 @@ We can specify the inputs to perform a residual analysis with as follows:
     .. code-block:: ini
        
        > # Compute residuals using GMPEs and intensity measures specified in lists
-       > comp='Geometric' # Use the geometric mean of H1 and H2 as the observed values to compare against the GMPE predictions
+       > comp = 'Geometric' # Use the geometric mean of H1 and H2 as the observed values to compare against the GMPE predictions
        > resid = res.Residuals(gmpe_list, imt_list)
-       > resid.compute_residuals(sm_database, component="Geometric") # horizontal component definition can also be set to 'rotD50', rotD00','rotD100' etc
+       > resid.compute_residuals(sm_database, component=comp) # horizontal component definition can also be set to 'rotD50', 'rotD00', 'rotD100' etc
        >
        > # The residuals are normalised by default, but they can also be computed in ln units
-       > resid.compute_residuals(sm_database, component="Geometric", normalise=False)
+       > resid.compute_residuals(sm_database, component=comp, normalise=False)
+       >
+       > # The first nodal plane of each event is used by default. This can be changed to an idealised dip and rake based on
+       > # the mechanism type of each event (0), or to the second nodal plane (2) if it is available for all of the events
+       > resid.compute_residuals(sm_database, nodal_plane_index=0, component=comp)
        >
        > # OR compute residuals using GMPEs and intensity measures specified in .toml file
        > resid = res.Residuals.from_toml(toml_fname)
@@ -162,24 +168,32 @@ We can specify the inputs to perform a residual analysis with as follows:
        > # And we can pickle the residuals too
        > resid.pickle_residuals(pkl_fname)
 
+   The following should be considered when computing the residuals:
+
+   * Observations which are missing or equal to zero for an intensity measure are not used for it, because the residuals are computed from the ln of the observations.
+   * A warning is raised if a GMPE requires a parameter which is missing for some or all of the records. An error is raised if the GMPE cannot provide a prediction because of this.
+   * An error is raised if an intensity measure is outside of the period range of a GMPE. If the coefficients of a GMPE are not stored in a coefficients table then its period range is not checked (a warning is raised).
+
 Plotting of Residuals
 *********************
 
 1. Now we have computed the residuals, we can generate various basic plots describing the residual distribution.
 
-   We can generate plots of the probability density function plots for total, inter-event and intra-event residuals to compare the residual distributions to standard normal distributions. The residuals are labelled as ``Z`` if they are normalised by each GMPE's sigma, and as ``Residual`` in ln units if they are not (the standard normal distribution is only plotted for normalised residuals).
+   We can generate plots of the probability density function plots for total, inter-event and intra-event residuals to compare the residual distributions to those expected for a GMPE which exactly represents the observations. The residuals are labelled as ``Z`` if they are normalised by each GMPE's sigma, and as ``Residual`` in ln units if they are not (the expected distribution is only plotted for normalised residuals).
 
-   Probability density function plots can be generated as follows:
+   The expected distribution has a mean of zero. Its standard deviation is 1 for the total residuals (i.e. the standard normal distribution), but is below 1 for the inter-event and intra-event residuals if events have few records. This is because the method of Abrahamson and Youngs (1992) pulls the inter-event residual of an event towards zero if it has few records. The expected standard deviations are computed from the number of records per event and the inter-event and intra-event sigma of the GMPE, and are given in the legend of each plot.
+
+   Probability density function plots can be generated as follows. In all of the plotting functions ``gmpe`` must be a key of ``resid.gmpe_list`` (e.g. ``'BooreEtAl2020'`` if the GMPEs are specified in a list, or ``'[BooreEtAl2020]'`` if they are specified in a ``.toml`` file) and ``imt`` must be one of ``resid.imts``:
 
     .. code-block:: ini
        
-       > # Make residual pdf plot for givne gmpe and imt
+       > # Make residual pdf plot for given gmpe and imt
        > rspl.ResidualPlot(resid, gmpe, imt, fname)
 
 Residual distribution plot for Boore et al. 2020 and PGA:
     .. image:: /contents/smt_images/residual_histogram_PGA.png
     
-2. We can also plot the means and standard deviations of the distributions of the residuals over all considered periods at once (the plot titles state if the residuals are normalised by each GMPE's sigma or in ln units):
+2. We can also plot the means and standard deviations of the distributions of the residuals over all considered periods at once (the plot titles state if the residuals are normalised by each GMPE's sigma or in ln units). For normalised residuals, the dashed lines in the standard deviation plots are the values expected for a GMPE which exactly represents the observations. This is 1 for the total residuals, and is plotted for each GMPE (in the same colour as its markers) for the inter-event and intra-event residuals:
    
     .. code-block:: ini
        
@@ -196,7 +210,8 @@ Plot of residual distributions versus spectral acceleration:
    
     .. code-block:: ini
        
-       > # Plot each component of residuals w.r.t. rrup distance
+       > # Plot the total and intra-event residuals w.r.t. rrup distance (the distance_type can also be 'rjb', 'rx', 'repi'
+       > # etc, and plot_type='log' gives a log distance axis, which is not possible for 'rx' because it can be negative)
        > rspl.ResidualWithDistance(resid, gmpe, imt, fname, distance_type="rrup")
        
     Residuals w.r.t. rrup for Boore et al. 2020 and PGA:
@@ -246,16 +261,16 @@ The Loglikelihood Method (Scherbaum et al. 2009)
 Euclidean Distance Based Ranking (Kale and Akkar, 2013)
 =======================================================
 
-   The Euclidean distance based ranking (EDR) method considers the probability that the absolute difference between an observed ground-motion and a predicted ground-motion is less than a specific estimate, and is repeated over a discrete set of such estimates (one set per observed ground-motion per GMPE per the specified intensity measure). The total occurrence probability for such a set is the modified Euclidean distance (MDE). The corresponding EDR value is computed by summing the MDE (one per observation), normalising by the number of observations and then introducing an additional parameter (Kappa) to penalise models displaying a larger predictive bias (here kappa is equal to the ratio of the Euclidean distance between obs. and pred. median ground-motion to the Euclidean distance between the obs. and pred. median ground-motion corrected by a predictive model derived from a linear regression of the observed data - the parameter sqrt(kappa) therefore provides the performance of the median prediction per GMPE).
+   The Euclidean distance based ranking (EDR) method considers the probability that the absolute difference between an observed ground-motion and a predicted ground-motion is less than a specific estimate, and is repeated over a discrete set of such estimates (one set per observed ground-motion per GMPE per the specified intensity measure). The total occurrence probability for such a set is the modified Euclidean distance (MDE). The corresponding EDR value is computed by summing the squares of the MDE (one per observation), normalising by the number of observations, introducing an additional parameter (Kappa) and then taking the square root. Kappa is used to penalise models displaying a larger predictive bias (here kappa is equal to the ratio of the Euclidean distance between obs. and pred. median ground-motion to the Euclidean distance between the obs. and pred. median ground-motion corrected by a predictive model derived from a linear regression of the observed data - the parameter sqrt(kappa) therefore provides the performance of the median prediction per GMPE).
 
-   EDR score, the normal distribution of modified Euclidean distance (MDE Norm) and sqrt(k) (k is used henceforth to represent the median predicted ground-motion correction factor "Kappa" within the original methodology) per GMPE aggregated over all considered intensity measures, or per intensity measure can be computed as follows:
+   EDR score, the root mean square of the modified Euclidean distances (MDE Norm) and sqrt(k) (k is used henceforth to represent the median predicted ground-motion correction factor "Kappa" within the original methodology) per GMPE aggregated over all considered intensity measures, or per intensity measure can be computed as follows:
    
     .. code-block:: ini
     
-       > # Get EDR, MDE Norm and MDE per GMPE aggregated over all IMTs
+       > # Get EDR, MDE Norm and sqrt(k) per GMPE aggregated over all IMTs
        > resid.get_edr_values()
        >
-       > # Get EDR, MDE Norm and MDE per GMPE per IMT
+       > # Get EDR, MDE Norm and sqrt(k) per GMPE per IMT
        > resid.get_edr_wrt_imt()
        >
        > # Generate a CSV table of EDR values per GMPE and per IMT
@@ -271,19 +286,19 @@ Euclidean Distance Based Ranking (Kale and Akkar, 2013)
        > resid.export_gmc_xml("EDR", fname)
 
 
-    EDR rank versus period plot for considered GMPEs:
+    EDR versus period plot for considered GMPEs:
        .. image:: /contents/smt_images/edr_vs_period_value.png
        
-    EDR median correction factor versus period for considered GMPEs:
+    EDR median correction factor (sqrt(k)) versus period for considered GMPEs:
        .. image:: /contents/smt_images/edr_vs_period_kappa.png 
        
-    MDE versus period for considered GMPEs:
+    MDE Norm versus period for considered GMPEs:
        .. image:: /contents/smt_images/edr_vs_period_MDE.png     
 
 Stochastic Area Based Ranking (Sunny et al. 2021)
 =======================================================
 
-   The stochastic area ranking metric considers the absolute difference between the integrals of the cumulative distribution function of the GMPE and the empirical distribution function of the observations. A smaller value is representative of a better fit between the GMPE and the observed ground-motions.
+   The stochastic area ranking metric is the integral of the absolute difference between the cumulative distribution function of the GMPE and the empirical distribution function of the observations. A smaller value is representative of a better fit between the GMPE and the observed ground-motions.
 
     .. code-block:: ini
     
@@ -325,7 +340,9 @@ Single Station Residual Analysis
    We can compute the intra-event residual per record associated with the selected sites :math:`\delta W_{es}`, the average intra-event residual per site :math:`\delta S2S_S` and a residual variability :math:`\delta WS_{es}` (which is computed per record by subtracting the site-average intra-event residual from the intra-event residual of each recording at the station). The inter-event residuals are computed using the records of all of the stations in the database, and not only those of the selected sites.
    The :math:`\delta S2S_S` term is characteristic of each site, and should (assuming the GMM perfectly predicts) equal 0 with a standard deviation of :math:`\phi_{S2S}`. A non-zero value for :math:`\delta S2S_S` is indicative of a bias in the prediction of the observed ground-motions at the considered site.
    
-   NB: The standard deviation of the :math:`\delta WS_{es}` term (:math:`\phi_{SS}`) is representative of the single-station standard deviation of the GMPE, and is an estimate of the non-ergodic standard deviation of the model.
+   NB: The standard deviation of the :math:`\delta WS_{es}` term (:math:`\phi_{SS}`) is the event-corrected single-station standard deviation of the GMPE. The single-station standard deviation also includes the inter-event standard deviation (:math:`\tau`), and is computed as :math:`\sigma_{SS} = \sqrt{\phi_{SS}^2 + \tau^2}` (equation 12 of Rodriguez-Marek et al., 2011). It can be used as a lower bound for the standard deviation in a PSHA which removes the ergodic assumption on site response.
+
+   These site-specific components (:math:`\delta S2S_S`, :math:`\delta WS_{es}`, :math:`\phi_{S2S}` and :math:`\phi_{SS}`) are always computed in ln units, as in Rodriguez-Marek et al. (2011), so that they can be combined with the standard deviations of the GMPE.
 
    As previously, we can specify the GMPEs and intensity measures to compute the residuals per site for using either a GMPE list and intensity measure list, or from a ``.toml`` file.
     
@@ -340,10 +357,10 @@ Single Station Residual Analysis
        > # Get the total, inter-event and intra-event residuals for each site
        > ssa1.get_site_residuals(sm_database) # Normalised by default, set normalise=False for ln units
        >
-       > Get single station residual statistics for each site and export to CSV
+       > # Get single station residual statistics (always in ln units) for each site and export to CSV
        > ssa1.station_residual_statistics(csv_output_fname)
       
-3. We can plot the computed residual statistics as follows (the axis labels state if the residuals are normalised or in ln units):
+3. We can plot the computed residual statistics as follows. The axis labels of the first plot state if the residuals are normalised or in ln units. The second plot is always in ln units:
 
     .. code-block:: ini
     
@@ -369,11 +386,13 @@ Comparing GMPEs
        > # Import GMPE comparison tools
        > from openquake.smt.comparison import compare_gmpes as comp
 
-2. The inputs for these comparitive tools must be specified within a single ``.toml`` file as provided below. GMPE parameters can be specified in the same way as within residual analysis input ``.toml`` file. To plot a GMPE logic tree we must assign model weights using ``lt_weight_gmc1`` or '``lt_weight_gmc2`` in each GMPE depending on which GMC logic tree we wish to include the GMPE within (up to 4 GMC logic trees can currently be plotted within one analysis). To plot only the final logic tree and not the individual GMPEs comprising it, we use ``lt_weight_gmc1_plot_lt_only`` instead (depending on which GMC we wish to not plot the individual GMPEs for - see the ``.toml`` file below for an example of these potential configurations).
+2. The inputs for these comparitive tools must be specified within a single ``.toml`` file as provided below. GMPE parameters can be specified in the same way as within residual analysis input ``.toml`` file. To plot a GMPE logic tree we must assign model weights using ``lt_weight_gmc1`` or ``lt_weight_gmc2`` in each GMPE depending on which GMC logic tree we wish to include the GMPE within (any number of GMC logic trees can be plotted within one analysis, and they must be numbered from 1). A GMPE can be included in more than one logic tree. To plot only the final logic tree and not the individual GMPEs comprising it, we use ``lt_weight_gmc1_plot_lt_only`` instead (depending on which GMC we wish to not plot the individual GMPEs for - see the ``.toml`` file below for an example of these potential configurations).
+
+   GMPEs are defined in natural log (ln) units, so each logic tree is computed as the weighted mean of the ln of the predictions of its GMPEs. The exponential of this mean is then plotted and exported. The median plus sigma and median minus sigma curves are computed in the same way if ``Nstd`` is larger than 0. A logic tree is only computed for the intensity measures supported by all of its GMPEs. Macroseismic intensities (``MMI`` and ``JMA``) are an exception to the above, because the GMPEs do not provide them in ln units. The logic trees are therefore computed from the values themselves, which are plotted on linear axes.
    
    In the comparison module ``.toml`` file the user must specify the source parameters (here compressional thrust faulting, Mw 5 to Mw 7), site parameters (e.g. vs30), and some GMPEs to evaluate in the specified ground-shaking scenarios.
 
-   The Comparison module leverages the OpenQuake Engine to construct a finite rupture from the provided source information in the ``.toml`` file, which ensures the distance metrics required for a given GMPE (e.g. rrup, rjb) are always available when computing the ground-motions in the given ground-shaking scenario.
+   The Comparison module leverages the OpenQuake Engine to construct a finite rupture from the provided source information in the ``.toml`` file, which ensures the distance metrics required for a given GMPE (e.g. rrup, rjb) are always available when computing the ground-motions in the given ground-shaking scenario. If ``ztor`` is not specified and the rupture would extend above the surface for the given magnitude and depth, the rupture is moved down so that its top edge is at the surface. If a rupture is provided using the ``rup_file`` key then its magnitude and depth are used in all of the plots, including the Sammon Maps, dendrograms and matrix plots.
    
     .. code-block:: ini
     
@@ -384,7 +403,7 @@ Comparing GMPEs
         maxR = 300 # Max dist. used in trellis, Sammon's, clusters and matrix plots
         dist_type='repi' # Specify distance metric for trellis and response spectra
         dist_list = [10, 100, 250] # Distance intervals for use in spectra plots
-        Nstd = 0 # Truncation for GMM sigma distribution
+        Nstd = 0 # Number of sigma above and below the median to also plot (0 = median only)
 
         [site_properties] # Specify site properties (vs30 must be specified - the others are proxied if key is missing)
         vs30 = 800
@@ -402,7 +421,7 @@ Comparing GMPEs
         rake = 60 # Must be provided. Strike and dip can be approximated if set to -999
         mags = [5,6,7] # mags used only for trellis and response spectra
         depths = [20,25,30] # depth per magnitude for trellis and response spectra
-        ztor = -999 # Set to -999 to NOT consider
+        ztor = -999 # List with one ztor (km) per magnitude, or set to -999 to NOT consider
         aratio = 2 # If set to -999 the user-provided trt string will be used to assign a trt-dependent aratio
         trt = -999 # Either -999 to use provided aratio OR specify a trt string to assign a trt-dependent proxy
 
@@ -469,11 +488,11 @@ Comparing GMPEs
         [custom_plotting]
         custom_colors_flag = false # Set to true for custom colours in plots
         custom_colors_list = ['lime', 'dodgerblue', 'gold', '0.8']
-        custom_lt_labels = "{'lt_gmc_1': 'updated LT', 'original LT': 'test_lt2'}" # Dict (as a string) specifying custom label for each LT (optional)
+        custom_lt_labels = "{'lt_gmc_1': 'updated LT', 'lt_gmc_2': 'original LT'}" # Dict (as a string) specifying custom label for each LT (optional)
             
 3. Trellis Plots 
 
-   We can generate trellis plots (predicted ground-motion by each considered GMPE versus distance) for different magnitudes and intensity measures (specified in the ``.toml`` file).
+   We can generate trellis plots (predicted ground-motion by each considered GMPE versus distance) for different magnitudes and intensity measures (specified in the ``.toml`` file). GMPEs which do not support an intensity measure are left out of its plots, and an error is raised if none of the GMPEs support it.
    
    The attenuation curves and response spectra for a given run configuration can be exported into CSVs as demonstrated within the Comparison module demo (``openquake\smt\demos\demo_comparison.py``).
 
@@ -500,25 +519,25 @@ Comparing GMPEs
     Response spectra plots for input parameters specified in toml file:
         .. image:: /contents/smt_images/ResponseSpectra.png
 
-   Similarly to within the trellis plotting, the user can also automatically observations (spectra) from a ground-motion flatfile against the GMPE attenuation curves by specifying an optional argument of ``obs_data_fname``, which represents the path to a CSV file
-   a GEM-format ground-motion flatfile.
+   Similarly to within the trellis plotting, the user can also automatically plot observations (spectra) from a ground-motion flatfile against the GMPE response spectra by specifying an optional argument of ``obs_data_fname``, which represents the path to a CSV file
+   containing a GEM-format ground-motion flatfile.
 
 5. Plot of Spectra from a Record
 
-   The spectra of a processed record can also be plotted along with predictions by the selected GMPEs for the same ground-shaking scenario. An example of the input files for this capability using a record of the 1993 Chamoli earthquake can be found in the test files for the
+   The spectra of a processed record can also be plotted along with predictions by the selected GMPEs for the same ground-shaking scenario. Only 1 magnitude, 1 depth and 1 distance can be specified in the ``.toml`` file in this case. An example of the input files for this capability using a record of the 1999 Chamoli earthquake can be found in the test files for the
    Comparison module (``oq-mbtk\openquake\smt\tests\comparison\data\inputs``). A comparison of a record's spectra against some GMPEs can be generated as follows:
 
     .. code-block:: ini
     
        > # Generate plot of observed spectra and predictions by GMPEs
-       > comp.plot_spectra(comp_toml, output_directory, obs_spectra_fname='spectra_chamoli_1991_station_UKHI.csv') 
+       > comp.plot_spectra(comp_toml, output_directory, obs_spectra_fname='Chamoli_1999_03_28_EQ_UKHI_rec.csv') 
 
     Response spectra plots for input parameters specified in toml file:
-        .. image:: /contents/smt_images/ResponseSpectra_Chamoli_1991_03_28_19_05_11_recorded_at_UKHI.png      
+        .. image:: /contents/smt_images/ResponseSpectra_Chamoli_1999_03_28_19_05_11_recorded_at_UKHI.png      
 
 6. Plot of ratios of attenuation curves
 
-   The ratios of the median predictions from each GMPE and a baseline GMPE (specified in the ``.toml`` file - see above) can also be plotted. It should be noted that ratios are not computed/plotted for any specified GMC logic trees. An example is provided in the demo files:
+   The ratios of the median predictions from each GMPE and a baseline GMPE (specified in the ``.toml`` file - see above) can also be plotted. It should be noted that ratios are not computed/plotted for any specified GMC logic trees, or for the GMPEs for which only the logic tree is plotted (i.e. those with a ``plot_lt_only`` weight). The baseline GMPE can also be specified if the GMPEs are taken from a GMC XML, and it must support all of the intensity measures. An example is provided in the demo files:
 
     .. code-block:: ini
     
@@ -531,6 +550,8 @@ Comparing GMPEs
 7. Sammon Maps
 
    We can plot Sammon Maps to examine how similar the medians (and 16th and 84th percentiles) of predicted ground-motion of each GMPE are (see Sammon, 1969 and Scherbaum et al. 2010 for more details on the Sammon Mapping procedure).
+
+   The Sammon Maps, dendrograms and matrix plots all use the Euclidean distances between the ln of the ground-motions predicted by each GMPE for the magnitudes and distances specified in the ``.toml`` file. A given ratio between the predictions of two GMPEs therefore has the same effect at all magnitudes and distances. GMPEs and logic trees which do not support an intensity measure are left out of the plots for it.
    
    A larger distance between two plotted GMPEs represents a greater difference in the predicted ground-motion. It should be noted that: (1) more than one 2D configuration can exist for a given set of GMPEs and (2) that the absolute numbers on the axes do not have a physical meaning.
   
@@ -562,7 +583,7 @@ Comparing GMPEs
          
 9. Matrix Plots of Euclidean Distance
 
-   In addition to Sammon Maps and hierarchical clustering, we can also plot the Euclidean distance between the predicted ground-motions by each GMPE in a matrix plot.
+   In addition to Sammon Maps and hierarchical clustering, we can also plot the Euclidean distance (in ln units) between the predicted ground-motions by each GMPE in a matrix plot.
    
    Within the matrix plots the darker cells represent a smaller Euclidean distance (and therefore greater similarity) between each GMPE for the given intensity measure.
    
@@ -580,7 +601,7 @@ Comparing GMPEs
 
     In addition to specifying predefined arguments for each GMPE, the user can also modify GMPEs using ModifiableGMPE (found in ``oq-engine\openquake\hazardlib\gsim\mgmpe\modifiable_gmpe.py``).
    
-    Using the capabilities of this GMPE class we can modify GMPEs in various ways, including scaling the median and/or sigma by either a scalar or a vector (different scalar per IMT), set a fixed total GMPE sigma, partition the GMPE sigma using a ratio and using a different sigma model or site amplification model than those provided by a GMPE by default. 
+    Using the capabilities of this GMPE class we can modify GMPEs in various ways, including scaling the median and/or sigma by either a scalar or a vector (different scalar per IMT), set a fixed total GMPE sigma, partition the GMPE sigma using a ratio and using a different sigma model or site amplification model than those provided by a GMPE by default. If several modifications are specified for a GMPE then they are applied in the order in which they are listed in the ``.toml`` file.
 
     Some examples of how the ModifiableGMPE can be used within the comparison module input ``.toml`` when specifying GMPEs is provided below. Note that ModifiableGMPE is not currently supported to be usable within the residuals input ``.toml`` (an error will be raised):
    
@@ -699,8 +720,8 @@ Comparing GMPEs
 
    Conditional GMPEs can also be specified within the SMT's Comparison module. Like within the OpenQuake Engine, these leverage ModifiableGMPE to make it possible to specify a different conditional GMPE for each intensity measure we want to compute predictions for in combination with an "underlying" GMPE.
    
-   NOTE: The user should be mindful that if an intensity measure is not specified within the conditional GMPE's entry within the ``.toml`` file, then the underlying GMPE is providing the predictions for the given intensity measure (and of course, if the underlying GMPE does not support a requested intensity
-   measure then an error is raised as within a "regular" GMPE).
+   NOTE: The user should be mindful that if an intensity measure is not specified within the conditional GMPE's entry within the ``.toml`` file, then the underlying GMPE is providing the predictions for the given intensity measure. If the underlying GMPE does not support a requested intensity
+   measure then it is left out of the plots for this intensity measure, as for a "regular" GMPE.
 
     .. code-block:: ini
 
@@ -716,8 +737,8 @@ Comparing GMPEs
 
         [ratios_baseline_gmm.ModifiableGMPE] # This one is a bit complex: it is using the IA predicted by the MacedoEtAl2019SInter
                                              # GMPE with KuehnEtAl2020SInter as the underlying GMM, and then computing ratios against
-                                             # against the IA predicted by the two conditional GMPEs specified above.
-        gmpe = '[KuehnEtAl2020SInter]\region=JPN\nsigma_mu_epsilon=1.35563'
+                                             # the IA predicted by the two conditional GMPEs specified above.
+        gmpe = '[KuehnEtAl2020SInter]\nregion=JPN\nsigma_mu_epsilon=1.35563'
         conditional_gmpe = "{'IA': '[MacedoEtAl2019SInter]\nregion=Japan'}"
 
 

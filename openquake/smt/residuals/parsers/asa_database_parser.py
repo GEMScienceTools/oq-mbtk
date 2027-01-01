@@ -152,7 +152,7 @@ class ASADatabaseParser(SMDatabaseReader):
         event = self._parse_event(metadata, file_str)
         
         # Get Distance information
-        distance = self._parse_distance_data(metadata, file_str, event)
+        distance = self._parse_distance_data(metadata, event)
         
         # Get site data
         site = self._parse_site_data(metadata)
@@ -348,7 +348,7 @@ class ASADatabaseParser(SMDatabaseReader):
 
         return eqk
 
-    def _parse_distance_data(self, metadata, file_str, eqk):
+    def _parse_distance_data(self, metadata, eqk):
         """
         Parses the event metadata to return an instance of the :class:
         openquake.smt.sm_database.RecordDistance. Coordinates in western hemisphere

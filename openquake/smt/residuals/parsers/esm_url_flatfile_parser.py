@@ -46,7 +46,8 @@ from openquake.smt.residuals.parsers.esm_flatfile_parser import (CONV_IA_TO_MS,
                                                                  parse_site_data,
                                                                  parse_waveform_data,
                                                                  parse_ground_motion)
-from openquake.smt.residuals.parsers.base_database_parser import SMDatabaseReader
+from openquake.smt.residuals.parsers.base_database_parser import (
+    SMDatabaseReader, get_longest_usable_period)
 from openquake.smt.utils import vfloat, positive_float
 
 
@@ -212,6 +213,11 @@ def parse_esm_url(esm):
     for col in ["u", 'v', 'w', 'rotd50', 'rotd100', 'rotd00']:
         ai_cols[col] = f"{col}{suffix}"
 
+    # The typo in the housing header is corrected in newer versions, which also
+    # do not have the magnitude type of the EMEC magnitudes
+    housing = esm["housing"] if "housing" in esm.columns else esm["hounsing"]
+    emec_mw_type = esm["emec_mw_type"] if "emec_mw_type" in esm.columns else None
+
     # Construct dataframe with original esm format 
     esm_original_headers = pd.DataFrame(
     {
@@ -235,7 +241,7 @@ def parse_esm_url(esm):
     "Ms":esm.ms,
     "Ms_ref":esm.ms_ref,
     "EMEC_Mw":esm.emec_mw,
-    "EMEC_Mw_type":esm.emec_mw_type,
+    "EMEC_Mw_type":emec_mw_type,
     "EMEC_Mw_ref":esm.emec_mw_ref,
 
     "es_strike":esm.es_strike,
@@ -254,7 +260,7 @@ def parse_esm_url(esm):
     "instrument_code":esm.instrument_type_code,     
     "sensor_depth_m":esm.sensor_depth_m,
     "proximity_code":esm.proximity,
-    "housing_code":esm.hounsing,    # Currently typo in their database header
+    "housing_code":housing,
     "installation_code":esm.installation,
     "st_nation_code":esm.st_nation_code,
     "st_latitude":esm.st_latitude,
@@ -583,34 +589,21 @@ class ESMFlatfileParserURL(SMDatabaseReader):
                 if hdr not in headers:
                     raise ValueError("Required header %s is missing in file" % hdr)
             self.database = GroundMotionDatabase(self.id, self.name)
-            counter = 0
-            for row in reader:
-                # Build the metadata
-                record = self._parse_record(row)
-                if record:
-                    # Parse the strong motion
-                    record = parse_ground_motion(os.path.join(
-                        location, "records"), row, record, headers,
-                        ia_factor=CONV_IA_TO_MS)
-                    self.database.records.append(record)
-
-                else:
-                    print("Record with sequence number %s is null/invalid"
-                          % "{:s}-{:s}".format(
-                              row["event_id"], row["station_code"]))
-                    
-                if (counter % 100) == 0:
-                    print(f"Processed record {counter} - {record.id}")
-                    
-                counter += 1
+            records = os.path.join(location, "records")
+            self.parse_rows(reader, lambda row, record: parse_ground_motion(
+                records, row, record, headers, ia_factor=CONV_IA_TO_MS))
 
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, flatfile_location):
         """
         Quick and dirty full database builder!
         """
-        # Import esm url format strong-motion flatfile
-        esm = pd.read_csv(flatfile_location)
+        # Import esm url format strong-motion flatfile (the delimiter is either
+        # a comma or a semicolon depending on the version)
+        with open(flatfile_location, "r", encoding="utf-8") as f:
+            header = f.readline()
+        sep = ";" if header.count(";") > header.count(",") else ","
+        esm = pd.read_csv(flatfile_location, sep=sep, low_memory=False)
 
         # Clean up the nodal plane solutions and take the first one if multiple
         for col in [
@@ -674,4 +667,6 @@ class ESMFlatfileParserURL(SMDatabaseReader):
                                   [None, None, None], # No time-history files
                                   event, distances, site,
                                   xcomp, ycomp,
-                                  vertical=vertical)
+                                  vertical=vertical,
+                                  longest_period=get_longest_usable_period(
+                                      xcomp, ycomp))

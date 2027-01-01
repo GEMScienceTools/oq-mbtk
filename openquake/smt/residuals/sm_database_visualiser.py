@@ -75,6 +75,32 @@ def get_eq_and_st_coordinates(db1):
     return np.array(e_lon), np.array(e_lat), np.array(s_lon), np.array(s_lat)
 
 
+def get_rx(db1):
+    """
+    From the strong motion database, returns a list of the rx of each record.
+    A missing rx is computed from the finite rupture of the event, as done
+    when computing the residuals.
+    """
+    rx = [DISTANCES["rx"](record) for record in db1.records]
+    if None in rx:
+        rx_by_record = {}
+        for context, (_, records) in zip(
+                db1.get_contexts(), db1.get_event_and_records()):
+            rx_by_record.update(zip(map(id, records), context["Ctx"].rx))
+        rx = [rx_by_record[id(record)] for record in db1.records]
+
+    return rx
+
+
+def set_distance_axis(dist_type):
+    """
+    Set the scale and label of the distance axis. A linear scale is used for
+    rx because it is negative on the footwall.
+    """
+    plt.xscale('linear' if dist_type == "rx" else 'log')
+    plt.xlabel(DISTANCE_LABEL[dist_type], fontsize=14)
+
+
 def get_mags_dists_vs30s(db1, dist_type):
     """
     From the strong motion database, returns arrays of the magnitude,
@@ -82,6 +108,8 @@ def get_mags_dists_vs30s(db1, dist_type):
     values are at least 0.1 km as they are plotted on a log axis.
     """
     mags, dists, vs30s = [], [], []
+    if dist_type == "rx":
+        dists = get_rx(db1)
     for record in db1.records:
         mags.append(record.event.magnitude.value)
         vs30s.append(record.site.vs30)
@@ -97,7 +125,7 @@ def get_mags_dists_vs30s(db1, dist_type):
                 dists.append(max(rrup, 0.1))
             else:
                 dists.append(DISTANCES["rhypo"](record))
-        else:
+        elif dist_type != "rx":
             dists.append(DISTANCES[dist_type](record))
 
     # dtype=float converts Nones to nans
@@ -119,8 +147,7 @@ def db_mag_dist_vs30(db1, dist_type, filename):
     plt.figure()
     sc = plt.scatter(dists, mags, c=vs30s, cmap=cmap_vs30, norm=norm_vs30,
                      edgecolors='k', linewidths=0.5)
-    plt.xscale('log')
-    plt.xlabel(DISTANCE_LABEL[dist_type], fontsize=14)
+    set_distance_axis(dist_type)
     plt.ylabel("Magnitude", fontsize=14)
     plt.colorbar(sc).set_label('Vs30 (m/s)', fontsize=14)
     plt.grid()
@@ -190,16 +217,16 @@ def db_mag_dist_vs30_by_site(db1,
         if site_idx:
             site_db = selector.select_records(site_idx, as_db=True)
             mags, dists, _ = get_mags_dists_vs30s(site_db, dist_type)
-            plt.semilogx(dists, mags, "o", mec='k',
-                         mew=0.5, label="Site Class %s" % site_class)
+            plt.plot(dists, mags, "o", mec='k',
+                     mew=0.5, label="Site Class %s" % site_class)
             total_idx.extend(site_idx)
     unclassified = sorted(set(range(len(db1))) - set(total_idx))
     if unclassified:
         site_db = selector.select_records(unclassified, as_db=True)
         mags, dists, _ = get_mags_dists_vs30s(site_db, dist_type)
-        plt.semilogx(dists, mags, "o", mfc="None", mec='k',
-                     mew=0.5, label="Unclassified", zorder=0)
-    plt.xlabel(DISTANCE_LABEL[dist_type], fontsize=14)
+        plt.plot(dists, mags, "o", mfc="None", mec='k',
+                 mew=0.5, label="Unclassified", zorder=0)
+    set_distance_axis(dist_type)
     plt.ylabel("Magnitude", fontsize=14)
     plt.grid()
     plt.legend(ncol=2,loc="lower right", numpoints=1)
@@ -222,8 +249,8 @@ def db_mag_dist_vs30_by_trt(db1, dist_type, filename):
     for trt in trt_types:
         subdb = selector.select_trt_type(trt, as_db=True)
         mags, dists, _ = get_mags_dists_vs30s(subdb, dist_type)
-        plt.semilogx(dists, mags, "o", mec='k', mew=0.5, label=trt)
-    plt.xlabel(DISTANCE_LABEL[dist_type], fontsize=14)
+        plt.plot(dists, mags, "o", mec='k', mew=0.5, label=trt)
+    set_distance_axis(dist_type)
     plt.ylabel("Magnitude", fontsize=14)
     plt.title("Magnitude vs Distance by TRT", fontsize=18)
     plt.legend(loc='lower right', numpoints=1)

@@ -1,5 +1,7 @@
 import os
 import copy
+import shutil
+import tempfile
 import unittest
 import numpy as np
 
@@ -93,9 +95,6 @@ class ESMDatabaseParserTest(unittest.TestCase):
         cls.database = instance.parse() # Parse the metadata of each record
         del instance
 
-    def test_nrecords(self):
-        self.assertEqual(len(self.database.records), EXP_NRECS)
-        
     def test_repeated_parsing(self):
         # Records must not accumulate over the instances of the parser
         parser = ESMDatabaseParser(
@@ -104,10 +103,56 @@ class ESMDatabaseParserTest(unittest.TestCase):
         self.assertEqual(len(parser.parse().records), EXP_NRECS)
         self.assertEqual(len(parser.parse().records), EXP_NRECS)
 
-    def test_event_mechanism(self):
+    def test_metadata(self):
         for rec in self.database.records:
             self.assertIsNone(rec.event.rupture)
             self.assertIsNotNone(rec.event.mechanism)
+        # The site class has a suffix in the header of these files
+        self.assertEqual(
+            [rec.site.ec8 for rec in self.database.records], ["B", "B", "C", "B", "B"])
+        self.assertEqual(
+            [rec.site.vs30 for rec in self.database.records], [580, 580, 220, 580, 580])
+
+    def test_contexts(self):
+        # The nodal plane is based on the mechanism type
+        self.assertEqual(
+            self.database.records[0].event.mechanism.mechanism_type,
+            "Strike-slip faulting")
+        contexts = self.database.get_contexts()
+        self.assertEqual(len(contexts), 1)
+        ctx = contexts[0]["Ctx"]
+        self.assertEqual((ctx.strike, ctx.dip, ctx.rake), (0., 90., 0.))
+        self.assertTrue((ctx.rjb <= ctx.repi).all())
+        with self.assertRaisesRegex(ValueError, "no file of intensity measures"):
+            self.database.get_contexts(imts=["PGA"])
+        event = copy.deepcopy(self.database.records[0].event)
+        event.mechanism.mechanism_type = "Normal faulting"
+        self.assertEqual(self.database._get_nodal_plane(event, 1),
+                         {"strike": 0., "dip": 60., "rake": -90.})
+
+    def test_colocated_instruments(self):
+        # Each instrument at a station has its own record and ID
+        folder = os.path.join(BASE, "esm_records_and_spectra")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.join(tmp, "DISPLACEMENT") # Also check this has no effect
+            os.mkdir(tmp)
+            for fname in os.listdir(folder):
+                if fname.startswith("TK.4409"):
+                    for instrument in ["HN", "HG", "HL"]:
+                        shutil.copy(os.path.join(folder, fname), os.path.join(
+                            tmp, fname.replace(".HN", f".{instrument}")))
+            records = ESMDatabaseParser("1", "db", tmp).parse().records
+            self.assertEqual(
+                sorted(rec.id for rec in records),
+                [f"TK_4409__{code}_20230206_102449" for code in ["HG", "HL", "HN"]])
+            for rec in records:
+                code = rec.id.split("_")[3]
+                files = rec.time_series_files + rec.spectra_files
+                self.assertEqual(len(files), 6)
+                for fname in files:
+                    self.assertIn(f".{code}", os.path.basename(fname))
+                ts = ESMTimeSeriesParser(rec.time_series_files).parse_record()
+                self.assertIsNotNone(ts["X"]["Original"]["PGA"])
 
     def test_missing_depth(self):
         # The epicentral distance is used if the event has no depth
@@ -119,7 +164,7 @@ class ESMDatabaseParserTest(unittest.TestCase):
                     "STATION_LATITUDE_DEGREE": "45.0"}
         event = copy.deepcopy(self.database.records[0].event)
         event.longitude, event.latitude, event.depth = 11.0, 44.0, None
-        dists = parser._parse_distance_data(metadata, None, event)
+        dists = parser._parse_distance_data(metadata, event)
         self.assertEqual(dists.rhypo, 10.0)
         self.assertAlmostEqual(dists.azimuth, 0.0)
 

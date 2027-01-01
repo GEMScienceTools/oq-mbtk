@@ -20,21 +20,10 @@ Simple Python Script to integrate a strong motion record using the
 Newmark-Beta method.
 """
 import numpy as np
-import matplotlib.pyplot as plt
 from math import sqrt
 from numba import njit
 
-from openquake.smt.utils import (
-    get_time_vector, convert_accel_units, get_velocity_displacement)
-                     
-
-PLOT_TYPE = {
-    "loglog": lambda ax, x, y : ax.loglog(x, y),
-    "semilogx": lambda ax, x, y : ax.semilogx(x, y),
-    "semilogy": lambda ax, x, y : ax.semilogy(x, y),
-    "linear": lambda ax, x, y : ax.plot(x, y)
-}
-
+from openquake.smt.utils import convert_accel_units, get_velocity_displacement
 
 class ResponseSpectrum(object):
     """
@@ -67,7 +56,6 @@ class ResponseSpectrum(object):
         self.velocity, self.displacement = get_velocity_displacement(
             self.d_t, self.acceleration)
         self.num_steps = len(self.acceleration)
-        self.omega = (2. * np.pi) / self.periods
         self.response_spectrum = None
 
     def __call__(self):
@@ -323,94 +311,3 @@ def _time_series(acceleration,
         x_a[k, :] = (-f6 * x_v[k, :]) - (omega2 * x_d[k, :])
 
     return x_a, x_v, x_d
-
-
-def plot_response_spectra(spectra, filename, axis_type="loglog"):
-    """
-    Creates a plot of the suite of response spectra (Acceleration,
-    Velocity, Displacement, Pseudo-Acceleration, Pseudo-Velocity) derived
-    from a particular ground motion record.
-    """
-    fig = plt.figure()
-    fig.set_layout_engine('tight')
-    ax = plt.subplot(2, 2, 1)
-    # Acceleration
-    PLOT_TYPE[axis_type](ax, spectra["Period"], spectra["Acceleration"])
-    PLOT_TYPE[axis_type](ax, spectra["Period"], spectra["Pseudo-Acceleration"])
-    ax.set_xlabel("Periods (s)", fontsize=12)
-    ax.set_ylabel("Acceleration (cm/s/s)", fontsize=12)
-    ax.set_xlim(np.min(spectra["Period"]), np.max(spectra["Period"]))
-    ax.grid()
-    ax.legend(("Acceleration", "PSA"), loc=0) 
-    ax = plt.subplot(2, 2, 2)
-    # Velocity
-    PLOT_TYPE[axis_type](ax, spectra["Period"], spectra["Velocity"])
-    PLOT_TYPE[axis_type](ax, spectra["Period"], spectra["Pseudo-Velocity"])
-    ax.set_xlabel("Periods (s)", fontsize=12)
-    ax.set_ylabel("Velocity (cm/s)", fontsize=12)
-    ax.set_xlim(np.min(spectra["Period"]), np.max(spectra["Period"]))
-    ax.grid()
-    ax.legend(("Velocity", "PSV"), loc=0) 
-    ax = plt.subplot(2, 2, 3)
-    # Displacement
-    PLOT_TYPE[axis_type](ax, spectra["Period"], spectra["Displacement"])
-    ax.set_xlabel("Periods (s)", fontsize=12)
-    ax.set_ylabel("Displacement (cm)", fontsize=12)
-    ax.set_xlim(np.min(spectra["Period"]), np.max(spectra["Period"]))
-    ax.grid()
-    plt.savefig(filename)
-    plt.close()
-
-
-def plot_time_series(acceleration,
-                     time_step,
-                     filename,
-                     velocity=[],
-                     displacement=[],
-                     units="cm/s/s"):
-    """
-    Creates a plot of acceleration, velocity and displacement for a specific
-    ground motion record.
-    """
-    acceleration = convert_accel_units(acceleration, units)
-    accel_time = get_time_vector(time_step, len(acceleration))
-    vel, dspl = get_velocity_displacement(time_step, acceleration)
-    if not len(velocity):
-        velocity = vel
-    vel_time = get_time_vector(time_step, len(velocity))
-    if not len(displacement):
-        displacement = dspl
-    disp_time = get_time_vector(time_step, len(displacement))
-    fig = plt.figure()
-    fig.set_layout_engine('tight')
-    ax = plt.subplot(3, 1, 1)
-    # Accleration
-    ax.plot(accel_time, acceleration, 'k-')
-    ax.set_xlabel("Time (s)", fontsize=12)
-    ax.set_ylabel("Acceleration (cm/s/s)", fontsize=12)
-    end_time = np.max(np.array([accel_time[-1], vel_time[-1], disp_time[-1]]))
-    pga = np.max(np.fabs(acceleration))
-    ax.set_xlim(0, end_time)
-    ax.set_ylim(-1.1 * pga, 1.1 * pga)
-    ax.grid()
-    # Velocity
-    ax = plt.subplot(3, 1, 2)
-    ax.plot(vel_time, velocity, 'b-')
-    ax.set_xlabel("Time (s)", fontsize=12)
-    ax.set_ylabel("Velocity (cm/s)", fontsize=12)
-    pgv = np.max(np.fabs(velocity))
-    ax.set_xlim(0, end_time)
-    ax.set_ylim(-1.1 * pgv, 1.1 * pgv)
-    ax.grid()
-    # Displacement
-    ax = plt.subplot(3, 1, 3)
-    ax.plot(disp_time, displacement, 'r-')
-    ax.set_xlabel("Time (s)", fontsize=12)
-    ax.set_ylabel("Displacement (cm)")
-    pgd = np.max(np.fabs(displacement))
-    ax.set_xlim(0, end_time)
-    ax.set_ylim(-1.1 * pgd, 1.1 * pgd)
-    ax.grid()
-    plt.savefig(filename)
-    plt.close()
-    

@@ -42,6 +42,10 @@ from openquake.smt.residuals.residual_plotter_utils import (
                                                     _get_residual_means_and_stds)
 
 
+# Distance types which can be negative
+SIGNED_DISTANCES = ("rx", "rcdpp")
+
+
 ### General Utils
 def manage_imts(residuals):
     """
@@ -116,7 +120,7 @@ class BaseResidualPlot(object):
                  gmpe,
                  imt,
                  filename,
-                 **kwargs):
+                 figure_size=None):
         """
         Initializes a BaseResidualPlot
 
@@ -124,7 +128,10 @@ class BaseResidualPlot(object):
             Residuals as instance of :class: openquake.smt.gmpe_residuals.Residuals
         :param str gmpe: Choice of GMPE
         :param str imt: Choice of IMT
-        :param kwargs: optional keyword arguments.
+        :param filename: Path (or file object) the plot is saved to. The file
+            format is taken from the extension of the path
+        :param tuple figure_size: Width and height of the figure in inches. The
+            default depends on the residual types of the GMPE
         """
         self._assertion_check(residuals)
         self.residuals = residuals
@@ -132,9 +139,6 @@ class BaseResidualPlot(object):
             raise ValueError("No residual data found for GMPE %s" % gmpe)
         if imt not in residuals.imts:
             raise ValueError("No residual data found for IMT %s" % imt)
-        if hasattr(residuals, 'residuals'):
-            if not residuals.residuals[gmpe][imt]:
-                raise ValueError("No residuals found for %s (%s)" % (gmpe, imt))
         self.gmpe = gmpe
         self.imt = imt
         self.filename = filename
@@ -144,15 +148,15 @@ class BaseResidualPlot(object):
         if hasattr(residuals, 'residuals'):
             res_dict = residuals.residuals[gmpe][imt]
             if 'Inter event' not in res_dict and 'Intra event' not in res_dict:
-                self.figure_size = kwargs.get("figure_size",(8,6))
+                self.figure_size = figure_size or (8, 6)
             else:
-                self.figure_size = kwargs.get("figure_size",(8,8))
+                self.figure_size = figure_size or (8, 8)
         elif hasattr(residuals, 'site_residuals'):
             res_dict = residuals.site_residuals[0].residuals[gmpe][imt]
             if 'Inter event' not in res_dict and 'Intra event' not in res_dict:
-                self.figure_size = kwargs.get("figure_size",(8,6))
+                self.figure_size = figure_size or (8, 6)
             else:
-                self.figure_size = kwargs.get("figure_size",(9,9))
+                self.figure_size = figure_size or (9, 9)
             
         self.create_plot()
 
@@ -322,15 +326,16 @@ class ResidualPlot(ResidualHistogramPlot):
                 color="LightSlateGrey",
                 linewidth=2.0,
                 label='Empirical')
-        # Only normalised residuals are comparable to the standard normal
+        # Distribution expected for a perfect GMPE (only for normalised residuals)
         if self.residuals.normalise:
+            exp_std = self.residuals.get_expected_stds(self.gmpe, self.imt)[res_type]
             xdata_norm_pdf = np.arange(-3,3,0.01)
             ax.plot(xdata_norm_pdf,
-                    norm.pdf(xdata_norm_pdf, 0.0, 1.0),
+                    norm.pdf(xdata_norm_pdf, 0.0, exp_std),
                     linestyle='-',
                     color='k',
                     linewidth=2.0,
-                    label='Standard. Norm. Dist.')
+                    label=f'Expected (Std Dev = {exp_std:.2f})')
         ax.legend(loc='best', fontsize='xx-small')
         x_limit = max(abs(x[0]), abs(x[-1] + self.bin_width))
         ax.set_xlim(x_limit*-1,x_limit)
@@ -432,8 +437,12 @@ class ResidualWithDistance(ResidualScatterPlot):
         default.
 
         :param distance_type: string denoting the distance type to be
-            used - it defaults to 'rrup'
+            used - it defaults to 'rrup'. The distance types which can be
+            negative ('rx' and 'rcdpp') cannot be used with a log x axis
         """
+        if plot_type == "log" and distance_type in SIGNED_DISTANCES:
+            raise ValueError(f"{distance_type} can be negative so it cannot be "
+                             f"plotted using a log axis")
         self.distance_type = distance_type
         super(ResidualWithDistance, self).__init__(residuals, gmpe, imt,
                                                    filename=filename,
@@ -465,7 +474,7 @@ class ResidualWithDistance(ResidualScatterPlot):
         if self.plot_type == "log":
             return 0.1, 10.0 ** (np.ceil(np.log10(np.nanmax(x))))
         else:
-            if self.distance_type == "rcdpp":
+            if self.distance_type in SIGNED_DISTANCES:
                 return np.nanmin(x), np.nanmax(x)
             else:
                 return 0, np.nanmax(x)
@@ -807,33 +816,36 @@ def sto_weights(residuals, filename=None):
 
 
 ### Functions for plotting mean and sigma of residual dists vs period
-def _set_residuals_means_and_stds_plots(residuals, res_dists, imts_to_plot):
+def _set_residuals_means_and_stds_plots(
+        residuals, res_dists, exp_stds, imts_to_plot):
     """
     Set the plots for the means and std devs of each residual component
-    per gmpe vs period.
+    per gmpe vs period. The expected std devs are only used to set the
+    y-axis limits.
     """
     # Create figure
-    fig, ax = plt.subplots(nrows=3, ncols=2, figsize=(14, 14)) 
+    fig, ax = plt.subplots(nrows=3, ncols=2, figsize=(14, 14))
 
-    # Plot mean of zero and (if normalised residuals) sigma of 1 for standard normal dist
+    # Plot mean of zero and (if normalised residuals) total sigma of 1
     for ax_idx in range(0, 3):
         ax[ax_idx, 0].plot(imts_to_plot.imt_float, np.zeros(len(imts_to_plot)),
                           color = 'k', linestyle = '--')
-        if residuals.normalise:
-            ax[ax_idx, 1].plot(imts_to_plot.imt_float, np.ones(len(imts_to_plot)),
-                              color = 'k', linestyle = '--')
-    
+    if residuals.normalise:
+        ax[0, 1].plot(imts_to_plot.imt_float, np.ones(len(imts_to_plot)),
+                      color = 'k', linestyle = '--')
+
     # Compute some ylims and set some axis labels
     all_means = np.concatenate([res_dists[0].loc['Mean'].values,
                                 res_dists[1].loc['Mean'].values,
                                 res_dists[2].loc['Mean'].values])
     all_sigmas = np.concatenate([res_dists[0].loc['Std Dev'].values,
                                  res_dists[1].loc['Std Dev'].values,
-                                 res_dists[2].loc['Std Dev'].values])
+                                 res_dists[2].loc['Std Dev'].values,
+                                 *[df.values.ravel() for df in exp_stds.values()]])
     mean_bound = np.max([np.abs(np.nanmin(all_means)), np.abs(np.nanmax(all_means))])
     if residuals.normalise:
         sig_dev = np.nanmax(np.abs(all_sigmas - 1))
-        sig_lims = (1 - sig_dev - 0.1, 1 + sig_dev + 0.1) # Centre on 1
+        sig_lims = (max(1 - sig_dev - 0.1, 0), 1 + sig_dev + 0.1) # Centre on 1
     else:
         sig_lims = (0, np.nanmax(all_sigmas) + 0.1)
     for ax_index in range(0, 3):
@@ -893,7 +905,22 @@ def plot_residual_means_and_stds(
                      label=gmpe_label,
                      color=color_inp,
                      marker=marker_inp)
-    
+
+    return ax
+
+
+def plot_expected_stds(ax, exp_stds, imts_to_plot, color_inp):
+    """
+    Plot the inter-event and intra-event standard deviations expected for
+    the normalised residuals of a GMPE which exactly represents the data.
+    """
+    for row, res_type in ((1, "Inter event"), (2, "Intra event")):
+        if res_type in exp_stds: # Only total sigma for some GMMs
+            ax[row, 1].plot(imts_to_plot.imt_float,
+                            exp_stds[res_type],
+                            color=color_inp,
+                            linestyle='--')
+
     return ax
 
 
@@ -901,7 +928,9 @@ def plot_residual_means_and_stds_with_period(residuals, filename):
     """
     Create a simple plot of means and standard deviations of each
     GMPE (y-axis) versus period (x-axis). The titles state if the
-    residuals are normalised by the GMPE sigma or in ln units.
+    residuals are normalised by the GMPE sigma or in ln units. For
+    normalised residuals the dashed lines show the standard deviations
+    expected for a GMPE which exactly represents the data.
     """
     # Manage IMTs
     imts_to_plot = manage_imts(residuals)
@@ -909,8 +938,16 @@ def plot_residual_means_and_stds_with_period(residuals, filename):
     # Get distributions of residuals per gmm and imt 
     res_dists = _get_residual_means_and_stds(residuals, imts_to_plot.imt_str)
 
+    # Get std devs expected for a perfect gmm (only for normalised residuals)
+    exp_stds = {}
+    if residuals.normalise:
+        exp_stds = {gmpe: pd.DataFrame([residuals.get_expected_stds(gmpe, imt)
+                                        for imt in imts_to_plot.imt_str])
+                    for gmpe in residuals.gmpe_list}
+
     # Set plots
-    fig, ax = _set_residuals_means_and_stds_plots(residuals, res_dists, imts_to_plot)
+    fig, ax = _set_residuals_means_and_stds_plots(
+        residuals, res_dists, exp_stds, imts_to_plot)
 
     # Define colours and markers for GMPEs
     gmpe_colors = {gmpe: COLORS[i % len(COLORS)] for i, gmpe in enumerate(residuals.gmpe_list)}
@@ -930,7 +967,11 @@ def plot_residual_means_and_stds_with_period(residuals, filename):
         # Plot sigma
         ax = plot_residual_means_and_stds(
             ax, res_dists, "Std Dev", gmpe, imts_to_plot, marker_inp, color_inp)
-        
+
+        # Plot expected sigma
+        if residuals.normalise:
+            ax = plot_expected_stds(ax, exp_stds[gmpe], imts_to_plot, color_inp)
+
     # Add grid to each axis
     for i in range(ax.shape[0]):
         for j in range(ax.shape[1]):
@@ -1087,6 +1128,7 @@ class IntraEventResidualWithSite(ResidualPlot):
     """
     Create plots of intra-event residual components for the
     site selection, GMPEs and intensity measures considered.
+    The components are always plotted in natural-log units.
     """     
     def _assertion_check(self, residuals):
         """
@@ -1134,7 +1176,7 @@ class IntraEventResidualWithSite(ResidualPlot):
         xvals = np.array([])
         for site_id in self.residuals.site_ids:
             xvals = np.hstack([xvals, data[site_id]["x-val"]])
-            deltaW_es = np.hstack([deltaW_es, data[site_id]["Intra event"]])
+            deltaW_es = np.hstack([deltaW_es, data[site_id]["deltaW_es"]])
             deltaS2S_s = np.hstack([deltaS2S_s, data[site_id]["deltaS2S_s"]])
             deltaWS_es = np.hstack([deltaWS_es, data[site_id]["deltaWS_es"]])
         ax = fig.add_subplot(311)
@@ -1169,7 +1211,7 @@ class IntraEventResidualWithSite(ResidualPlot):
         ylim = np.ceil(np.max(np.fabs(deltaW_es))) + 1.0
         ax.set_ylim(-ylim, ylim)
         ax.grid()
-        units = get_residual_units(self.residuals.normalise)
+        units = get_residual_units(normalise=False)
         ax.set_ylabel(r'$\delta W_{es}$ (%s, %s)' % (self.imt, units), fontsize=12)
 
         phi = np.std(deltaW_es, ddof=1)
@@ -1257,13 +1299,13 @@ class IntraEventResidualWithSite(ResidualPlot):
             data[site_id] = resid.site_analysis[self.gmpe][self.imt]
             data[site_id]["ID"] = list(self.residuals.site_ids)[iloc]
             data[site_id]["N"] = n_events
-            data[site_id]["Intra event"] =\
-                resid.site_analysis[self.gmpe][self.imt]["Intra event"]
+            data[site_id]["deltaW_es"] =\
+                resid.site_analysis[self.gmpe][self.imt]["deltaW_es"]
             data[site_id]["deltaS2S_s"] =\
                 resid.site_analysis[self.gmpe][self.imt]["deltaS2S_s"]
             data[site_id]["deltaWS_es"] =\
                 resid.site_analysis[self.gmpe][self.imt]["deltaWS_es"]
             data[site_id]["x-val"] =(float(iloc) + 0.5) *\
-                np.ones_like(data[site_id]["Intra event"])
+                np.ones_like(data[site_id]["deltaW_es"])
                 
         return data

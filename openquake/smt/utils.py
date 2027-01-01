@@ -122,7 +122,7 @@ COLORS = [
         '#9ACD32',  # yellow green
         '#3CB371',  # medium sea green
         '#4B7082',  # dark grey
-        '#FFFF00',  # yellow
+        '#808000',  # olive
         '#1E90FF',  # dodger blue
         '#FFB6C1',  # light pink
         '#4682B4',  # steel blue
@@ -319,9 +319,16 @@ def make_rup(lon,
              trt,
              ztor=None):
     """
-    Creates an OQ planar rupture given the hypocenter position
+    Creates an OQ planar rupture given the hypocenter position. If ztor is
+    not provided and the rupture would extend above the surface, the top of
+    the rupture is placed at the surface (the hypocenter is not modified).
     """
     hypoc = Point(lon, lat, dep)
+    if ztor is None:
+        # Width as computed within PlanarSurface.from_hypocenter
+        width = (msr.get_median_area(mag, rake) / aratio) ** 0.5
+        if dep < width * np.sin(np.radians(dip)) / 2:
+            ztor = 0.
     srf = PlanarSurface.from_hypocenter(hypoc,
                                         msr,
                                         mag,
@@ -342,7 +349,7 @@ def full_dtype_gmm():
     the distance types used by the given GMM are returned).
     """
     core_r_types = [
-        'repi', 'rrup', 'rjb', 'rhypo', 'rx', "ry0", "rvolc"]
+        'repi', 'rrup', 'rjb', 'rhypo', 'rx', "ry0", "rvolc", "azimuth"]
     gmpe = valid.gsim("DummyGMPE")
     orig_r_types = list(gmpe.REQUIRES_DISTANCES)
     for core in core_r_types:
@@ -510,84 +517,3 @@ def clean_gmm_label(gmpe, drop_weight_info=False):
         gmm_label = ', '.join(parts)
 
     return gmm_label
-
-
-### Vs30 to z1pt0 and z2pt5 relationships from GMMs ###
-def vs30_to_z1pt0_as08(vs30):
-    """
-    Extracts a depth to 1.0 km/s velocity layer using the relationship
-    proposed in Abrahamson & Silva 2008
-    :param float vs30:
-        Input Vs30 (m/s)
-    """
-    if vs30 < 180.:
-        return np.exp(6.745)
-    elif vs30 > 500.:
-        return np.exp(5.394 - 4.48 * np.log(vs30 / 500.))
-    else:
-        return np.exp(6.745 - 1.35 * np.log(vs30 / 180.))
-
-
-def vs30_to_z1pt0_cy08(vs30):
-    """
-    Extracts a depth to 1.0 km/s velocity layer using the relationship
-    proposed in Chiou & Youngs 2008
-    :param float vs30:
-        Input Vs30 (m/s)
-    """
-    return np.exp(28.5 - (3.82 / 8.) * np.log((vs30 ** 8.) + (378.7 ** 8.)))
-
-
-def z1pt0_to_z2pt5_cb07(z1pt0):
-    """
-    Calculates the depth to 2.5 km/s layer (km /s) using the model presented
-    in Campbell & Bozorgnia (2007)
-    :param float z1pt0:
-        Depth (m) to the 1.0 km/s layer
-    :returns:
-        Depth (km) to 2.5 km/s layer
-    """
-    return 0.519 + 3.595 * (z1pt0 / 1000.)
-
-
-def vs30_to_z1pt0_cy14(vs30, japan=False):
-    """
-    Returns the estimate depth to the 1.0 km/s velocity layer based on Vs30
-    from Chiou & Youngs (2014) California model
-
-    :param numpy.ndarray vs30:
-        Input Vs30 values in m/s
-    :param bool japan:
-        If true returns the Japan model, otherwise the California model
-    :returns:
-        Z1.0 in m
-    """
-    if japan:
-        c1 = 412. ** 2.
-        c2 = 1360.0 ** 2.
-        return np.exp((-5.23 / 2.0) * np.log((np.power(vs30, 2.) + c1) / (
-            c2 + c1)))
-    else:
-        c1 = 571 ** 4.
-        c2 = 1360.0 ** 4.
-        return np.exp((-7.15 / 4.0) * np.log((vs30 ** 4. + c1) / (c2 + c1)))
-
-
-def vs30_to_z2pt5_cb14(vs30, japan=False):
-    """
-    Converts vs30 to depth to 2.5 km/s interface using model proposed by
-    Campbell & Bozorgnia (2014)
-
-    :param vs30:
-        Vs30 values (numpy array or float)
-
-    :param bool japan:
-        Use Japan formula (True) or California formula (False)
-
-    :returns:
-        Z2.5 in km
-    """
-    if japan:
-        return np.exp(5.359 - 1.102 * np.log(vs30))
-    else:
-        return np.exp(7.089 - 1.144 * np.log(vs30))

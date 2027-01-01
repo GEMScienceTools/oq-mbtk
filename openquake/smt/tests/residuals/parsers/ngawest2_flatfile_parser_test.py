@@ -20,8 +20,10 @@ Tests parsing of the ngawest2 flatfile.
 """
 import os
 import shutil
+import tempfile
 import unittest
 import pickle
+import numpy as np
 import pandas as pd
 
 from openquake.smt.residuals import gmpe_residuals as res
@@ -52,24 +54,19 @@ class NGAWest2FlatfileParserTestCase(unittest.TestCase):
             BASE, "ngawest2_horz_test_file.csv")
         cls.ngawest2_vertical_flatfile_directory = os.path.join(
             BASE,"ngawest2_vert_test_file.csv")
-        cls.db_file = os.path.join(BASE, "ngawest2_test_metadata")       
+        cls.tmp = tempfile.mkdtemp()
+        cls.db_file = os.path.join(cls.tmp, "db")
         cls.gmpe_list = ["ZhaoEtAl2006Asc", "CampbellBozorgnia2014"]
         cls.imts = ["PGA", "SA(1.0)"]
 
     def test_ngawest2_flatfile_parser(self):
         # Parse
-        parser = NGAWest2FlatfileParser.autobuild(
-                                            "000", "ngawest2_test",
-                                             self.db_file,
-                                             self.ngawest2_flatfile_directory,
-                                             self.ngawest2_vertical_flatfile_directory
-                                             )
+        NGAWest2FlatfileParser.autobuild("000", "ngawest2_test", self.db_file,
+                                         self.ngawest2_flatfile_directory,
+                                         self.ngawest2_vertical_flatfile_directory)
         with open(os.path.join(self.db_file, "metadatafile.pkl"), "rb") as f:
             db = pickle.load(f)
 
-        # Should contain 10 records
-        self.assertEqual(len(db), 10)
-        
         # Record IDs should be equal to the specified target IDs
         self.assertListEqual([rec.id for rec in db], TARGET_IDS)
         
@@ -82,8 +79,10 @@ class NGAWest2FlatfileParserTestCase(unittest.TestCase):
         # the constructed db is functioning correctly
         residuals = res.Residuals(self.gmpe_list, self.imts)
         residuals.compute_residuals(db, component="rotD50")
-        
-        del parser
+        for gmpe in residuals.gmpe_list:
+            for imt in self.imts:
+                total = residuals.residuals[gmpe][imt]["Total"]
+                self.assertTrue(len(total) > 0 and np.isfinite(total).all())
 
     def test_event_time(self):
         # Times are given as integers so do not have leading zeros
@@ -99,4 +98,4 @@ class NGAWest2FlatfileParserTestCase(unittest.TestCase):
         """
         Remove the database.
         """
-        shutil.rmtree(cls.db_file)
+        shutil.rmtree(cls.tmp)

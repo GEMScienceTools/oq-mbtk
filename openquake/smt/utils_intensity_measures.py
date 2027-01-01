@@ -86,17 +86,6 @@ def get_peak_measures(time_step, acceleration, get_vel=False, get_disp=False):
     return pga, pgv, pgd, velocity, displacement
 
 
-def get_quadratic_intensity(acc_x, acc_y, time_step):
-    """
-    Returns the quadratic intensity of a pair of records, define as:
-    (1. / duration) * \\int_0^{duration} a_1(t) a_2(t) dt
-    This assumes the time-step of the two records is the same!
-    """
-    assert len(acc_x) == len(acc_y)
-    dur = time_step * float(len(acc_x) - 1)
-    return (1. / dur) * trapezoid(acc_x * acc_y, dx=time_step)
-
-
 ### Response Spectra
 def get_response_spectrum(acceleration, time_step, periods, damping=0.05, 
                           units="cm/s/s", method="Nigam-Jennings"):
@@ -178,19 +167,6 @@ def geometric_mean_spectrum(sax, say):
     return sa_gm
 
 
-def arithmetic_mean_spectrum(sax, say):
-    """
-    Returns the arithmetic mean of the response spectrum
-    """
-    sa_am = {}
-    for key in sax:
-        if key == "Period":
-            sa_am[key] = sax[key]
-        else:
-            sa_am[key] = (sax[key] + say[key]) / 2.0
-    return sa_am
-
-
 def envelope_spectrum(sax, say):
     """
     Returns the envelope of the response spectrum
@@ -250,16 +226,6 @@ def get_interpolated_period(target_period, periods, values):
     return 10.0 ** (
         np.log10(values[lval]) +
         (np.log10(target_period) - np.log10(periods[lval])) * d_y / d_x)
-
-
-def larger_pga(sax, say):
-    """
-    Returns the spectral acceleration from the component with the larger PGA
-    """
-    if sax["PGA"] >= say["PGA"]:
-        return sax
-    else:
-        return say
 
 
 ### FAS Functions
@@ -458,11 +424,7 @@ def get_cav(acceleration, time_step, threshold=0.0):
     acceleration
     """
     acceleration = np.fabs(acceleration)
-    idx = np.where(acceleration >= threshold)
-    if len(idx) > 0:
-        return trapezoid(acceleration[idx], dx=time_step)
-    else:
-        return 0.0
+    return trapezoid(acceleration[acceleration >= threshold], dx=time_step)
 
 
 def get_arms(acceleration, time_step):
@@ -533,16 +495,10 @@ def gmrotdpp(acceleration_x,
     x_a, y_a = equalise_series(x_a, y_a)
     angles = np.arange(0., 90., 1.)
     max_a_theta = np.zeros([len(angles), len(periods)], dtype=float)
-    max_a_theta[0, :] = np.sqrt(np.max(np.fabs(x_a), axis=0) *
-                                np.max(np.fabs(y_a), axis=0))
     for iloc, theta in enumerate(angles):
-        if iloc == 0:
-            max_a_theta[iloc, :] = np.sqrt(np.max(np.fabs(x_a), axis=0) *
-                                           np.max(np.fabs(y_a), axis=0))
-        else:
-            rot_x, rot_y = rotate_horizontal(x_a, y_a, theta)
-            max_a_theta[iloc, :] = np.sqrt(np.max(np.fabs(rot_x), axis=0) *
-                                           np.max(np.fabs(rot_y), axis=0))
+        rot_x, rot_y = rotate_horizontal(x_a, y_a, theta)
+        max_a_theta[iloc, :] = np.sqrt(np.max(np.fabs(rot_x), axis=0) *
+                                       np.max(np.fabs(rot_y), axis=0))
 
     gmrotd = np.percentile(max_a_theta, percentile, axis=0)
     return {
@@ -729,7 +685,8 @@ def rotipp(acceleration_x,
            units="cm/s/s", method="Nigam-Jennings"):
     """
     Returns the rotationally independent spectrum RotIpp as defined by
-    Boore (2010)
+    Boore (2010). The corresponding RotDpp is given under the key "RotDpp"
+    (e.g. "RotD50" for a percentile of 50).
     """
     if np.fabs(time_step_x - time_step_y) > 1E-10:
         raise ValueError("Record pair must have the same time-step!")
@@ -747,5 +704,5 @@ def rotipp(acceleration_x,
         acceleration_y * np.sin(target_theta)
     spec = get_response_spectrum(arotpp, time_step_x, periods, damping, units,
         method)[0]
-    spec["GMRot{:2.0f}".format(percentile)] = target
+    spec["RotD{:2.0f}".format(percentile)] = target
     return spec
