@@ -314,11 +314,15 @@ class ResidualsTestCase(unittest.TestCase):
                 assert_allclose(residuals.edr_values_wrt_imt[gmpe][key]["PGA"], value)
 
         # MDE of a record is the mean of a folded normal distribution
-        obs, exp, std = np.array([0., 2.]), np.array([0., 1.]), np.array([0.5, 0.8])
+        obs, exp = np.array([0., 1., 2., 3.]), np.array([0.5, 1., 2.5, 2.])
+        std = np.array([0.5, 0.8, 0.6, 0.7])
         ratio = (obs - exp) / std
         mde = std * (2 * norm.pdf(ratio) + ratio * (2 * norm.cdf(ratio) - 1))
         mde_norm, sqrt_kappa, edr = residuals._compute_edr(obs, exp, std, multiplier=6.)
         assert_allclose(mde_norm, np.sqrt(np.mean(mde ** 2)), rtol=1e-4)
+
+        # Sums of squares are 1.5 about obs and 0.7 about the fit (0.6 + 0.6 * obs)
+        assert_allclose(sqrt_kappa ** 2, np.sqrt(1.5 / 0.7)) # Ratio of distances
         assert_allclose(edr, mde_norm * sqrt_kappa)
 
     def test_period_plots_other_imts(self):

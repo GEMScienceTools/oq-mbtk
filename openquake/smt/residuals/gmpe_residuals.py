@@ -853,16 +853,17 @@ class Residuals(object):
 
     def _get_edr_kappa(self, obs, exp):
         """
-        Returns the correction factor kappa.
+        Returns the correction factor kappa, which is the ratio of the original
+        to the corrected Euclidean distance (equation 9 of Kale and Akkar).
         """
         mu_a = np.mean(obs)
         mu_y = np.mean(exp)
         b_1 = np.sum((obs - mu_a) * (exp - mu_y)) / np.sum((obs - mu_a) ** 2.)
         b_0 = mu_y - b_1 * mu_a
         y_c = exp - ((b_0 + b_1 * obs) - obs)
-        de_orig = np.sum((obs - exp) ** 2.)
-        de_corr = np.sum((obs - y_c) ** 2.)
-        
+        de_orig = np.sqrt(np.sum((obs - exp) ** 2.))
+        de_corr = np.sqrt(np.sum((obs - y_c) ** 2.))
+
         return de_orig / de_corr
 
     ### Stochastic Area (Sunny et al. 2021) functions
