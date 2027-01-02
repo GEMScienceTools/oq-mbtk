@@ -320,7 +320,8 @@ class Residuals(object):
                           component="Geometric",
                           normalise=True,
                           event_terms=None,
-                          usable_periods_only=True):
+                          usable_periods_only=True,
+                          require_values=True):
         """
         Calculate the residuals for a set of ground motion records
 
@@ -351,6 +352,10 @@ class Residuals(object):
                                     without this information are kept). The one of
                                     the vertical component is used for "W". If
                                     False, use all of the SA values.
+        :param require_values: If True, raise an error if there are no observed
+                               values of an IMT. Only set to False for the event
+                               terms of the single-station analysis, in which the
+                               stations can lack values of some of the IMTs.
         """
         # Empty the stores and store if residuals are normalised or in ln units
         self._reset_stores()
@@ -373,7 +378,8 @@ class Residuals(object):
         if event_terms is None:
             # Check at least one observed value per IMT (else raise an error)
             for im in self.imts:
-                if not any(len(ctx["Retained"][im]) for ctx in contexts):
+                if require_values and not any(
+                    len(ctx["Retained"][im]) for ctx in contexts):
                     raise ValueError(f"All observed intensity measure "
                                      f"levels for {im} are empty, zero or "
                                      f"beyond the usable periods of the "
@@ -940,8 +946,8 @@ class SingleStationAnalysis(object):
     def _get_event_terms(self, database, component, usable_periods_only,
                          nodal_plane_index):
         """
-        Get the inter-event residuals (in natural-log units) of each event using
-        the records of all of the stations in the database.
+        Get the inter-event residuals (in natural-log units) of each event in the
+        database using the records of all of its stations.
         """
         resid = Residuals(self.input_gmpe_list, self.imts)
         try:
@@ -949,12 +955,13 @@ class SingleStationAnalysis(object):
                                     nodal_plane_index=nodal_plane_index,
                                     component=component,
                                     normalise=False,
-                                    usable_periods_only=usable_periods_only)
+                                    usable_periods_only=usable_periods_only,
+                                    require_values=False)
         except ValueError as exc:
             raise ValueError(f"The inter-event residuals cannot be computed. They "
-                             f"require the records of all of the stations in the "
-                             f"database, including those which are not selected: "
-                             f"{exc}") from exc
+                             f"require all of the records of the events recorded "
+                             f"by the selected stations, including those of the "
+                             f"other stations: {exc}") from exc
         event_terms = {}
         for ctx in resid.contexts:
             event_terms[ctx["EventID"]] = terms = {gmpe: {} for gmpe in self.gmpe_list}
@@ -978,8 +985,9 @@ class SingleStationAnalysis(object):
         """
         Calculates the total, inter-event and within-event residuals for
         each site. The inter-event residuals are computed using the records
-        of all of the stations in the database (i.e. not only those of the
-        sites considered in the single station analysis).
+        of all of the stations which recorded the event (i.e. not only those
+        of the sites considered in the single station analysis). The events
+        which none of the considered sites recorded are not used.
 
         :param database: Database with the records of all of the stations (see
                          Residuals.compute_residuals).
@@ -1007,8 +1015,10 @@ class SingleStationAnalysis(object):
         if missing:
             raise ValueError(f"The following sites are not within the database: "
                              f"{', '.join(missing)}")
+        events = {rec.event.id for rec in selector.select_from_site_ids(self.site_ids)}
         event_terms = self._get_event_terms(
-            database, component, usable_periods_only, nodal_plane_index)
+            selector.select_from_event_ids(events, as_db=True),
+            component, usable_periods_only, nodal_plane_index)
         for site_id in self.site_ids:
             site_db = selector.select_from_site_id(site_id, as_db=True)
             resid = Residuals(self.input_gmpe_list, self.imts)
@@ -1021,6 +1031,14 @@ class SingleStationAnalysis(object):
             resid.site_analysis = {
                 gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
             self.site_residuals.append(resid)
+
+        # Warn if there are no results for an IMT
+        empty = [imtx for imtx in self.imts if not any(
+            len(ctx["Retained"][imtx]) for resid in self.site_residuals
+            for ctx in resid.contexts)]
+        if empty:
+            warnings.warn(f"None of the selected stations have usable observed "
+                          f"values of {', '.join(empty)}", stacklevel=2)
 
     def station_residual_statistics(self, filename=None):
         """
@@ -1151,7 +1169,9 @@ class SingleStationAnalysis(object):
         phi_S2S = np.nanstd(deltaS2S_s, ddof=1)
 
         # Compute station averaged phi_ss,s (eq 10) for given gmpe and imt
-        phi_ss = np.sqrt(numerator_sum / (np.sum(n_events) - 1))
+        # NOTE: it is nan if there are less than two records
+        num = np.sum(n_events)
+        phi_ss = np.sqrt(numerator_sum / (num - 1)) if num > 1 else np.nan
 
         return mean_deltaS2S, phi_S2S, phi_ss
 

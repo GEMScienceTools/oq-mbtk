@@ -813,17 +813,57 @@ class ResidualsTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not within the database: XX_ABC"):
             ssa.get_site_residuals(self.database)
 
-        # The error provides the station without a required parameter, including if
-        # it is not selected because the event terms use all of the stations
-        database = copy.deepcopy(self.database)
-        record = next(rec for rec in database if rec.site.id != site)
-        for rec in database:
-            rec.site.slope = None if rec is record else 5.0
-        ssa = res.SingleStationAnalysis([site], ["KothaEtAl2020Slope"], ["PGA"])
-        with self.assertRaisesRegex(ValueError, (
-                "including those which are not selected: .* "
-                rf"{record.event.id} at {record.site.id} \(missing parameters: slope")):
+    def test_single_station_missing_parameter(self):
+        """
+        Check a parameter which is missing for a station that is not selected only
+        raises an error if the station recorded an event of the selected one.
+        """
+        site, gmpe = self.sites[0], "KothaEtAl2020Slope"
+        events = {rec.event.id for rec in self.database if rec.site.id == site}
+        sharing = {rec.site.id for rec in self.database if rec.event.id in events}
+        shared = min(sharing - {site})
+        other = min({rec.site.id for rec in self.database} - sharing)
+        ssa = res.SingleStationAnalysis([site], [gmpe], ["PGA"])
+
+        def compute(missing):
+            database = copy.deepcopy(self.database)
+            for rec in database:
+                rec.site.slope = None if rec.site.id == missing else 5.0
             ssa.get_site_residuals(database)
+            return ssa.site_residuals[0].residuals[gmpe]["PGA"]
+
+        # The event terms require all of the records of the events
+        with self.assertRaisesRegex(ValueError, (
+                rf"including those of the other stations: .* at .*{shared}.* "
+                r"\(missing parameters: slope")):
+            compute(missing=shared)
+
+        # The residuals do not depend on the events which are not recorded
+        expected = compute(missing=None)
+        for res_type, vals in compute(missing=other).items():
+            self.assertEqual(len(vals), len(events))
+            assert_allclose(vals, expected[res_type])
+
+    def test_single_station_without_values(self):
+        """
+        Check a station with no usable values of an IMT gives a warning and nans for
+        this IMT, and does not change the results of the other IMTs.
+        """
+        site, gmpe = self.sites[0], GSIMS[0]
+        events = {rec.event.id for rec in self.database if rec.site.id == site}
+        database = copy.deepcopy(self.database)
+        for rec in database:
+            rec.average_lup = 0.5 if rec.event.id in events else 5.0
+        ssa = res.SingleStationAnalysis([site], [gmpe], self.imts)
+        ssa.get_site_residuals(self.database)
+        ssa.station_residual_statistics()
+        expected = ssa.phi_ss[gmpe]["PGA"]
+        with self.assertWarnsRegex(UserWarning, r"usable observed values of SA\(1.0\)$"):
+            ssa.get_site_residuals(database)
+        ssa.station_residual_statistics()
+        assert_allclose(ssa.phi_ss[gmpe]["PGA"], expected)
+        for values in (ssa.phi_ss, ssa.phi_S2S, ssa.mean_deltaS2S):
+            self.assertTrue(np.isnan(values[gmpe]["SA(1.0)"]))
 
     def test_usable_periods(self):
         """
