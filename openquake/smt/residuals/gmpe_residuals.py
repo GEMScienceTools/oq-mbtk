@@ -379,27 +379,24 @@ class Residuals(object):
                               f"record are left out for: {num}. Set "
                               f"usable_periods_only=False to keep them", stacklevel=2)
 
-        # Check at least one observed value per IMT (else raise an error)
-        for im in self.imts:
-            obs_check = []
+        if event_terms is None:
+            # Check at least one observed value per IMT (else raise an error)
+            for im in self.imts:
+                if not any(len(ctx["Retained"][im]) for ctx in contexts):
+                    raise ValueError(f"All observed intensity measure "
+                                     f"levels for {im} are empty, zero or "
+                                     f"beyond the usable periods of the "
+                                     f"records - no residuals can be "
+                                     f"computed for {im}")
+        else:
+            # In SSA should be one rec per ev given computing res per station
             for ctx in contexts:
-                obs = ctx["Observations"][im]
-                if event_terms is not None and len(obs) > 1:
-                    # In SSA should be one rec per ev
-                    # given computing res per station
+                if ctx["Num. Sites"] > 1:
                     raise ValueError(
                         f"The single-station analysis requires one record per "
-                        f"event at each station, but {len(obs)} are available for "
-                        f"{ctx['EventID']} at {ctx_database.records[0].site.id}")
-                obs_check.append(obs)
-            obs_check = np.concatenate(obs_check)
-            check = pd.notnull(obs_check)
-            if len(check[check]) < 1 and event_terms is None:
-                raise ValueError(f"All observed intensity measure "
-                                 f"levels for {im} are empty or beyond "
-                                 f"the usable periods of the records - "
-                                 f"no residuals can be computed "
-                                 f"for {im}")
+                        f"event at each station, but {ctx['Num. Sites']} are "
+                        f"available for {ctx['EventID']} at "
+                        f"{ctx_database.records[0].site.id}")
 
         # Some GMMs give values even if a required parameter is missing
         for gmpe, gsim in self.gmpe_list.items():
@@ -685,13 +682,11 @@ class Residuals(object):
 
                 # Store the DataFrame for the event if it has records for the IMT
                 if not ctx_df.empty:
-                    store[f"{ctx['EventID']}_IMT={imtx}"] = ctx_df
+                    store[ctx["EventID"], imtx] = ctx_df
 
         # Now write results for the event to a text file
         with open(out_fname, 'w') as f:
-            for ev_imt, ev_imt_df in store.items():
-                ev = ev_imt.split("IMT")[0][:-1]
-                imtx = ev_imt.split("IMT=")[1]
+            for (ev, imtx), ev_imt_df in store.items():
                 f.write(f"Event:{ev} IMT: {imtx} Residuals: {units}\n")
                 f.write(ev_imt_df.to_string(index=False, float_format="%.8g"))
                 f.write("\n\n")

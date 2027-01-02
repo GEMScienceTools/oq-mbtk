@@ -45,6 +45,17 @@ class SMRecordSelector(object):
         return self.select_records([iloc for iloc, record in enumerate(
             self.database.records) if condition(record)], as_db)
 
+    def _select_range(self, get_value, lower, upper, as_db):
+        """
+        Selects the records for which the value returned by the given function
+        is within the range (a limit of None is not applied).
+        """
+        lower = -np.inf if lower is None else lower
+        upper = np.inf if upper is None else upper
+        assert upper >= lower
+        return self._select(
+            lambda record: lower <= get_value(record) <= upper, as_db)
+
     def _get_mesh(self, attribute, depths=False):
         """
         Returns a mesh of the location of the site or event of each record.
@@ -141,15 +152,11 @@ class SMRecordSelector(object):
         Select records within a given Vs30 range.
         :param float lower_vs30:
             Lowest Vs30 (m/s)
-        :param float uper_vs30:
+        :param float upper_vs30:
             Upper Vs30 (m/s)
         """
-        if lower_vs30 is None:
-            lower_vs30 = -np.inf
-        if upper_vs30 is None:
-            upper_vs30 = np.inf
-        return self._select(
-            lambda record: lower_vs30 <= record.site.vs30 <= upper_vs30, as_db)
+        return self._select_range(
+            lambda record: record.site.vs30, lower_vs30, upper_vs30, as_db)
 
     def select_stations_within_distance(self, location, distance, as_db=False):
         """
@@ -288,13 +295,8 @@ class SMRecordSelector(object):
         :param float lower_depth:
             Lower event depth (km)
         """
-        if upper_depth is None:
-            upper_depth = -np.inf
-        if lower_depth is None:
-            lower_depth = np.inf
-        assert (lower_depth >= upper_depth)
-        return self._select(
-            lambda record: upper_depth <= record.event.depth <= lower_depth, as_db)
+        return self._select_range(
+            lambda record: record.event.depth, upper_depth, lower_depth, as_db)
 
     def select_within_magnitude(self, lower=None, upper=None, as_db=False):
         """
@@ -304,13 +306,8 @@ class SMRecordSelector(object):
         :param float upper:
             Upper bound magnitude
         """
-        if lower is None:
-            lower = -np.inf
-        if upper is None:
-            upper = np.inf
-        assert (upper >= lower)
-        return self._select(
-            lambda record: lower <= record.event.magnitude.value <= upper, as_db)
+        return self._select_range(
+            lambda record: record.event.magnitude.value, lower, upper, as_db)
 
     def select_mechanism_type(self, mechanism_type, as_db=False):
         """
@@ -375,19 +372,11 @@ class SMRecordSelector(object):
         # Render record event locations to openquake.hazardlib.geo.Mesh
         db_mesh = self._get_mesh("event", depths=True)
         # Initially no event is allocated to any faults
-        idx = np.zeros(len(self.database), dtype=int)
+        idx = np.zeros(len(self.database), dtype=bool)
         for fault in faults:
-            rrup = fault.get_min_distance(db_mesh)
-            within_dist = rrup < distance
-            # If within fault distance add 1 - no record of which fault is kept
-            idx[within_dist] += 1
-        # Find the events within the selected distance of any fault
-        idx = idx > 0
-        if np.any(idx):
-            idx = np.where(idx)[0]
-            return self.select_records(idx, as_db)
-        else:
-            return None
+            # Within distance of any fault - no record of which fault is kept
+            idx |= fault.get_min_distance(db_mesh) < distance
+        return self.select_records(np.flatnonzero(idx), as_db) if idx.any() else None
 
     def select_within_interface_distances(self,
                                           surfaces,
@@ -415,21 +404,12 @@ class SMRecordSelector(object):
             Thickness of crust
         """
         db_mesh = self._get_mesh("event", depths=True)
-        idx = np.zeros(len(self.database), dtype=int)
+        idx = np.zeros(len(self.database), dtype=bool)
         for surface in surfaces:
             # Get events within a distance of the surf proj but below crust
             rjb = surface.get_joyner_boore_distance(db_mesh)
-            surf_idx = np.logical_and(rjb <= sp_distance,
-                                      db_mesh.depths >= crustal_thickness)
-            idx[surf_idx] += 1
+            idx |= (rjb <= sp_distance) & (db_mesh.depths >= crustal_thickness)
             # Now find those events in the crust within a sf_distance of the fault
             rrup = surface.get_min_distance(db_mesh)
-            sub_idx = np.logical_and(db_mesh.depths <= crustal_thickness,
-                                     rrup <= sf_distance)
-            idx[sub_idx] += 1
-        idx = idx > 0
-        if np.any(idx):
-            idx = np.where(idx)[0]
-            return self.select_records(idx, as_db)
-        else:
-            return None
+            idx |= (rrup <= sf_distance) & (db_mesh.depths <= crustal_thickness)
+        return self.select_records(np.flatnonzero(idx), as_db) if idx.any() else None

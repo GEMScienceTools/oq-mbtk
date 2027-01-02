@@ -26,19 +26,14 @@ import tempfile
 import unittest
 import warnings
 from datetime import datetime
-from unittest import mock
 import numpy as np
 
 from openquake.hazardlib.geo import (
     geodetic, Line, Point, Polygon, SimpleFaultSurface)
 import openquake.smt.residuals.gmpe_residuals as res
 from openquake.smt.residuals import sm_database_visualiser as vis
-from openquake.smt.residuals.parsers.esm_url_flatfile_parser import (
-    ESMFlatfileParserURL)
 from openquake.smt.residuals.sm_database_selector import SMRecordSelector
-
-
-BASE = os.path.join(os.path.dirname(__file__), "data")
+from openquake.smt.tests.helpers import build_database, get_axes
 
 
 class DatabaseTestCase(unittest.TestCase):
@@ -48,9 +43,8 @@ class DatabaseTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
-        cls.original = ESMFlatfileParserURL.autobuild(
-            "000", "ESM_test_subset", os.path.join(cls.tmp, "db"),
-            os.path.join(BASE, "residual_tests_data.csv")).database
+        cls.fname = os.path.join(cls.tmp, "plot.png")
+        cls.original = build_database(os.path.join(cls.tmp, "db"))
 
     @classmethod
     def tearDownClass(cls):
@@ -59,30 +53,10 @@ class DatabaseTestCase(unittest.TestCase):
     def setUp(self):
         self.database = copy.deepcopy(self.original) # Modified by the tests
 
-    def test_select_distance_of_zero(self):
-        # Records above the rupture have an Rjb of zero
-        self.database.records[0].distance.rjb = 0.0
-        for rec in self.database.records[1:]:
-            rec.distance.rjb = 50.0
-        selected = SMRecordSelector(self.database).select_within_distance_range(
-            "rjb", 0.0, 10.0)
-        self.assertEqual([rec.id for rec in selected],
-                         [self.database.records[0].id])
-
-    def test_select_rx(self):
-        # Negative on the footwall
-        for rec, r_x in zip(self.database.records, [-5.0, 5.0, -15.0]):
-            rec.distance.r_x = r_x
-        for rec in self.database.records[3:]:
-            rec.distance.r_x = None
-        selected = SMRecordSelector(self.database).select_within_distance_range(
-            "rx", -10.0, 10.0)
-        self.assertEqual(selected, self.database.records[:2])
-
     def test_selections(self):
         """
-        Check the records returned by each of the other selection methods, using
-        four records with sites and events which are spaced by 1 degree.
+        Check the records returned by each of the selection methods, using four
+        records with sites and events which are spaced by 1 degree.
         """
         self.database.records = self.database.records[:4]
         for i, rec in enumerate(self.database.records):
@@ -95,6 +69,8 @@ class DatabaseTestCase(unittest.TestCase):
             rec.event.mechanism.mechanism_type = "TF" if i == 0 else "SS"
             rec.site.vs30 = 200.0 * (i + 1)
             rec.site.backarc = i == 3
+            rec.distance.rjb = 50.0 * i # Zero above the rupture
+            rec.distance.r_x = [-5.0, 5.0, -15.0, None][i] # Negative on the footwall
         region = Polygon([Point(*loc) for loc in [(.5, -1), (2.5, -1), (2.5, 1), (.5, 1)]])
         fault = SimpleFaultSurface.from_fault_data(
             Line([Point(-0.2, 0), Point(0.2, 0)]), 0, 30, 45, 2)
@@ -111,8 +87,13 @@ class DatabaseTestCase(unittest.TestCase):
             ("select_stations_within_distance", [Point(0, 0), 150], [0, 1]),
             ("exclude_stations_within_distance", [Point(0, 0), 150], [2, 3]),
             ("select_stations_within_region", [region], [1, 2]),
+            ("select_within_distance_range", ["rjb", 0, 10], [0]),
+            ("select_within_distance_range", ["rx", -10, 10], [0, 1]),
+            ("select_within_distance_range", ["rx", None, -10], [2]),
+            ("select_within_distance_range", ["rx", 0, None, ("rjb", 100, 200)], [1, 3]),
             ("select_within_time", [datetime(2001, 1, 1), datetime(2002, 1, 1)], [1, 2]),
             ("select_within_depths", [20, 30], [1, 2]),
+            ("select_within_depths", [None, 20], [0, 1]),
             ("select_within_magnitude", [5], [1, 2, 3]),
             ("select_mechanism_type", ["TF"], [0]),
             ("select_epicentre_within_distance_from_point", [Point(3, 0), 150], [2, 3]),
@@ -121,11 +102,12 @@ class DatabaseTestCase(unittest.TestCase):
             ("select_event_within_fault_distance", [[fault], 50], [0]),
             ("select_within_interface_distances", [[fault], 50, 50, 20], [0]),
         ]:
-            with self.subTest(method=method):
+            with self.subTest(method=method, args=str(args)):
                 selected = getattr(selector, method)(*args, as_db=True)
                 self.assertEqual([rec.id for rec in selected], [f"rec{i}" for i in expected])
         self.assertIs(selector.select_from_record_id("rec1"), self.database.records[1])
         self.assertIsNone(selector.select_within_magnitude(8, as_db=True))
+        self.assertIsNone(selector.select_event_within_fault_distance([fault], 0))
 
     def test_site_selection(self):
         # The lower vs30 of each site class is within the class
@@ -153,24 +135,20 @@ class DatabaseTestCase(unittest.TestCase):
         self.database.records[0].distance.rjb = 0.0
         for rec in self.database.records:
             rec.event.tectonic_region = "active_crustal"
-        fname = os.path.join(self.tmp, "plot.png")
         for dist_type in vis.DISTANCES:
-            vis.db_mag_dist_vs30(self.database, dist_type, fname)
-            vis.db_mag_dist_vs30_by_trt(self.database, dist_type, fname)
+            vis.db_mag_dist_vs30(self.database, dist_type, self.fname)
+            vis.db_mag_dist_vs30_by_trt(self.database, dist_type, self.fname)
             for classification in ["NEHRP", "EC8"]:
                 vis.db_mag_dist_vs30_by_site(
-                    self.database, dist_type, fname, classification)
+                    self.database, dist_type, self.fname, classification)
         mags, dists, _ = vis.get_mags_dists_vs30s(self.database, "rjb")
         self.assertEqual(len(mags), len(self.database))
         self.assertEqual(dists[0], 0.1)
 
         # The events without a tectonic region are within the legend
         self.database.records[0].event.tectonic_region = None
-        with mock.patch.object(vis.plt, "close"):
-            vis.db_mag_dist_vs30_by_trt(self.database, "repi", fname)
-        legend = vis.plt.gca().get_legend()
-        vis.plt.close()
-        self.assertEqual([text.get_text() for text in legend.get_texts()],
+        ax = get_axes(vis.db_mag_dist_vs30_by_trt, self.database, "repi", self.fname)[0]
+        self.assertEqual([text.get_text() for text in ax.get_legend().get_texts()],
                          ["Unknown", "active_crustal"])
 
     def test_site_coordinates_and_slope(self):
@@ -266,11 +244,7 @@ class DatabaseTestCase(unittest.TestCase):
             np.testing.assert_allclose(np.sort(dists), np.sort(exp))
         rx = dists
         self.assertLess(rx.min(), 0)
-        fname = os.path.join(self.tmp, "plot.png")
-        with mock.patch.object(vis.plt, "close"):
-            vis.db_mag_dist_vs30(self.database, "rx", fname)
-        ax = vis.plt.gcf().axes[0]
-        vis.plt.close()
+        ax = get_axes(vis.db_mag_dist_vs30, self.database, "rx", self.fname)[0]
         self.assertEqual(ax.get_xscale(), "linear")
         self.assertLess(ax.get_xlim()[0], rx.min())
 

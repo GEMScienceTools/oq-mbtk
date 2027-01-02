@@ -24,11 +24,9 @@ import os
 import shutil
 import tempfile
 import unittest
-from unittest import mock
 import numpy as np
 import matplotlib.pyplot as plt
 
-from openquake.smt.residuals.parsers.esm_url_flatfile_parser import ESMFlatfileParserURL
 import openquake.smt.residuals.gmpe_residuals as res
 from openquake.smt.utils import COLORS
 from openquake.smt.residuals.sm_database_visualiser import DISTANCES
@@ -41,9 +39,11 @@ from openquake.smt.residuals.residual_plotter import (ResidualPlot,
                                                       ResidualWithDepth,
                                                       ResidualWithVs30,
                                                       ResidualWithDistance)
+from openquake.smt.tests.helpers import build_database, get_axes
 
 
-BASE = os.path.join(os.path.dirname(__file__), "data")
+PLOTS = [ResidualPlot, ResidualWithMagnitude, ResidualWithDepth,
+         ResidualWithVs30, ResidualWithDistance]
 
 
 class ResidualsTestCase(unittest.TestCase):
@@ -57,9 +57,7 @@ class ResidualsTestCase(unittest.TestCase):
         """
         cls.tmp = tempfile.mkdtemp()
         cls.fname = os.path.join(cls.tmp, "plot.png")
-        database = ESMFlatfileParserURL.autobuild(
-            "000", "ESM ALL", os.path.join(cls.tmp, "db"),
-            os.path.join(BASE, "residual_tests_data.csv")).database
+        database = build_database(os.path.join(cls.tmp, "db"))
         # The last GMPE only provides the total sigma
         cls.gsims = ["AkkarEtAlRjb2014", "ChiouYoungs2014", "AmbraseysEtAl1996"]
         cls.imts = ["PGA", "SA(1.0)"]
@@ -139,16 +137,11 @@ class ResidualsTestCase(unittest.TestCase):
         Check each plot has a panel per type of residual which shows all of
         the residuals (some of the records do not have a value for SA(1.0)).
         """
-        plots = [ResidualPlot, ResidualWithMagnitude, ResidualWithDepth,
-                 ResidualWithVs30, ResidualWithDistance]
         for gsim in self.gsims:
             values = self.residuals.residuals[gsim]["SA(1.0)"]
             self.assertEqual(len(values), 1 if gsim == "AmbraseysEtAl1996" else 3)
-            for plot in plots:
-                with mock.patch.object(plt, "close"):
-                    plot(self.residuals, gsim, "SA(1.0)", self.fname)
-                axs = plt.gcf().axes
-                plt.close()
+            for plot in PLOTS:
+                axs = get_axes(plot, self.residuals, gsim, "SA(1.0)", self.fname)
                 # Inter-event residuals are not plotted against these
                 per_record = plot in (ResidualWithVs30, ResidualWithDistance)
                 expected = [vals for res_type, vals in values.items()
@@ -201,8 +194,7 @@ class ResidualsTestCase(unittest.TestCase):
         Check the figure size is used and unknown arguments raise an error.
         """
         args = (self.residuals, self.gsims[0], "PGA", self.fname)
-        for plot in [ResidualPlot, ResidualWithMagnitude, ResidualWithDepth,
-                     ResidualWithVs30, ResidualWithDistance]:
+        for plot in PLOTS:
             self.assertEqual(plot(*args, figure_size=(5, 4)).figure_size, (5, 4))
             with self.assertRaises(TypeError):
                 plot(*args, filetype="jpg")

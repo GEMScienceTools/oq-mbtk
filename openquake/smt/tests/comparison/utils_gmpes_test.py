@@ -47,6 +47,13 @@ SITE = {'vs30': 800, 'z1pt0': 30.0, 'z2pt5': 0.57, 'z1pt4': 100.0,
 ENGINE_MASTER = not hasattr(modifiable_gmpe, '_build_adjustments')
 
 
+def make_rup(mag=6.5, lon=0, lat=0, depth=15, strike=0, dip=45, trt='active_crustal'):
+    """
+    Get a reverse rupture for the given scenario.
+    """
+    return get_rup(mag, lon, lat, depth, None, 2, strike, dip, 90, trt)
+
+
 def get_curves(gmm, imt='PGA', mag=6.5, depth=15, ztor=None, dip=45,
                trt='active_crustal', rup=None, vs30=800, maxR=100,
                dist_type='rrup'):
@@ -96,7 +103,7 @@ class AttenuationCurvesTestCase(unittest.TestCase):
                           ('AllenEtAl2012', 'MMI'),
                           ('LanzanoEtAl2019_RJB_OMO_RefRock', 'PGA'),
                           ('BooreEtAl2014', 'PGA')]:
-            rup = get_rup(6.5, 0, 0, 15, None, 2, 0, 45, 90, 'active_crustal')
+            rup = make_rup()
             sites = get_sites_from_rupture(rup, hdist=100, step=1, site_props=SITE)
             ctxm = ContextMaker(rup.tectonic_region_type, [valid.gsim(name)],
                                 {'imtls': {imt: []}, 'mags': ['6.50']})
@@ -151,7 +158,7 @@ class AttenuationCurvesTestCase(unittest.TestCase):
         """
         Check the locations of the sites in each direction and their parameters.
         """
-        rup = get_rup(6.5, 20, 40, 15, None, 2, 0, 45, 90, 'active_crustal')
+        rup = make_rup(lon=20, lat=40)
         top = _get_first_point(rup.surface, 'TC')
         for direction, idx in [('positive', 0), ('negative', -1)]:
             sites = get_sites_from_rupture(
@@ -180,7 +187,7 @@ class AttenuationCurvesTestCase(unittest.TestCase):
         """
         Check the sites start at the epicentre if using repi or rhypo.
         """
-        rup = get_rup(7.0, 0, 0, 15, None, 2, 0, 45, 90, 'active_crustal')
+        rup = make_rup(mag=7.0)
         rup.hypocenter = Point(0, 0.2, 12)
         gmm = valid.gsim('BooreEtAl2014')
         for dist_type, r_min in [('repi', 0), ('rhypo', 12)]:
@@ -191,8 +198,7 @@ class AttenuationCurvesTestCase(unittest.TestCase):
         """
         Check a rupture with several planes can be used with each distance.
         """
-        rup = get_rup(6.5, 0, 0, 15, None, 2, 0, 45, 90, 'active_crustal')
-        other = get_rup(6.5, 0, 0.3, 15, None, 2, 20, 45, 90, 'active_crustal')
+        rup, other = make_rup(), make_rup(lat=0.3, strike=20)
         rup.surface = MultiSurface([rup.surface, other.surface])
         for dist_type in ['rrup', 'rjb', 'repi', 'rhypo']:
             mean, _, r_vals = get_curves(
@@ -211,11 +217,10 @@ class RuptureTestCase(unittest.TestCase):
         rupture would extend above it. The hypocentre is not modified.
         """
         for mag, depth, dip in [(7.5, 10, 90), (7.5, 10, 45), (8.0, 20, 90)]:
-            rup = get_rup(mag, 0, 0, depth, None, 2, 0, dip, 90, 'active_crustal')
+            rup = make_rup(mag, depth=depth, dip=dip)
             self.assertEqual(rup.surface.corner_depths.min(), 0)
             self.assertEqual(rup.hypocenter.depth, depth)
-        depths = get_rup(
-            6, 0, 0, 20, None, 2, 0, 90, 90, 'active_crustal').surface.corner_depths
+        depths = make_rup(6, depth=20, dip=90).surface.corner_depths
         np.testing.assert_allclose((depths.min() + depths.max()) / 2, 20, atol=1e-4)
         self.assertGreater(depths.min(), 0)
 
@@ -224,8 +229,7 @@ class RuptureTestCase(unittest.TestCase):
         Check the locations of the corners of a rupture striking north and
         dipping to the east (i.e. the left is to the south).
         """
-        surface = get_rup(
-            6.5, 0, 0, 10, None, 2, 0, 45, 90, 'active_crustal').surface
+        surface = make_rup(depth=10).surface
         pnts = {loc: _get_first_point(surface, loc)
                 for loc in ['TL', 'TR', 'BL', 'BR']}
         for side in ['T', 'B']:
@@ -239,7 +243,7 @@ class RuptureTestCase(unittest.TestCase):
         Check an error is raised if the TRT is not supported.
         """
         with self.assertRaisesRegex(ValueError, 'INTERFACE is not a supported trt'):
-            get_rup(7.5, 0, 0, 20, None, 2, 0, 20, 90, 'INTERFACE')
+            make_rup(7.5, depth=20, dip=20, trt='INTERFACE')
 
 
 class ModifiableGMPETestCase(unittest.TestCase):

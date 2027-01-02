@@ -27,7 +27,6 @@ import pandas as pd
 import toml
 
 from matplotlib import pyplot
-from unittest import mock
 
 from openquake.hazardlib import gsim
 from openquake.qa_tests_data.scenario import case_31, case_32
@@ -41,6 +40,7 @@ from openquake.smt.comparison.utils_compare_gmpes import (compute_matrix_gmpes,
                                                           plot_cluster_util,
                                                           plot_sammons_util,
                                                           plot_matrix_util)
+from openquake.smt.tests.helpers import get_axes
 
 
 # Base path
@@ -158,13 +158,43 @@ class ComparisonTestCase(unittest.TestCase):
             tmp[key] = keys[key]
         return self.write_toml(tmp)
 
+    def get_curves(self, pth, **kwargs):
+        """
+        Get a dataframe of the attenuation curves for the given toml.
+        """
+        return reformat_att_curves(comp.plot_trellis(pth, self.outdir, **kwargs))
+
+    def get_spectra(self, pth, **kwargs):
+        """
+        Get a dataframe of the response spectra for the given toml.
+        """
+        return reformat_spectra(comp.plot_spectra(pth, self.outdir, **kwargs))
+
+    def get_medians(self, df, *labels):
+        """
+        Get the median curves (or spectra) with the given labels in their column.
+        """
+        return df[[col for col in df if 'Median' in col and 'Sigma' not in col
+                   and all(label in col for label in labels)]].astype(float)
+
     def get_median(self, df, *labels):
         """
-        Get the median curve (or spectrum) with the given labels in its column.
+        Get the only median curve (or spectrum) with the given labels.
         """
-        col, = [col for col in df if 'Median' in col and 'Sigma' not in col
-                and all(label in col for label in labels)]
-        return df[col].astype(float)
+        medians = self.get_medians(df, *labels)
+        self.assertEqual(len(medians.columns), 1)
+        return medians.iloc[:, 0]
+
+    def get_euclidean(self, config, mtxs, perc):
+        """
+        Get the Sammon maps, the linkage matrices and the distance matrices.
+        """
+        args = [config.imt_list, config.gmpe_labels, mtxs,
+                os.path.join(self.outdir, 'Euclidean.png')]
+        return [plot_sammons_util(*args, config.custom_color_flag,
+                                  config.custom_color_list, mtxs_type=perc),
+                plot_cluster_util(*args, mtxs_type=perc),
+                plot_matrix_util(*args, mtxs_type=perc)]
 
     def check_expected(self, df, fname):
         """
@@ -230,14 +260,12 @@ class ComparisonTestCase(unittest.TestCase):
         GEM flatfile against the GMPE attenuation curves is also tested here.
         """
         # Trellis plots
-        att_curves = comp.plot_trellis(
-            self.config_file, self.outdir, obs_data_fname=self.flatfile)
-        self.check_expected(reformat_att_curves(att_curves), 'exp_curves.csv')
+        curves = self.get_curves(self.config_file, obs_data_fname=self.flatfile)
+        self.check_expected(curves, 'exp_curves.csv')
 
         # Spectra plots
-        spectra = comp.plot_spectra(
-            self.config_file, self.outdir, obs_data_fname=self.flatfile)
-        self.check_expected(reformat_spectra(spectra), 'exp_spectra.csv')
+        spectra = self.get_spectra(self.config_file, obs_data_fname=self.flatfile)
+        self.check_expected(spectra, 'exp_spectra.csv')
 
         # Check target file created and outputted in expected location
         for fname in ['TrellisPlots.png', 'ResponseSpectra.png']:
@@ -253,11 +281,8 @@ class ComparisonTestCase(unittest.TestCase):
                                'KothaEtAl2020': {'lt_weight_gmc1_plot_lt_only': 1.0},
                                'BooreEtAl2014': {}},
                               {'imt_list': ['PGA', 'SA(1.0)']})
-        curves = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
-        with mock.patch.object(pyplot, 'close'):
-            comp.plot_ratios(pth, self.outdir)
-            axs = pyplot.gcf().axes
-        pyplot.close()
+        curves = self.get_curves(pth)
+        axs = get_axes(comp.plot_ratios, pth, self.outdir)
         self.assertEqual(len(axs), 2)
         for ax, imt in zip(axs, ['PGA', 'SA(1.0)']):
             cy14, bssa14 = [self.get_median(curves, imt, gmm)
@@ -316,8 +341,7 @@ class ComparisonTestCase(unittest.TestCase):
         """
         def get_last(gmm, site):
             pth = self.get_config({gmm: {}}, {'maxR': 200}, site=site)
-            df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
-            return self.get_median(df, gmm).iloc[-1]
+            return self.get_median(self.get_curves(pth), gmm).iloc[-1]
 
         self.assertEqual(len({get_last('KothaEtAl2020ESHM20', {'eshm20_region': region})
                               for region in [0, 1, 5]}), 3)
@@ -341,8 +365,7 @@ class ComparisonTestCase(unittest.TestCase):
                                   rup_file={'fname': file.replace('\\', '/')})
 
             # Check the rup read from file works correctly
-            df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
-            self.assertTrue(np.all(np.isfinite(df)))
+            self.assertTrue(np.all(np.isfinite(self.get_curves(pth))))
             config = comp.Configurations(pth)
             self.assertEqual(list(config.mags_eucl), [config.rup.mag])
             self.assertEqual(
@@ -370,8 +393,7 @@ class ComparisonTestCase(unittest.TestCase):
             self.assertEqual(len(lts), num_lts)
             self.assertEqual(sum('plot_lt_only' in gmm for gmm in config.gmpes_list),
                              2 if lt_only else 0)
-            df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
-            medians = df[[col for col in df if col.startswith('Median |')]]
+            medians = self.get_medians(self.get_curves(pth))
             self.assertEqual(len(medians.columns), num_curves)
             self.assertTrue(np.all(np.isfinite(medians)))
 
@@ -389,7 +411,7 @@ class ComparisonTestCase(unittest.TestCase):
         pth = self.get_config({}, gmc_xml={
             'fname': xml, 'trt': 'all',
             'other_gmpes': ['BooreEtAl2014', 'CampbellBozorgnia2014']})
-        df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+        df = self.get_curves(pth)
         self.assertTrue(np.all(self.get_median(df, 'GMPETable') > 0))
         b14, cb14 = [np.log(self.get_median(df, f'| {gmm}'))
                      for gmm in ['BooreEtAl2014', 'CampbellBozorgnia2014']]
@@ -415,13 +437,9 @@ class ComparisonTestCase(unittest.TestCase):
         for perc, mtxs in mtxs_per_perc.items():
 
             # Get the results for each IMT
-            args = [config.imt_list, config.gmpe_labels, mtxs,
-                    os.path.join(self.outdir, 'Euclidean.png')]
-            coo_per_imt = plot_sammons_util(*args, config.custom_color_flag,
-                                            config.custom_color_list, mtxs_type=perc)
-            z_matrix = plot_cluster_util(*args, mtxs_type=perc)
-            matrix_dist = plot_matrix_util(*args, mtxs_type=perc)
-            for res in [coo_per_imt, z_matrix, matrix_dist]:
+            results = self.get_euclidean(config, mtxs, perc)
+            coo_per_imt, z_matrix, matrix_dist = results
+            for res in results:
                 self.assertEqual(list(res), TARGET_CONFIG['imt_list'])
 
             for imt in TARGET_CONFIG['imt_list']:
@@ -493,9 +511,8 @@ class ComparisonTestCase(unittest.TestCase):
                        for gmm in weights if lt in weights[gmm])
 
         # Attenuation curves and spectra
-        curves = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
-        spectra = reformat_spectra(comp.plot_spectra(pth, self.outdir))
-        for df, groups in [(curves, ['PGA', 'SA(1.0)']), (spectra, [''])]:
+        for df, groups in [(self.get_curves(pth), ['PGA', 'SA(1.0)']),
+                           (self.get_spectra(pth), [''])]:
             for group in groups:
                 for branch in ['Median |', 'Median (g)', 'Plus Sigma', 'Minus Sigma']:
                     cols = [col for col in df if branch in col and group in col]
@@ -542,14 +559,7 @@ class ComparisonTestCase(unittest.TestCase):
         for imt in exp:
             labels = get_euclidean_data(imt, config.gmpe_labels, mtxs)[1]
             self.assertEqual(labels, exp[imt])
-        fig = os.path.join(self.outdir, 'unsupported_imt.png')
-        mtx_z = plot_cluster_util(
-            config.imt_list, config.gmpe_labels, mtxs, fig, 'median')
-        mtx_dist = plot_matrix_util(
-            config.imt_list, config.gmpe_labels, mtxs, fig, 'median')
-        coo = plot_sammons_util(config.imt_list, config.gmpe_labels, mtxs, fig,
-                                config.custom_color_flag,
-                                config.custom_color_list, 'median')
+        coo, mtx_z, mtx_dist = self.get_euclidean(config, mtxs, 'median')
         for imt in exp:
             self.assertEqual(len(mtx_z[imt]), len(exp[imt]) - 1)
             self.assertEqual(len(mtx_dist[imt]), len(exp[imt]))
@@ -581,7 +591,7 @@ class ComparisonTestCase(unittest.TestCase):
         pth = self.get_config(
             models, {'imt_list': ['MMI', 'PGA']},
             ratios_baseline_gmm={'AllenEtAl2012': {}})
-        df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+        df = self.get_curves(pth)
         mtxs = compute_matrix_gmpes(comp.Configurations(pth))['median']
         for branch, sign in [('Median |', 0), ('Plus', 1), ('Minus', -1)]:
             cols = [col for col in df if branch in col and 'MMI' in col]
@@ -602,14 +612,13 @@ class ComparisonTestCase(unittest.TestCase):
         pth = self.get_config(
             {'ChiouYoungs2014': {'lt_weight_gmc1': 1.0}},
             source={'mags': [6, 6], 'depths': [20, 20], 'ztor': [1, 10]})
-        for df in [reformat_att_curves(comp.plot_trellis(pth, self.outdir)),
-                   reformat_spectra(comp.plot_spectra(pth, self.outdir))]:
+        for df in [self.get_curves(pth), self.get_spectra(pth)]:
             for model in ['ChiouYoungs2014', 'lt_gmc_1']:
-                cols = [col for col in df if 'Median' in col and
-                        'Sigma' not in col and model in col]
-                self.assertEqual(len(cols), 2)
-                self.assertTrue(all('ztor' in col for col in cols))
-                self.assertFalse(np.allclose(df[cols[0]], df[cols[1]], rtol=1e-2))
+                medians = self.get_medians(df, model)
+                self.assertEqual(len(medians.columns), 2)
+                self.assertTrue(all('ztor' in col for col in medians))
+                self.assertFalse(np.allclose(
+                    medians.iloc[:, 0], medians.iloc[:, 1], rtol=1e-2))
 
     def test_spectra_above_rupture(self):
         """
@@ -618,7 +627,7 @@ class ComparisonTestCase(unittest.TestCase):
         for site in [{'up_or_down_dip': 1}, {'up_or_down_dip': 0}]:
             pth = self.get_config({'ChiouYoungs2014': {'lt_weight_gmc1': 1.0}},
                                   {'dist_type': 'rjb', 'dist_list': [0]}, site=site)
-            df = reformat_spectra(comp.plot_spectra(pth, self.outdir))
+            df = self.get_spectra(pth)
             self.assertEqual(len(df.columns), 6)
             self.assertTrue(np.all(np.isfinite(df)))
 
@@ -667,13 +676,11 @@ class ComparisonTestCase(unittest.TestCase):
                   for i in range(1, 12)}
         models['12-ChiouYoungs2014'] = {'region': 'JPN', 'lt_weight_gmc12': 1.0}
         pth = self.get_config(models)
-        for df in [reformat_att_curves(comp.plot_trellis(pth, self.outdir)),
-                   reformat_spectra(comp.plot_spectra(pth, self.outdir))]:
-            cols = {lt: [col for col in df if 'Median' in col and 'Sigma' not in
-                         col and f'| lt_gmc_{lt} ' in col] for lt in [1, 11, 12]}
-            self.assertEqual([len(val) for val in cols.values()], [1, 1, 1])
-            np.testing.assert_allclose(df[cols[1][0]], df[cols[11][0]])
-            self.assertFalse(np.allclose(df[cols[1][0]], df[cols[12][0]], rtol=1e-3))
+        for df in [self.get_curves(pth), self.get_spectra(pth)]:
+            first, same, other = [
+                self.get_median(df, f'| lt_gmc_{lt} ') for lt in [1, 11, 12]]
+            np.testing.assert_allclose(first, same)
+            self.assertFalse(np.allclose(first, other, rtol=1e-3))
 
     def test_xml_options(self):
         """
@@ -698,19 +705,18 @@ class ComparisonTestCase(unittest.TestCase):
                                       for i in range(4)] + ['Last'])
 
         # Check the weights
-        df = reformat_att_curves(comp.plot_trellis(pth, self.outdir))
+        gmms = ['ChiouYoungs2014', 'BindiEtAl2014Rjb', 'lt_gmc_1']
+        df = self.get_curves(pth)
         mtxs = compute_matrix_gmpes(config)['median']
         for imt, wt in [('PGA', 0.2), ('SA(1.0)', 0.5), ('SA(4.0)', 1.0)]:
-            cy14, bi14, lt = [np.log(self.get_median(df, imt, gmm))
-                              for gmm in ['ChiouYoungs2014', 'BindiEtAl2014Rjb', 'lt_gmc_1']]
+            cy14, bi14, lt = [np.log(self.get_median(df, imt, gmm)) for gmm in gmms]
             exp = cy14 if wt == 1 else wt*cy14 + (1 - wt)*bi14
             np.testing.assert_allclose(lt, exp, atol=1e-9)
             exp = mtxs[imt][0] if wt == 1 else wt*mtxs[imt][0] + (1 - wt)*mtxs[imt][1]
             np.testing.assert_allclose(mtxs[f'{imt}_lt_gmc_1'], exp)
-        spectra = reformat_spectra(comp.plot_spectra(pth, self.outdir))
-        cy14, bi14, lt = [np.log(spectra[next(
-            col for col in spectra if 'Sigma' not in col and gmm in col)].loc[0.0])
-            for gmm in ['ChiouYoungs2014', 'BindiEtAl2014Rjb', 'lt_gmc_1']]
+        spectra = self.get_spectra(pth)
+        cy14, bi14, lt = [
+            np.log(self.get_median(spectra, gmm).loc[0.0]) for gmm in gmms]
         np.testing.assert_allclose(lt, 0.2*cy14 + 0.8*bi14)
 
         # Check the other plots
@@ -769,8 +775,7 @@ class ComparisonTestCase(unittest.TestCase):
             cfg['site_properties'] = {**base['site_properties'], **depths}
 
             # Check curves match the expected values
-            att_curves = comp.plot_trellis(self.write_toml(cfg), self.outdir)
-            self.check_expected(reformat_att_curves(att_curves),
+            self.check_expected(self.get_curves(self.write_toml(cfg)),
                                 f'exp_curves_ref_depths_{tag}.csv')
 
     @classmethod

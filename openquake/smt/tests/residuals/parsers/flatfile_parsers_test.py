@@ -23,7 +23,6 @@ invalid values (including the changes in the format of some flatfiles).
 import contextlib
 import io
 import os
-import pickle
 import shutil
 import tempfile
 import unittest
@@ -39,6 +38,7 @@ from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParse
 from openquake.smt.residuals.parsers.ngawest2_flatfile_parser import (
     NGAWest2FlatfileParser, _get_event_time)
 from openquake.smt.residuals.sm_database_selector import SMRecordSelector
+from openquake.smt.tests.helpers import build_database
 
 
 BASE = os.path.join(os.path.dirname(__file__), "data")
@@ -99,11 +99,9 @@ class FlatfileParsersTestCase(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp()
         cls.databases = {}
         for name, (parser, flatfiles, _, _) in PARSERS.items():
-            output = os.path.join(cls.tmp, name)
-            parser.autobuild("000", name, output,
-                             *[os.path.join(BASE, flatfile) for flatfile in flatfiles])
-            with open(os.path.join(output, "metadatafile.pkl"), "rb") as f:
-                cls.databases[name] = pickle.load(f)
+            cls.databases[name] = build_database(
+                os.path.join(cls.tmp, name), parser,
+                [os.path.join(BASE, flatfile) for flatfile in flatfiles])
 
     @classmethod
     def tearDownClass(cls):
@@ -187,12 +185,17 @@ class FlatfileRowsTestCase(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def _read(self, fname):
-        return pd.read_csv(os.path.join(BASE, fname), dtype=str, keep_default_na=False)
-
-    def _build(self, parser, *flatfiles, sep=","):
+    def _read(self, name):
         """
-        Write the flatfiles (as dataframes) and return the database.
+        Return a list of the test flatfiles of the given parser (as dataframes).
+        """
+        return [pd.read_csv(os.path.join(BASE, fname), dtype=str, keep_default_na=False)
+                for fname in PARSERS[name][1]]
+
+    def _build(self, name, *flatfiles, sep=","):
+        """
+        Write the flatfiles (as dataframes) and return the database made from
+        these by the given parser.
         """
         self.num_dbs += 1
         paths = []
@@ -200,64 +203,57 @@ class FlatfileRowsTestCase(unittest.TestCase):
             paths.append(os.path.join(self.tmp, f"{self.num_dbs}_{i}.csv"))
             flatfile.to_csv(paths[-1], index=False, sep=sep)
         out = os.path.join(self.tmp, f"db_{self.num_dbs}")
-        return parser.autobuild("0", "test", out, *paths).database
-
-    def _read_ngawest2(self):
-        return (self._read("ngawest2_horz_test_file.csv"),
-                self._read("ngawest2_vert_test_file.csv"))
+        return build_database(out, PARSERS[name][0], paths)
 
     def test_invalid_rows(self):
         """
         Check the invalid rows are skipped with a warning, and that an error is
         raised if all of the rows are invalid.
         """
-        for parser, fname, vs30_cols, pga_col in [
-            (GEMFlatfileParser, "gem_flatfile_test_file.csv",
-             ["vs30_m_sec"], "rotD50_pga"),
-            (ESMFlatfileParserURL, "esm_url_test_file.csv",
-             ["vs30_m_s", "vs30_m_s_wa"], "u_pga"),
-            (ESMFlatfileParser, "esm18_test_file.csv",
-             ["vs30_m_sec", "vs30_m_sec_WA"], "U_pga"),
+        for name, vs30_cols, pga_col in [
+            ("GEM", ["vs30_m_sec"], "rotD50_pga"),
+            ("ESM URL", ["vs30_m_s", "vs30_m_s_wa"], "u_pga"),
+            ("ESM18", ["vs30_m_sec", "vs30_m_sec_WA"], "U_pga"),
         ]:
-            original = self._read(fname)
-            expected = [rec.id for rec in self._build(parser, original)]
+            original, = self._read(name)
+            expected = [rec.id for rec in self._build(name, original)]
             for cols, value in [(vs30_cols, ""), (vs30_cols, "-999"), (pga_col, "n/a")]:
                 flatfile = original.copy()
                 flatfile.loc[1, cols] = value
                 with self.assertWarnsRegex(UserWarning, f"1 of the {len(flatfile)} rows"):
-                    database = self._build(parser, flatfile)
+                    database = self._build(name, flatfile)
                 self.assertEqual(
                     [rec.id for rec in database], expected[:1] + expected[2:])
             flatfile[vs30_cols] = ""
             with self.assertRaisesRegex(ValueError, "vs30 value"):
-                self._build(parser, flatfile)
+                self._build(name, flatfile)
 
     def test_duplicates(self):
         """
         Check all of the parsers raise an error if a record is repeated (e.g. once
         for each fault segment in ESM), but not if the location codes differ.
         """
-        for parser, fnames, _, _ in PARSERS.values():
-            flatfiles = [pd.concat([self._read(fname)] * 2) for fname in fnames]
+        for name in PARSERS:
+            flatfiles = [pd.concat([flatfile] * 2) for flatfile in self._read(name)]
             with self.assertRaisesRegex(ValueError, "Duplicate record in flatfile"):
-                self._build(parser, *flatfiles)
-        flatfile = self._read("esm18_test_file.csv").iloc[[0, 0]]
+                self._build(name, *flatfiles)
+        flatfile = self._read("ESM18")[0].iloc[[0, 0]]
         flatfile["location_code"] = ["00", "10"]
-        self.assertEqual(len(self._build(ESMFlatfileParser, flatfile)), 2)
+        self.assertEqual(len(self._build("ESM18", flatfile)), 2)
 
     def test_gem_invalid_values(self):
         """
         Check the rows without a magnitude or with an invalid backarc flag are
         skipped in the GEM flatfile, and that the reasons are given.
         """
-        flatfile = self._read("gem_flatfile_test_file.csv")
+        flatfile, = self._read("GEM")
         flatfile.loc[0, ["Mw", "Ms", "ML"]] = ""
         flatfile.loc[1, "st_backarc"] = ""
         flatfile.loc[2, "st_backarc"] = "1.0"
         flatfile.loc[3, "st_backarc"] = "2"
         flatfile.loc[4, "st_backarc"] = "0"
         with self.assertWarns(UserWarning) as warning:
-            database = self._build(GEMFlatfileParser, flatfile)
+            database = self._build("GEM", flatfile)
         self.assertEqual([rec.site.backarc for rec in database], [True, False])
         for text in ["3 of the 5 rows", "Magnitude missing", "backarc"]:
             self.assertIn(text, str(warning.warning))
@@ -266,18 +262,22 @@ class FlatfileRowsTestCase(unittest.TestCase):
         """
         Check the notes which follow some of the values are not read.
         """
-        flatfile = self._read("gem_flatfile_test_file.csv")
+        flatfile, = self._read("GEM")
         expected = flatfile.copy()
         for column, value in [("es_length", "10.455"), ("es_width", "8.1"),
                               ("st_backarc", "1"), ("rotD50_pgv", "0.0009"),
                               ("rotD50_T1_000", "2.5"), ("k20_eshm20_region", "4")]:
             expected[column] = value
             flatfile[column] = f"{value} (note on the value)"
-        db, exp_db = [self._build(GEMFlatfileParser, f) for f in (flatfile, expected)]
+        expected["vs30_meas_type"] = ["measured", "measured", "inferred", "", "inferred"]
+        flatfile["vs30_meas_type"] = [
+            "measured", "measured (MASW)", "inferred", "", "inferred (not measured)"]
+        db, exp_db = [self._build("GEM", f) for f in (flatfile, expected)]
         for rec, exp in zip(db, exp_db):
             self.assertEqual((rec.event.rupture.length, rec.event.rupture.width,
                               rec.site.backarc), (10.455, 8.1, True))
             self.assertEqual(vars(rec.site), vars(exp.site))
+        self.assertEqual([rec.site.vs30_measured for rec in db], [1, 1, 0, 0, 0])
         for imt, value in [("PGV", 0.0009), ("SA(1.0)", 2.5)]:
             np.testing.assert_allclose(
                 db.get_observations([imt], db.records, "rotD50")[imt], value)
@@ -291,9 +291,9 @@ class FlatfileRowsTestCase(unittest.TestCase):
         or nan) are taken from the finite rupture in the contexts.
         """
         expected = [-5.0, 0.0, 12.0, None, None]
-        flatfile = self._read("gem_flatfile_test_file.csv")
+        flatfile, = self._read("GEM")
         flatfile["Rx_dist"] = ["-5.0", "0.0", "12.0", "", "nan"]
-        database = self._build(GEMFlatfileParser, flatfile)
+        database = self._build("GEM", flatfile)
         self.assertEqual([rec.distance.r_x for rec in database], expected)
         for context, r_x in zip(database.get_contexts(), expected): # One record each
             ctx = context["Ctx"]
@@ -311,7 +311,7 @@ class FlatfileRowsTestCase(unittest.TestCase):
         faulting, that the angles are converted to the ranges used in OQ, and that
         the notes which follow the values are not read.
         """
-        flatfile = self._read("gem_flatfile_test_file.csv")
+        flatfile, = self._read("GEM")
         flatfile["fm_type_code"] = "R"
         planes = [(("-999", "45", "80"), (0., 45., 80.)),
                   (("314", "14", ""), (314., 14., 90.)),
@@ -319,7 +319,7 @@ class FlatfileRowsTestCase(unittest.TestCase):
                   (("-30", "60", "270"), (330., 60., -90.)),
                   (("10 (note)", "45", "-180"), (10., 45., -180.))]
         flatfile[["es_strike", "es_dip", "es_rake"]] = [given for given, _ in planes]
-        database = self._build(GEMFlatfileParser, flatfile)
+        database = self._build("GEM", flatfile)
         for rec, (_, expected) in zip(database, planes):
             self.assertEqual(
                 tuple(rec.event.mechanism.nodal_planes.nodal_plane_1.values()), expected)
@@ -329,14 +329,14 @@ class FlatfileRowsTestCase(unittest.TestCase):
         Check the negative depths and ry0 values are used, and that the values of
         -999 (or 9999 for the elevation) are missing.
         """
-        flatfile = self._read("gem_flatfile_test_file.csv")
+        flatfile, = self._read("GEM")
         flatfile.loc[0, ["ev_depth_km", "Ry0_dist"]] = ["-0.3", "-12.5"]
         flatfile.loc[1, ["st_elevation", "Ry0_dist", "rotD50_pga"]] = [
             "9999", "-999", "-999"]
         flatfile.loc[2, "st_elevation"] = "-2000"
         flatfile.loc[3, ["Mw", "Ms", "ML"]] = "-999"
         with self.assertWarnsRegex(UserWarning, "Magnitude missing"):
-            database = self._build(GEMFlatfileParser, flatfile)
+            database = self._build("GEM", flatfile)
         self.assertEqual(len(database), 4)
         self.assertEqual(database.records[0].event.depth, -0.3)
         self.assertEqual(
@@ -347,27 +347,16 @@ class FlatfileRowsTestCase(unittest.TestCase):
         self.assertEqual(
             [len(ctx["Retained"]["PGA"]) for ctx in contexts], [1, 0, 1, 1])
 
-    def test_gem_vs30_measured(self):
-        """
-        Check the method used to measure Vs30 can be given after the flag.
-        """
-        flatfile = self._read("gem_flatfile_test_file.csv")
-        flatfile["vs30_meas_type"] = [
-            "measured", "measured (MASW)", "inferred", "", "inferred (not measured)"]
-        database = self._build(GEMFlatfileParser, flatfile)
-        self.assertEqual(
-            [rec.site.vs30_measured for rec in database], [1, 1, 0, 0, 0])
-
     def test_esm_url_new_format(self):
         """
         Check the newer version of the ESM flatfile gives the same database.
         """
-        flatfile = self._read("esm_url_test_file.csv")
+        flatfile, = self._read("ESM URL")
         flatfile["hounsing"] = "Building"
-        expected = self._build(ESMFlatfileParserURL, flatfile)
+        expected = self._build("ESM URL", flatfile)
         flatfile = flatfile.rename(columns={"hounsing": "housing"})
         database = self._build(
-            ESMFlatfileParserURL, flatfile.drop(columns="emec_mw_type"), sep=";")
+            "ESM URL", flatfile.drop(columns="emec_mw_type"), sep=";")
         self.assertEqual(len(database), len(expected))
         for rec, exp in zip(database, expected):
             self.assertEqual(rec.id, exp.id)
@@ -383,9 +372,9 @@ class FlatfileRowsTestCase(unittest.TestCase):
         """
         Check the codes are not modified when reading the flatfile.
         """
-        flatfile = self._read("esm_url_test_file.csv")
+        flatfile, = self._read("ESM URL")
         flatfile.loc[0, ["network_code", "location_code"]] = ["NA", "00"]
-        record = self._build(ESMFlatfileParserURL, flatfile).records[0]
+        record = self._build("ESM URL", flatfile).records[0]
         self.assertEqual(record.id, "EMSC_20110702_0000061_NA_IMMV_00")
         self.assertEqual(record.site.network_code, "NA")
 
@@ -393,22 +382,19 @@ class FlatfileRowsTestCase(unittest.TestCase):
         """
         Check the longest usable periods, and the selection using these.
         """
-        horz, vert = self._read_ngawest2()
+        horz, vert = self._read("NGAWest2")
         horz["Lowest Usable Freq - Ave. Component (Hz)"] = "0.5"
         horz.loc[0, "Lowest Usable Freq - Ave. Component (Hz)"] = "-999"
-        database = self._build(NGAWest2FlatfileParser, horz, vert)
+        database = self._build("NGAWest2", horz, vert)
         self.assertEqual([rec.average_lup for rec in database],
                          [None] + [2.0] * (len(database) - 1))
 
-        for parser, fname, hp_cols in [
-            (ESMFlatfileParserURL, "esm_url_test_file.csv", ["u_hp", "v_hp"]),
-            (ESMFlatfileParser, "esm18_test_file.csv", ["U_hp", "V_hp"]),
-        ]:
-            flatfile = self._read(fname)
+        for name, hp_cols in [("ESM URL", ["u_hp", "v_hp"]), ("ESM18", ["U_hp", "V_hp"])]:
+            flatfile, = self._read(name)
             flatfile[hp_cols] = ["0.1", "0.2"]
             flatfile.loc[0, hp_cols] = ["0.1", ""]
             flatfile.loc[1, hp_cols] = ""
-            database = self._build(parser, flatfile)
+            database = self._build(name, flatfile)
             self.assertEqual([rec.average_lup for rec in database],
                              [10.0, None] + [5.0] * (len(database) - 2))
             selector = SMRecordSelector(database)
@@ -421,30 +407,28 @@ class FlatfileRowsTestCase(unittest.TestCase):
         Check the Vs30 is only measured for class 0, including if the classes
         are read as text.
         """
-        horz, vert = self._read_ngawest2()
+        horz, vert = self._read("NGAWest2")
         column = "Measured/Inferred Class"
-        for classes, exp in [(["0", "1"], [1, 0]), (["0", "2a_4b"], [1, 0])]:
-            horz[column] = [classes[i % 2] for i in range(len(horz))]
-            database = self._build(NGAWest2FlatfileParser, horz, vert)
-            by_station = {
-                (rec.event.id, rec.site.code): rec.site.vs30_measured for rec in database}
-            self.assertEqual(set(by_station.values()), {0, 1})
-            for i, rec in enumerate(database):
-                row = np.flatnonzero(
-                    horz["ClstD (km)"].astype(float) == rec.distance.rrup)[0]
-                self.assertEqual(rec.site.vs30_measured, exp[row % 2])
+        for inferred in ["1", "2a_4b"]:
+            horz[column] = inferred
+            horz.loc[::2, column] = "0"
+            expected = dict(zip(horz["ClstD (km)"].astype(float), horz[column] == "0"))
+            database = self._build("NGAWest2", horz, vert)
+            measured = [rec.site.vs30_measured for rec in database]
+            self.assertEqual(measured, [expected[rec.distance.rrup] for rec in database])
+            self.assertEqual(set(measured), {0, 1})
 
     def test_ngawest2_missing_values(self):
         """
         Check the missing intensity measures (-999) are not used, and that a
         record with a rake above 180 degrees is used.
         """
-        horz, vert = self._read_ngawest2()
-        num_records = len(self._build(NGAWest2FlatfileParser, horz, vert))
+        horz, vert = self._read("NGAWest2")
+        num_records = len(self._build("NGAWest2", horz, vert))
         horz["Rake Angle (deg)"] = "355"
         horz.loc[horz.index[horz["PGA (g)"].astype(float) > 0][0],
                  ["PGV (cm/sec)", "T1.000S"]] = "-999"
-        database = self._build(NGAWest2FlatfileParser, horz, vert)
+        database = self._build("NGAWest2", horz, vert)
         self.assertEqual(
             [rec.event.mechanism.nodal_planes.nodal_plane_1["rake"] for rec in database],
             [-5.0] * num_records)
@@ -459,14 +443,14 @@ class FlatfileRowsTestCase(unittest.TestCase):
         Check a record is used if its duplicate has missing values, and that the
         number of removed records is given.
         """
-        horz, vert = self._read_ngawest2()
-        expected = [rec.id for rec in self._build(NGAWest2FlatfileParser, horz, vert)]
+        horz, vert = self._read("NGAWest2")
+        expected = [rec.id for rec in self._build("NGAWest2", horz, vert)]
         last_valid = horz.index[horz["PGA (g)"].astype(float) > 0][-1]
         duplicate = horz.loc[[last_valid]].copy()
         duplicate["PGA (g)"] = "-999"
         horz = pd.concat([horz, duplicate], ignore_index=True)
         vert = pd.concat([vert, vert.loc[[last_valid]]], ignore_index=True)
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            database = self._build(NGAWest2FlatfileParser, horz, vert)
+            database = self._build("NGAWest2", horz, vert)
         self.assertEqual([rec.id for rec in database], expected)
         self.assertRegex(out.getvalue(), "^1 records removed")

@@ -38,22 +38,27 @@ from openquake.hazardlib import valid
 from openquake.hazardlib.gsim_lt import GsimLogicTree
 import openquake.smt.residuals.gmpe_residuals as res
 import openquake.smt.residuals.residual_plotter as rspl
-from openquake.smt.residuals.parsers.esm_url_flatfile_parser import (
-    ESMFlatfileParserURL)
+from openquake.smt.tests.helpers import ESM_FLATFILE, build_database, get_axes
 
 
 BASE = os.path.join(os.path.dirname(__file__), "data")
 
 
-def get_axes(plot, *args, **kwargs):
+def get_record_residuals(residuals):
     """
-    Return the axes of the figure made by the given plotting function.
+    Return the residuals of each record as a dictionary with a key of the event
+    ID, site ID, GMPE, IMT and type of residual.
     """
-    with mock.patch.object(rspl.plt, "close"):
-        plot(*args, **kwargs)
-    axs = rspl.plt.gcf().axes
-    rspl.plt.close()
-    return axs
+    values = {}
+    for ctx in residuals.contexts:
+        for gmpe in ctx["Residual"]:
+            for imt, res_types in ctx["Residual"][gmpe].items():
+                sites = np.array(ctx["Ctx"].custom_site_id)[ctx["Retained"][imt]]
+                for res_type, vals in res_types.items():
+                    assert len(vals) == len(sites)
+                    for site, val in zip(sites, vals):
+                        values[ctx["EventID"], site, gmpe, imt, res_type] = val
+    return values
 
 
 def compare_residuals(observed, expected):
@@ -72,7 +77,8 @@ def compare_residuals(observed, expected):
                         got = [got]
                     for i, x in enumerate(exp):
                         if x is not None:
-                            AAC(got[i], exp[i], atol=1e-8,
+                            assert_allclose(
+                                got[i], exp[i], atol=1e-8,
                                 err_msg=f'in {gsim}-{idx}-{imt}-{key}-{i}')
     else:
         shutil.rmtree(tmpdir)
@@ -116,7 +122,6 @@ class Result:
             return float(number)
 
 
-AAC = np.testing.assert_allclose
 GSIMS = ['KothaEtAl2020', 'LanzanoEtAl2019_RJB_OMO']
 CWD = os.path.dirname(__file__)
 RES = Result(os.path.join(CWD, 'exp_regular'))
@@ -141,11 +146,7 @@ class ResidualsTestCase(unittest.TestCase):
         cls.tab = os.path.join(cls.out_location, "table.csv")
 
         # Make the database
-        ifile = os.path.join(BASE, "residual_tests_data.csv")
-        db_folder = os.path.join(cls.out_location, "db")
-        ESMFlatfileParserURL.autobuild("000", "ESM_test_subset", db_folder, ifile)
-        with open(os.path.join(db_folder, "metadatafile.pkl"), "rb") as f:
-            cls.database = pickle.load(f)
+        cls.database = build_database(os.path.join(cls.out_location, "db"))
 
         # Add the GMPE list and IMTs
         cls.imts = ["PGA", "SA(1.0)"]
@@ -167,9 +168,16 @@ class ResidualsTestCase(unittest.TestCase):
 
     def test_residual_values(self):
         """
-        Check correctness of values for computed residuals.
+        Check correctness of values for computed residuals, including once
+        they have been pickled.
         """
-        compare_residuals([self.residuals.residuals], [EXP])
+        out_loc = os.path.join(self.out_location, "residuals.pkl")
+        self.residuals.pickle_residuals(out_loc)
+        with open(out_loc, 'rb') as f:
+            residuals = pickle.load(f)
+        self.assertIsInstance(residuals, res.Residuals)
+        for resid in (self.residuals, residuals):
+            compare_residuals([resid.residuals], [EXP])
 
     def test_unnormalised_residual_values(self):
         """
@@ -218,26 +226,6 @@ class ResidualsTestCase(unittest.TestCase):
                     assert_allclose(residuals.residuals[key][imt]["Total"],
                                     expected.residuals[exp_key][imt]["Total"])
 
-    def test_extrapolation_check(self):
-        """
-        Check that a GMM defined for outside it's period range raises
-        an error.
-        """
-        # K20 only has coefficients for up to 8 seconds
-        with self.assertRaises(ValueError):
-            res.Residuals(["KothaEtAl2020"], ["SA(1.0)", "SA(10.0)" ])
-
-    def test_pickle(self):
-        """
-        Check the residuals are the same after pickling.
-        """
-        out_loc = os.path.join(self.out_location, "residuals.pkl")
-        self.residuals.pickle_residuals(out_loc)
-        with open(out_loc, 'rb') as f:
-            residuals = pickle.load(f)
-        self.assertIsInstance(residuals, res.Residuals)
-        compare_residuals([residuals.residuals], [EXP])
-
     def test_llh_ln_units(self):
         """
         Check the LLH does not depend on if the residuals are normalised.
@@ -281,6 +269,14 @@ class ResidualsTestCase(unittest.TestCase):
             self.assertTrue(np.isfinite(exp["Mean"]))
             self.assertEqual(stats[0][res_type], exp)
 
+        # An error is raised if all of the values are zero
+        residuals = res.Residuals(GSIMS, ["PGA"])
+        with mock.patch.object(
+                self.database, "get_observations",
+                lambda imts, records, component: {"PGA": np.zeros(len(records))}):
+            with self.assertRaisesRegex(ValueError, "levels for PGA are empty, zero"):
+                residuals.compute_residuals(self.database)
+
     def test_gmms_without_coeffs_table(self):
         """
         Check the GMMs without a table of coefficients can be used, with a
@@ -297,8 +293,9 @@ class ResidualsTestCase(unittest.TestCase):
                 self.assertTrue(np.isfinite(total).all())
 
         # The periods are still checked if there is a table
-        with self.assertRaisesRegex(ValueError, "outside period range"):
-            res.Residuals(["ChiouYoungs2014"], ["SA(20.0)"])
+        for gmpe, imt in (("ChiouYoungs2014", "SA(20.0)"), ("KothaEtAl2020", "SA(10.0)")):
+            with self.assertRaisesRegex(ValueError, "outside period range"):
+                res.Residuals([gmpe], ["SA(1.0)", imt])
 
     def test_edr_values(self):
         """
@@ -400,26 +397,57 @@ class ResidualsTestCase(unittest.TestCase):
         """
         residuals = res.Residuals(["CampbellBozorgnia2019"], ["CAV", "IA"])
         residuals.compute_residuals(self.database, component="rotD50")
-        flatfile = pd.read_csv(os.path.join(BASE, "residual_tests_data.csv"))
+        flatfile = pd.read_csv(ESM_FLATFILE)
         for imt, col, factor in [("CAV", "rotd50_cav", 1 / 980.665),
                                  ("IA", "rotd50_ai", 0.01)]:
             obs = np.concatenate(
                 [ctx["Observations"][imt] for ctx in residuals.contexts])
             assert_allclose(np.sort(obs), np.sort(flatfile[col] * factor), rtol=1e-5)
 
-    def test_means_and_stds_plot_labels(self):
+    def test_units_of_outputs(self):
         """
-        Check the titles of the means and stddevs plot state if the
-        residuals are normalised or in ln units.
+        Check the plots, the means and stddevs table and the exported residuals
+        state if the residuals are normalised (labelled as Z) or in ln units.
         """
-        for residuals, label in ((self.residuals, "normalised"),
-                                 (self.residuals_ln, "ln units")):
+        gmpe, imt = GSIMS[0], "PGA"
+        for residuals, units, label in (
+                (self.residuals, "normalised", "Z (PGA)"),
+                (self.residuals_ln, "ln units", "Residual (PGA, ln units)")):
+
+            # Means and stddevs (line of one only for the total of normalised)
             axs = get_axes(
                 rspl.plot_residual_means_and_stds_with_period, residuals, self.fig)
-            self.assertEqual(axs[0].get_title(), f"Mean of GMPE Residuals ({label})")
-            self.assertEqual(axs[1].get_title(), f"Std Dev of GMPE Residuals ({label})")
-            # Line of one only for the total stddevs of normalised residuals
+            self.assertEqual(axs[0].get_title(), f"Mean of GMPE Residuals ({units})")
+            self.assertEqual(axs[1].get_title(), f"Std Dev of GMPE Residuals ({units})")
             self.assertEqual(len(axs[1].lines), int(residuals.normalise))
+
+            # Histograms (expected distribution only for normalised)
+            for ax in get_axes(rspl.ResidualPlot, residuals, gmpe, imt, self.fig):
+                self.assertEqual(ax.get_xlabel(), label)
+                self.assertEqual(len(ax.lines), 1 + int(residuals.normalise))
+
+            # Trends
+            for plot in (rspl.ResidualWithDistance, rspl.ResidualWithMagnitude,
+                         rspl.ResidualWithDepth, rspl.ResidualWithVs30):
+                for ax in get_axes(plot, residuals, gmpe, imt, self.fig):
+                    self.assertEqual(ax.get_ylabel(), label)
+
+            # Table
+            rspl.residual_means_and_stds_table(residuals, self.tab)
+            table = pd.read_csv(self.tab, header=[0, 1], index_col=0)
+            self.assertEqual(table.columns.names[0], f"Residuals ({units})")
+            for col in table:
+                stats = residuals.get_residual_statistics_for(*col)
+                assert_allclose(table.loc["Total Mean", col], stats["Total"]["Mean"])
+            self.assertEqual(len(table.columns), len(GSIMS) * len(self.imts))
+
+            # Exported residuals
+            residuals.export_residuals(self.tab)
+            with open(self.tab) as f:
+                headers = [line for line in f if line.startswith("Event:")]
+            self.assertTrue(headers)
+            for header in headers:
+                self.assertTrue(header.endswith(f"Residuals: {units}\n"))
 
     def test_stds_plot_limits(self):
         """
@@ -510,23 +538,6 @@ class ResidualsTestCase(unittest.TestCase):
                 x, y = ax.lines[1].get_data()
                 assert_allclose(y, norm.pdf(x, 0, stds[res_type]))
 
-    def test_histogram_and_trend_plot_labels(self):
-        """
-        Check the histogram and trend plots label the residuals as Z if
-        normalised, or as in ln units if not.
-        """
-        gmpe, imt = GSIMS[0], "PGA"
-        for residuals, label in ((self.residuals, "Z (PGA)"),
-                                 (self.residuals_ln, "Residual (PGA, ln units)")):
-            for ax in get_axes(rspl.ResidualPlot, residuals, gmpe, imt, self.fig):
-                self.assertEqual(ax.get_xlabel(), label)
-                # Expected distribution only plotted for the normalised residuals
-                self.assertEqual(len(ax.lines), 1 + int(residuals.normalise))
-            for plot in (rspl.ResidualWithDistance, rspl.ResidualWithMagnitude,
-                         rspl.ResidualWithDepth, rspl.ResidualWithVs30):
-                for ax in get_axes(plot, residuals, gmpe, imt, self.fig):
-                    self.assertEqual(ax.get_ylabel(), label)
-
     def test_histogram_bars(self):
         """
         Check each histogram bar is centred on the bin of the residuals
@@ -544,28 +555,6 @@ class ResidualsTestCase(unittest.TestCase):
                 assert_allclose(bar.get_height(), in_bin.mean() / width, atol=1e-12)
             self.assertLessEqual(ax.get_xlim()[0], values.min())
             self.assertGreaterEqual(ax.get_xlim()[1], values.max())
-
-    def test_table_and_export_units(self):
-        """
-        Check the means and stddevs table and the exported residuals state
-        if the residuals are normalised or in ln units.
-        """
-        for residuals, units in ((self.residuals, "normalised"),
-                                 (self.residuals_ln, "ln units")):
-            rspl.residual_means_and_stds_table(residuals, self.tab)
-            table = pd.read_csv(self.tab, header=[0, 1], index_col=0)
-            self.assertEqual(table.columns.names[0], f"Residuals ({units})")
-            for gmpe in GSIMS:
-                for imt in self.imts:
-                    stats = residuals.get_residual_statistics_for(gmpe, imt)
-                    assert_allclose(table.loc["Total Mean", (gmpe, imt)],
-                                    stats["Total"]["Mean"])
-            residuals.export_residuals(self.tab)
-            with open(self.tab) as f:
-                headers = [line for line in f if line.startswith("Event:")]
-            self.assertTrue(headers)
-            for header in headers:
-                self.assertTrue(header.endswith(f"Residuals: {units}\n"))
 
     def test_ranking_metric_tables_and_xml(self):
         """
@@ -629,38 +618,27 @@ class ResidualsTestCase(unittest.TestCase):
         compare_residuals(
             [stat.site_analysis for stat in ssa1.site_residuals], EXP_STATIONS)
 
+    def check_site_residuals(self, ssa, residuals):
+        """
+        Check the residuals of each site are those of the same records in the
+        regular analysis (i.e. the inter-event residuals are computed from the
+        records of all of the stations).
+        """
+        expected = get_record_residuals(residuals)
+        for site_id, site in zip(self.sites, ssa.site_residuals):
+            values = get_record_residuals(site)
+            exp = {key: val for key, val in expected.items() if key[1] == site_id}
+            self.assertTrue(exp)
+            self.assertEqual(set(values), set(exp))
+            assert_allclose([values[key] for key in exp], list(exp.values()))
+
     def test_single_station_event_terms(self):
         """
-        Check the residuals of each site match those of the same records in
-        the regular analysis (i.e. the inter-event residuals are computed
-        from the records of all of the stations).
+        Check the residuals of each site match those of the regular analysis.
         """
-        # Get residuals per event and station from the regular analysis
-        exp = {}
-        for ctx in self.residuals.contexts:
-            for gmpe in GSIMS:
-                for imt in self.imts:
-                    sites = np.array(ctx["Ctx"].custom_site_id)[ctx["Retained"][imt]]
-                    for idx, site in enumerate(sites):
-                        exp[ctx["EventID"], site, gmpe, imt] = {
-                            res_type: vals[idx] for res_type, vals in
-                            ctx["Residual"][gmpe][imt].items()}
-
-        # Compare to the residuals per site
         ssa = res.SingleStationAnalysis(self.sites, GSIMS, self.imts)
         ssa.get_site_residuals(self.database)
-        num = 0
-        for site, resid in zip(self.sites, ssa.site_residuals):
-            for ctx in resid.contexts:
-                for gmpe in GSIMS:
-                    for imt in self.imts:
-                        for res_type, vals in ctx["Residual"][gmpe][imt].items():
-                            if len(vals) == 0:
-                                continue
-                            assert_allclose(
-                                vals, exp[ctx["EventID"], site, gmpe, imt][res_type])
-                            num += 1
-        self.assertGreater(num, 0)
+        self.check_site_residuals(ssa, self.residuals)
 
     def test_single_station_units(self):
         """
@@ -754,9 +732,10 @@ class ResidualsTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "observed values for PGA"):
                     plot(ssa, gmpe, imt, self.fig)
 
-    def test_single_station_duplicates(self):
+    def test_single_station_errors(self):
         """
-        Check an error is raised if a station has two records of an event.
+        Check an error is raised if a station has two records of an event, or
+        if it is not within the database.
         """
         site = self.sites[0]
         record = next(rec for rec in self.database if rec.site.id == site)
@@ -765,12 +744,7 @@ class ResidualsTestCase(unittest.TestCase):
         ssa = res.SingleStationAnalysis([site], GSIMS[:1], ["PGA"])
         with self.assertRaisesRegex(ValueError, f"{record.event.id} at {site}"):
             ssa.get_site_residuals(database)
-
-    def test_single_station_unknown_site(self):
-        """
-        Check an error is raised if a station is not within the database.
-        """
-        ssa = res.SingleStationAnalysis([self.sites[0], "XX_ABC"], GSIMS[:1], ["PGA"])
+        ssa = res.SingleStationAnalysis([site, "XX_ABC"], GSIMS[:1], ["PGA"])
         with self.assertRaisesRegex(ValueError, "not within the database: XX_ABC"):
             ssa.get_site_residuals(self.database)
 
@@ -802,18 +776,7 @@ class ResidualsTestCase(unittest.TestCase):
         ssa = res.SingleStationAnalysis(self.sites, [gmpe], imts)
         for usable, obj in ((True, resid), (False, every)):
             ssa.get_site_residuals(database, usable_periods_only=usable)
-            expected = {(ctx["EventID"], ctx["Ctx"].custom_site_id[idx]): inter
-                        for ctx in obj.contexts
-                        for idx, inter in zip(
-                            ctx["Retained"]["SA(1.0)"],
-                            ctx["Residual"][gmpe]["SA(1.0)"]["Inter event"])}
-            for site_id, site in zip(self.sites, ssa.site_residuals):
-                values = {(ctx["EventID"], site_id): inter for ctx in site.contexts
-                          for inter in ctx["Residual"][gmpe]["SA(1.0)"]["Inter event"]}
-                self.assertEqual(
-                    set(values), {key for key in expected if key[1] == site_id})
-                for key, inter in values.items():
-                    assert_allclose(inter, expected[key])
+            self.check_site_residuals(ssa, obj)
 
         # An error is raised if none of the values can be used
         for rec in database.records:
