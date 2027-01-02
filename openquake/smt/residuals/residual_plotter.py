@@ -173,7 +173,11 @@ class BaseResidualPlot(object):
         Align the y-axis labels of the plots and save the figure.
         """
         fig.align_ylabels()
-        fig.draw_without_rendering() # The first layout can change the ticks
+        for ax in fig.axes:
+            ax.spines[:].set_in_layout(False) # Slow and within the axes anyway
+        for _ in range(2): # The first layout can change the ticks
+            fig.get_layout_engine().execute(fig)
+        fig.set_layout_engine('none') # Otherwise repeated when saving
         plt.savefig(self.filename)
         plt.close()
 

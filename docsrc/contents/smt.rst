@@ -9,7 +9,7 @@ Please note that this documentation assumes an elementary knowledge of ground-mo
 
 Performing a Residual Analysis
 *********************************************
-The smt provides capabilities (parsers) for converting a provided dataset into metadata that can be subsequently used in a residual analysis.
+The smt provides capabilities (parsers) for converting a provided dataset into a ground-motion database that can be subsequently used in a residual analysis.
 
 The inputted dataset usually comprises of a ground-motion record flatfile. Many seismological institutions provide flatfiles of processed ground-motion records. These flatfiles often slightly differ in format, but generally follow a template of a CSV file in which each row represents a single ground-motion record, that is, a recording of the observed ground-motion at a single station. Each record contains information for (1) the associated earthquake (e.g. moment magnitude, hypocentral location, focal depth), (2) the associated site parameters (e.g. shear-wave velocity in the upper 30m of a site (Vs30)) and (3) ground-motion intensity values for various intensity measures (e.g. peak-ground acceleration (PGA), peak-ground velocity (PGV), spectral acceleration (SA) for various spectral ordinates). 
 
@@ -27,8 +27,8 @@ Values of -999 are considered to be missing. Some of the values in the GEM flatf
 
 In this example, we will consider the parser for flatfiles downloaded from the ESM (Engineering Strong-Motion database) flatfile web service (https://esm-db.eu/esmws/flatfile/1/) for the parsing of a subset of the ESM comprising of active shallow crustal earthquakes from Albania and the surrounding regions. The ``ESMFlatfileParser`` (found in ``oq-mbtk\openquake\smt\residuals\parsers\esm_flatfile_parser.py``) should be used instead for the ESM 2018 flatfile, which has different columns. The example residual analysis considered here consequently focuses on identifying the most appropriate GMPEs for predicting ground-motions generated from active shallow crustal earthquakes in Albania.
    
-Parsing a Ground-Motion Flatfile into Metadata
-**********************************************
+Parsing a Ground-Motion Flatfile into a Database
+************************************************
 
 Herein we provide a brief description of the various steps for the parsing of the example ESM flatfile. Note that we use the symbol ``>`` as the prompt in a terminal throughout the smt documentation, hence every time you find some code starting with this symbol this indicates a command you must type in your terminal. 
 
@@ -51,25 +51,25 @@ Herein we provide a brief description of the various steps for the parsing of th
         > # Specify flatfile paths
         > flatfile = os.path.join(DATA, 'demo_flatfile.csv')
         >
-        > # Specify metadata output location
-        > database = os.path.join(DATA, 'metadata')
+        > # Specify database output location
+        > database = os.path.join(DATA, 'database')
         >
-        > # If the metadata already exists first remove
+        > # If the database already exists first remove
         > if os.path.exists(database):
         >     shutil.rmtree(database)
 
-3. Now we can parse the metadata from the flatfile using the ``ESMFlatfileParserURL`` with the autobuild class method:
+3. Now we can parse the flatfile into a database using the ``ESMFlatfileParserURL`` with the autobuild class method:
 
     .. code-block:: ini
     
-        > # Specify metadata database ID and metadata database name:
+        > # Specify database ID and database name:
         > DB_ID='000'
         > DB_NAME='ESM_Albania'
         >
         > # Parse flatfile
         > parser = ESMFlatfileParserURL.autobuild(DB_ID, DB_NAME, database, flatfile)
 
-4. The flatfile will now be parsed by the ``ESMFlatfileParserURL``, and a pickle (``.pkl``) file of the metadata (the parsed ground-motion database) will be outputted in the specified output location. We can now use this metadata to perform a GMPE residual analysis.
+4. The flatfile will now be parsed by the ``ESMFlatfileParserURL``, and the parsed ground-motion database will be outputted as a single pickle (``.pkl``) file in the specified output location. This file contains both the metadata and the intensity measures of each record. We can now use this database to perform a GMPE residual analysis. Note that the flatfile should be parsed again if the smt is updated, because a database saved with an earlier version may not be compatible.
 
 Computing the Ground-Motion Residuals
 *************************************
@@ -119,7 +119,7 @@ We can specify the inputs to perform a residual analysis with as follows:
           
 3. Following specification of the GMPEs and intensity measures, we can now compute the ground-motion residuals using the Residuals module's capabilities.
 
-   We first need to get the metadata from the parsed ``.pkl`` file (stored within the metadata folder):
+   We first need to load the database from the ``.pkl`` file (stored within the database folder):
 
     .. code-block:: ini
        
@@ -128,11 +128,11 @@ We can specify the inputs to perform a residual analysis with as follows:
        > import openquake.smt.residuals.gmpe_residuals as res
        > import openquake.smt.residuals.residual_plotter as rspl
        >   
-       > # Create path to parsed database's metadata file
-       > metadata = os.path.join(database, 'metadatafile.pkl')
+       > # Create path to the file of the parsed database
+       > database_file = os.path.join(database, 'metadatafile.pkl')
        >
-       > # Load database metadata
-       > sm_database = pickle.load(open(metadata, "rb"))
+       > # Load the database
+       > sm_database = pickle.load(open(database_file, "rb"))
        >
        > # If the output folder already exists delete, then create output folder
        > out_folder = os.path.join(DATA, 'residuals')
@@ -140,7 +140,7 @@ We can specify the inputs to perform a residual analysis with as follows:
        >    shutil.rmtree(out_folder)
        > os.mkdir(out_folder)
 
-4. Now we compute the residuals using the specified GMPEs (normalising by each GMPE's sigma) and intensity measures for the metadata we have parsed from the flatfile:
+4. Now we compute the residuals using the specified GMPEs (normalising by each GMPE's sigma) and intensity measures for the database we have parsed from the flatfile:
 
    Note that here ``resid`` is the residuals object which stores (1) the observed ground-motions and associated metadata from the parsed flatfile, (2) the corresponding predicted ground-motion per GMPE and (3) the computed residual components per GMPE per intensity measure. The residuals object also stores the gmpe_list (e.g. resid.gmpe_list) and the imt_list (resid.imts) if these inputs are specified within a ``.toml`` file. 
 
@@ -149,7 +149,7 @@ We can specify the inputs to perform a residual analysis with as follows:
        > # Compute residuals using GMPEs and intensity measures specified in lists
        > comp = 'Geometric' # Use the geometric mean of H1 and H2 as the observed values to compare against the GMPE predictions
        > resid = res.Residuals(gmpe_list, imt_list)
-       > resid.compute_residuals(sm_database, component=comp) # horizontal component definition can also be set to 'rotD50', 'rotD00', 'rotD100' etc
+       > resid.compute_residuals(sm_database, component=comp) # can also be set to 'rotD50', 'rotD00', 'rotD100', or to an as-recorded component ('U', 'V' or 'W')
        >
        > # The residuals are normalised by default, but they can also be computed in ln units
        > resid.compute_residuals(sm_database, component=comp, normalise=False)

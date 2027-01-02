@@ -54,7 +54,8 @@ class ContextDB:
      - get_event_and_records(self)
      - update_context(self, ctx, records, nodal_plane_index=1)
      - get_observations(self, imts, records, component="Geometric")
-       (which is called only if `imts` is given in :meth:`self.get_contexts`)
+       (which is called only if `imts` is given in :meth:`self.get_contexts`, and
+       returns a dict with the array of the values of the records for each IMT)
     """
     sites_context_attrs = ('custom_site_id',
                            'vs30',
@@ -89,8 +90,6 @@ class ContextDB:
             if compute_observations:
                 observations = self.get_observations(imts, records, component)
                 for imtx, values in observations.items():
-                    # dtype=float converts Nones to nans
-                    values = np.asarray(values, dtype=float)
                     dic["Observations"][imtx] = values
                     # Values must be above 0 because the residuals use ln units
                     dic["Retained"][imtx] = np.flatnonzero(values > 0)
@@ -117,7 +116,8 @@ class ContextDB:
             {
             'EventID': evt_id,
             'Ctx': a new context for this event
-            'Observations': dict[str, list] # (each imt in imts mapped to `[]`)
+            'Observations': dict[str, None] # (array of the observed values of the
+                                            # records, set in `get_contexts`)
             'Retained': dict[str, None] # (indices of the records with a value
                                         # above zero, set in `get_contexts`)
             'Num. Sites': 0,
@@ -130,7 +130,7 @@ class ContextDB:
         """
         dic = {'EventID': evt_id, 'Ctx': _RecordContext()}
         if imts is not None and len(imts):
-            dic["Observations"] = {imt: [] for imt in imts}
+            dic["Observations"] = {imt: None for imt in imts}
             dic["Retained"] = {imt: None for imt in imts}
             dic["Num. Sites"] = 0
             dic["Longest Period"] = []

@@ -33,27 +33,27 @@ COMP = 'Geometric'
 OUT = os.path.join(BASE, 'outputs_demo_residual_analysis')
 
 
-def parse_into_metadata(flatfile, out_dir):
+def make_database(flatfile, out_dir):
     """
     Parse the flatfile into an SMT ground-motion database.
     """
-    # Create new metadata directory
-    metadata_dir = os.path.join(out_dir, 'metadata')
+    # Specify new directory for the database
+    database_dir = os.path.join(out_dir, 'database')
             
-    # Parse the metadata
-    ESMFlatfileParserURL.autobuild("000", 'db', metadata_dir, flatfile)
+    # Parse the flatfile
+    ESMFlatfileParserURL.autobuild("000", 'db', database_dir, flatfile)
             
-    return metadata_dir
+    return database_dir
 
 
-def get_residual_metadata(metadata_dir, gmms_imts, comp, out_dir):
+def get_residuals(database_dir, gmms_imts, comp, out_dir):
     """
     Get the residuals for the requested GMMs and intensity
     measure types.
     """
     # Get inputs
-    metadata = os.path.join(metadata_dir, 'metadatafile.pkl')
-    database = pickle.load(open(metadata,"rb")) 
+    database_file = os.path.join(database_dir, 'metadatafile.pkl')
+    database = pickle.load(open(database_file,"rb")) 
 
     # Get residuals
     residuals = res.Residuals.from_toml(gmms_imts)
@@ -162,11 +162,11 @@ def main(flatfile=FLATFILE,
         shutil.rmtree(out_dir)
     os.makedirs(out_dir)
 
-    # Parse flatfile into metadata
-    metadata_dir = parse_into_metadata(flatfile, out_dir)
+    # Parse flatfile into a database
+    database_dir = make_database(flatfile, out_dir)
      
     # Get the residuals
-    res = get_residual_metadata(metadata_dir, gmms_imts, comp, out_dir)
+    res = get_residuals(database_dir, gmms_imts, comp, out_dir)
 
     # Make the plots
     make_residual_plots(res, out_dir)
@@ -174,8 +174,8 @@ def main(flatfile=FLATFILE,
     # Compute ranking metrics
     calc_ranking_metrics(res, out_dir)
 
-    # Remove the metadata to save disk space
-    shutil.rmtree(metadata_dir)
+    # Remove the database to save disk space
+    shutil.rmtree(database_dir)
 
     # Print that workflow has finished
     print("Residual analysis workflow successfully completed.")

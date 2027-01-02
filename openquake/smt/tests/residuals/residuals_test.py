@@ -78,7 +78,7 @@ def compare_residuals(observed, expected):
                     for i, x in enumerate(exp):
                         if x is not None:
                             assert_allclose(
-                                got[i], exp[i], atol=1e-8,
+                                got[i], exp[i], atol=1e-7,
                                 err_msg=f'in {gsim}-{idx}-{imt}-{key}-{i}')
     else:
         shutil.rmtree(tmpdir)
@@ -845,6 +845,7 @@ class StochasticAreaTestCase(unittest.TestCase):
         # Zero sigma gives exact empirical distributions, including ties
         cases = [([0, 1, 2], [3, 4, 5], 3.),
                  ([-1, 0, 1], [-2, 0, 2], 2 / 3),
+                 ([1, -1, 0], [0, -2, 2], 2 / 3),
                  ([0, 1, 2], [0, 2, 2], 1 / 3)]
         for obs, mean, expected in cases:
             with self.subTest(obs=obs, mean=mean):

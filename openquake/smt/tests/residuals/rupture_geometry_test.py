@@ -6,8 +6,10 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
+from openquake.hazardlib.contexts import simple_cmaker
 from openquake.hazardlib.gsim.abrahamson_2014 import AbrahamsonEtAl2014
 from openquake.smt.residuals.gmpe_residuals import get_mean_stds
+from openquake.smt.residuals.parsers.base_database_parser import get_im_columns
 from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParser
 from openquake.smt.residuals.sm_database import GroundMotionDatabase
 
@@ -18,7 +20,8 @@ def gem_record():
     path = Path(__file__).parent / 'parsers/data/gem_flatfile_test_file.csv'
     with path.open() as f:
         row = next(csv.DictReader(f))
-    return GEMFlatfileParser('test', 'test', str(path))._parse_record(row)
+    return GEMFlatfileParser('test', 'test', str(path))._parse_record(
+        row, get_im_columns(row))
 
 
 def test_gem_distances(gem_record):
@@ -47,7 +50,7 @@ def test_dipping_rupture(gem_record):
     # Both sites lie on the hanging wall, inside the surface projection.
     assert_allclose(ctx.rx, [3.578, 10.368], atol=0.01)
     assert_allclose(ctx.ry0, [0., 0.])
-    mean = get_mean_stds(ctx, AbrahamsonEtAl2014(), 'PGA')[0]
+    mean = get_mean_stds(ctx, simple_cmaker([AbrahamsonEtAl2014()], ['PGA']))[0, 0]
     assert_allclose(np.exp(mean), [0.59689, 0.55124], atol=0.001)
 
 

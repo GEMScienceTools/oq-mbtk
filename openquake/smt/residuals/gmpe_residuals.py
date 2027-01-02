@@ -25,9 +25,11 @@ import re
 import toml
 import numpy as np
 import pandas as pd
-from scipy.stats import norm, wasserstein_distance
+from scipy.special import ndtr
+from scipy.stats import norm
 
-from openquake.hazardlib import imt, valid, nrml, contexts
+from openquake.hazardlib import imt, valid, nrml
+from openquake.hazardlib.contexts import simple_cmaker
 from openquake.baselib.node import Node as N
 from openquake.hazardlib.gsim_lt import GsimLogicTree
 
@@ -69,6 +71,13 @@ ST_PAR = ["vs30",
           "ry0",
           "rvolc",
           "rcdpp"]
+
+
+# Names of the parameters which are different within the exported residuals
+EXPORT_NAMES = {"custom_site_id": "st_code",
+                "lons": "st_lon",
+                "lats": "st_lat",
+                "depths": "st_elevation"}
 
 
 ### Util functions
@@ -155,16 +164,15 @@ def get_residual_units(normalise):
     return 'normalised' if normalise else 'ln units'
 
 
-def get_mean_stds(rup_ctx, gsim, imt):
+def get_mean_stds(rup_ctx, cmaker):
     """
     :param rup_ctx: an event context with site and distance information
-    :param gsim: a GSIM instance
-    :param imt: an IMT string
-    :return: an array of shape (4, N) with mean, sig, tau, phi vectors
+    :param cmaker: the ContextMaker of a GSIM and the IMTs
+    :return: an array of shape (4, M, N) with the mean, sig, tau and phi of each
+        IMT and record
     """
-    cmaker = contexts.simple_cmaker([gsim], [imt])
     ctx = cmaker.recarray([rup_ctx])
-    return cmaker.get_mean_stds([ctx])[:, 0, 0, :]  # (4, N)
+    return cmaker.get_mean_stds([ctx])[:, 0]  # (4, M, N)
 
 
 def get_coeffs_table(gmm):
@@ -201,6 +209,26 @@ def get_missing_params(gsim, rup_ctx):
             missing.append(par)
 
     return sorted(missing)
+
+
+def get_text_table(columns):
+    """
+    Return the given columns (arrays of numbers or strings) as text with a row
+    per line. The columns are aligned to the right, as done by pandas (which is
+    slow if used for each event).
+
+    :param columns: dictionary of the header and the values of each column
+    """
+    aligned = []
+    for header, values in columns.items():
+        if values.dtype.kind == "f":
+            cells = ["NaN" if val != val else f"{val:.8g}" for val in values.tolist()]
+        else:
+            cells = [str(val) for val in values]
+        width = max(map(len, [header, *cells]))
+        aligned.append([cell.rjust(width) for cell in [header, *cells]])
+
+    return "\n".join(" ".join(row) for row in zip(*aligned))
 
 
 def remove_unusable_values(contexts, imts):
@@ -345,7 +373,10 @@ class Residuals(object):
         :param nodal_plane_index: 1 or 2 for the first or second nodal plane of
                                   each event, or 0 for the idealised dip and rake
                                   of its mechanism type
-        :param component: Horizontal component definition of the observed values
+        :param component: Component of the observed values, i.e. a horizontal
+                          component definition ("Geometric", "rotD50", "rotD00"
+                          or "rotD100") or an as-recorded component ("U", "V" or
+                          "W" for the vertical). It must be in the database
         :param normalise: If True, divide total, inter-event and intra-event
                           residuals by their corresponding standard deviations.
                           If False, return all residuals in natural-log units.
@@ -411,6 +442,10 @@ class Residuals(object):
         accel_imts = tuple(
             [imtx for imtx in self.imts if (imtx == "PGA" or "SA(" in imtx)])
 
+        # Make the ContextMaker of each GMM once because this is slow
+        cmakers = {gmpe: simple_cmaker([gsim], self.imts)
+                   for gmpe, gsim in self.gmpe_list.items()}
+
         # Contexts is in either case a list of dictionaries
         self.contexts = []
         for context in contexts:
@@ -424,7 +459,7 @@ class Residuals(object):
                 context['Observations']["CAV"] = (
                     context['Observations']["CAV"] * CMS_TO_GSEC)
             # Get the expected ground motions from GMMs
-            context = self.get_exp_motions(context)
+            context = self.get_exp_motions(context, cmakers)
             context = self.calculate_residuals(context, normalise, event_terms)
             for gmpe in self.residuals.keys():
                 for imtx in self.residuals[gmpe].keys():
@@ -455,18 +490,20 @@ class Residuals(object):
                 self.modelled[gmpe][imtx]["Mean"] = np.array(
                     self.modelled[gmpe][imtx]["Mean"])
 
-    def get_exp_motions(self, context):
+    def get_exp_motions(self, context, cmakers):
         """
-        Calculate the expected ground motions from the context.
+        Calculate the expected ground motions from the context using the
+        ContextMaker of each GMM.
         """
         # Get expected
         exp = {gmpe: {} for gmpe in self.gmpe_list}
         for gmpe in self.gmpe_list:
             exp[gmpe] = {imtx: {} for imtx in self.imts}
-            for imtx in self.imts:
-                gsim = self.gmpe_list[gmpe]
-                # Get expected motions
-                mean, *stddev = get_mean_stds(context["Ctx"], gsim, imtx)
+            gsim = self.gmpe_list[gmpe]
+            # Get expected motions
+            mean_stds = get_mean_stds(context["Ctx"], cmakers[gmpe])
+            for idx_imt, imtx in enumerate(self.imts):
+                mean, *stddev = mean_stds[:, idx_imt]
                 keep = context["Retained"][imtx]
                 mean = mean[keep]
                 if np.isnan(mean).any():
@@ -632,7 +669,7 @@ class Residuals(object):
         store = {}
         for ctx in ctxs:
             for imtx in self.imts:
-                ctx_and_imt = {} # One df per imt and ctx
+                ctx_and_imt = {} # One table per imt and ctx
                 for gmpe in self.gmpe_list:                
                     gmpe_str = get_gmpe_str(gmpe)
 
@@ -655,6 +692,8 @@ class Residuals(object):
                 # Get observed with the NaNs (empty recs for IMT) removed
                 obs = ctx["Observations"][imtx]
                 keep = ctx["Retained"][imtx]
+                if len(keep) == 0:
+                    continue # The event does not have records for the IMT
                 key_obs = f"IMT={imtx}_Observations"
                 ctx_and_imt[key_obs] = obs[keep]
 
@@ -668,27 +707,16 @@ class Residuals(object):
                     val = np.array(getattr(ctx["Ctx"], par))[keep]
                     if par == "depths": # Depth in km to elevation in m
                         val = -1000.0 * val + 0.0 # Prevents elevations of -0
-                    ctx_and_imt[par] = val
+                    ctx_and_imt[EXPORT_NAMES.get(par, par)] = val
 
-                # Into a dataframe and rename some columns
-                ctx_df = pd.DataFrame(ctx_and_imt)
-                ctx_df = ctx_df.rename(
-                    columns={
-                        "custom_site_id": "st_code",
-                        "lons": "st_lon",
-                        "lats": "st_lat",
-                        "depths": "st_elevation"}
-                        )
-
-                # Store the DataFrame for the event if it has records for the IMT
-                if not ctx_df.empty:
-                    store[ctx["EventID"], imtx] = ctx_df
+                # Store the values for the event and IMT
+                store[ctx["EventID"], imtx] = ctx_and_imt
 
         # Now write results for the event to a text file
         with open(out_fname, 'w') as f:
-            for (ev, imtx), ev_imt_df in store.items():
+            for (ev, imtx), columns in store.items():
                 f.write(f"Event:{ev} IMT: {imtx} Residuals: {units}\n")
-                f.write(ev_imt_df.to_string(index=False, float_format="%.8g"))
+                f.write(get_text_table(columns))
                 f.write("\n\n")
 
     def pickle_residuals(self, out_fname):
@@ -882,7 +910,7 @@ class Residuals(object):
         for iloc in range(0, num_d):
             d_val = min_d + (float(iloc) * bandwidth)
             d_2 = d_val + min_d # Upper edge (i.e. the lower one of the next bin)
-            p_2 = norm.cdf((d_2 - mu_d) / std) - norm.cdf((-d_2 - mu_d) / std)
+            p_2 = ndtr((d_2 - mu_d) / std) - ndtr((-d_2 - mu_d) / std)
             mde += (p_2 - p_1) * d_val
             p_1 = p_2
         inv_n = 1.0 / float(nvals)
@@ -939,8 +967,12 @@ class Residuals(object):
                 # Get the model distribution including total aleatory sigma
                 model_samples = exp[:, None] + std[:, None] * quantiles
 
-                # Integrate the absolute CDF difference over the full domain
-                stoch_area = wasserstein_distance(obs, model_samples.ravel())
+                # Integrate the absolute CDF difference over the full domain,
+                # which is the mean difference between the sorted obs and samples
+                # (each of the obs represents num_samples of the samples)
+                sorted_samples = np.sort(model_samples, axis=None)
+                stoch_area = np.mean(np.abs(
+                    sorted_samples.reshape(model_samples.shape) - np.sort(obs)[:, None]))
 
                 # Store the stoch area per imt for given gmm
                 stoch_area_wrt_imt[imtx] = max(1E-09, stoch_area)
@@ -1015,6 +1047,8 @@ class SingleStationAnalysis(object):
         of all of the stations in the database (i.e. not only those of the
         sites considered in the single station analysis).
 
+        :param component: Component of the observed values (see
+                          Residuals.compute_residuals).
         :param normalise: If True, divide total, inter-event and intra-event
                           residuals by their corresponding standard deviations.
                           If False, return all residuals in natural-log units.

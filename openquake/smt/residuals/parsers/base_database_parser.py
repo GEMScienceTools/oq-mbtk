@@ -22,11 +22,11 @@ Abstract base class for the flatfile parsers.
 """
 import abc
 import csv
+import functools
 import os
 import pickle
 import warnings
 from math import sqrt
-import h5py
 import numpy as np
 import pandas as pd
 
@@ -46,12 +46,22 @@ from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  RecordDistance)
 
 
-# Components of the as-recorded values in the flatfiles and in the hdf5 files
-COMPONENTS = {"U": "X", "V": "Y", "W": "V"}
+# Components of the as-recorded values in the flatfiles (W is the vertical)
+COMPONENTS = ["U", "V", "W"]
 
-HDEFS = ["Geometric", "rotD00", "rotD50", "rotD100"]
+# Horizontal component definitions in the flatfiles
+HDEFS = ["rotD00", "rotD50", "rotD100"]
 
-SCALAR_IMTS = ["pga", "pgv", "pgd", "T90", "housner", "ia", "CAV"]
+SCALAR_IMTS = ["pga", "pgv", "pgd", "ia", "CAV"]
+
+
+@functools.lru_cache(maxsize=None)
+def get_event_time(text):
+    """
+    Returns the time of an event from the text in the flatfile (only parsed once
+    per event because this is slow).
+    """
+    return pd.to_datetime(text)
 
 
 def get_longest_usable_period(xcomp, ycomp):
@@ -86,11 +96,12 @@ def get_nodal_plane(metadata, keys, sof=None):
 def get_im_columns(headers):
     """
     Returns the columns of the scalar intensity measures, the periods and the
-    columns of the spectral accelerations for each component in the flatfile.
+    columns of the spectral accelerations for each component in the flatfile
+    (the columns of the significant duration and Housner intensity are not used).
     """
     im_columns = {}
     for comp in [*COMPONENTS, *HDEFS]:
-        scalars = {imt: f"{comp}_{imt}" for imt in SCALAR_IMTS
+        scalars = {imt.upper(): f"{comp}_{imt}" for imt in SCALAR_IMTS
                    if f"{comp}_{imt}" in headers}
         prefix = f"{comp}_T"
         spectra = sorted(
@@ -115,7 +126,7 @@ def get_intensity_measures(row, im_columns, ia_factor=1.0):
     def get_value(column):
         # NOTE: The peak values of the as-recorded components are signed in ESM
         value = float(utils.remove_note(row[column]) or np.nan)
-        return np.nan if value == utils.MISSING else np.fabs(value)
+        return np.nan if value == utils.MISSING else abs(value)
 
     scalars, spectra = {}, {}
     for comp, (scalar_columns, periods, columns) in im_columns.items():
@@ -126,55 +137,16 @@ def get_intensity_measures(row, im_columns, ia_factor=1.0):
     # Add on the as-recorded geometric mean
     if "U" in spectra and "V" in spectra:
         scalars["Geometric"] = {
-            imt: np.sqrt(value * scalars["V"][imt]) or np.nan # Missing if zero
+            imt: sqrt(value * scalars["V"][imt]) or np.nan # Missing if zero
             for imt, value in scalars["U"].items()}
         spectra["Geometric"] = (
             spectra["U"][0], np.sqrt(spectra["U"][1] * spectra["V"][1]))
 
     for values in scalars.values():
-        if "ia" in values:
-            values["ia"] *= ia_factor
+        if "IA" in values:
+            values["IA"] *= ia_factor
 
     return scalars, spectra
-
-
-def write_intensity_measures(filename, scalars, spectra):
-    """
-    Write the intensity measures of a record to a hdf5 file.
-    """
-    def write_scalars(group, comp):
-        for imt, value in scalars[comp].items():
-            group.create_dataset(imt.upper(), data=[value], dtype="f")
-
-    def write_periods(response, comp):
-        periods = spectra[comp][0]
-        dset = response.create_dataset("Periods", data=periods, dtype="f")
-        dset.attrs["Low Period"] = np.min(periods)
-        dset.attrs["High Period"] = np.max(periods)
-        dset.attrs["Number Periods"] = len(periods)
-
-    def write_spectra(group, comp):
-        dset = group.create_dataset("damping_05", data=spectra[comp][1], dtype="f")
-        dset.attrs["Units"] = "cm/s/s"
-        dset.attrs["Damping"] = 5.0
-
-    with h5py.File(filename, "w-") as fle:
-
-        # As-recorded components
-        for comp, name in COMPONENTS.items():
-            if comp in spectra:
-                write_scalars(fle.create_group(f"IMS/{name}/Scalar"), comp)
-                response = fle.create_group(f"IMS/{name}/Spectra/Response")
-                write_periods(response, comp)
-                write_spectra(response.create_group("Acceleration"), comp)
-
-        # Horizontal component definitions
-        hdefs = [hdef for hdef in HDEFS if hdef in spectra]
-        response = fle.create_group("IMS/H/Spectra/Response")
-        write_periods(response, hdefs[0])
-        for hdef in hdefs:
-            write_scalars(fle.create_group(f"IMS/H/Scalar/{hdef}"), hdef)
-            write_spectra(response.create_group(f"Acceleration/{hdef}"), hdef)
 
 
 class SMDatabaseReader(metaclass=abc.ABCMeta):
@@ -203,8 +175,8 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, flatfile_location):
         """
-        Build the database, and store the metadata (metadatafile.pkl) and the
-        intensity measures of each record (records folder) in a new directory.
+        Build the database, and store it (i.e. the metadata and the intensity
+        measures of each record) in a new directory as metadatafile.pkl.
 
         :param str dbid: database identifier
         :param str dbname: database name
@@ -216,25 +188,22 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
                           % output_location)
         os.mkdir(output_location)
 
-        # Add on the records folder
-        os.mkdir(os.path.join(output_location, "records"))
-
         # Create an instance of the parser class
-        database = cls(dbid, dbname, flatfile_location)
+        parser = cls(dbid, dbname, flatfile_location)
 
         # Parse the records
         print("Parsing Records ...")
-        database.parse(location=output_location)
+        parser.parse()
 
-        # Save itself to file
-        metadata_file = os.path.join(output_location, "metadatafile.pkl")
-        print("Storing metadata to file %s" % metadata_file)
-        with open(metadata_file, "wb+") as f:
-            pickle.dump(database.database, f)
+        # Save the database to file
+        database_file = os.path.join(output_location, "metadatafile.pkl")
+        print("Storing database to file %s" % database_file)
+        with open(database_file, "wb") as f:
+            pickle.dump(parser.database, f)
 
-        return database
+        return parser
 
-    def parse(self, location="./"):
+    def parse(self):
         """
         Parse the flatfile.
         """
@@ -244,10 +213,9 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
                 if hdr not in reader.fieldnames:
                     raise ValueError("Required header %s is missing in file" % hdr)
             self.database = GroundMotionDatabase(self.id, self.name)
-            self._parse_rows(reader, get_im_columns(reader.fieldnames),
-                             os.path.join(location, "records"))
+            self._parse_rows(reader, get_im_columns(reader.fieldnames))
 
-    def _parse_rows(self, rows, im_columns, records):
+    def _parse_rows(self, rows, im_columns):
         """
         Adds the record within each row of a flatfile to the database. The rows
         with missing or invalid metadata, or with intensity measures which are not
@@ -256,28 +224,25 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
 
         :param rows: iterable of the rows of the flatfile (as dictionaries)
         :param dict im_columns: columns returned by get_im_columns
-        :param str records: folder for the files of the intensity measures
         """
         skipped = []
+        record_ids = set()
         num_rows = 0
         for row in rows:
             num_rows += 1
             try:
-                record = self._parse_record(row)
-                scalars, spectra = get_intensity_measures(
-                    row, im_columns, self.ia_factor)
+                record = self._parse_record(row, im_columns)
             except (KeyError, ValueError) as err:
                 skipped.append(f"{row['event_id']}, {row['station_code']}: "
                                f"{type(err).__name__} {err}")
                 continue
-            record.datafile = os.path.join(records, f"{record.id}.hdf5")
-            if os.path.exists(record.datafile):
+            if record.id in record_ids:
                 raise ValueError(
                     f"Duplicate record in flatfile: event_id={row['event_id']!r}, "
                     f"network_code={row['network_code']!r}, "
                     f"station_code={row['station_code']!r} "
                     f"(record.id={record.id!r})")
-            write_intensity_measures(record.datafile, scalars, spectra)
+            record_ids.add(record.id)
             self.database.records.append(record)
             if ((num_rows - 1) % 100) == 0:
                 print(f"Processed record {num_rows - 1} - {record.id}")
@@ -290,25 +255,26 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
                 raise ValueError(msg)
             warnings.warn(msg, stacklevel=2)
 
-    def _parse_record(self, metadata):
+    def _parse_record(self, row, im_columns):
         """
-        Parse a record.
+        Parse the metadata and the intensity measures of a record.
         """
-        # Waveform ID not provided in file so concatenate Event and Station ID
-        wfid = "_".join(metadata[column] for column in self.id_columns)
-        wfid = wfid.replace("-", "_").replace("__", "_").strip()
+        # Record ID not provided in file so concatenate Event and Station ID
+        record_id = "_".join(row[column] for column in self.id_columns)
+        record_id = record_id.replace("-", "_").replace("__", "_").strip()
 
-        event = self._parse_event_data(metadata)
-        distances = self._parse_distances(metadata, event.depth)
-        site = self._parse_site_data(metadata)
+        event = self._parse_event_data(row)
+        distances = self._parse_distances(row, event.depth)
+        site = self._parse_site_data(row)
         xcomp, ycomp, vertical = [
-            self._parse_component(metadata, wfid, comp) for comp in COMPONENTS]
-        shortest, longest = self._get_usable_periods(metadata, xcomp, ycomp)
+            self._parse_component(row, comp) for comp in COMPONENTS]
+        shortest, longest = self._get_usable_periods(row, xcomp, ycomp)
+        scalars, spectra = get_intensity_measures(row, im_columns, self.ia_factor)
 
-        return GroundMotionRecord(wfid,
+        return GroundMotionRecord(record_id,
                                   event, distances, site,
-                                  xcomp, ycomp,
-                                  vertical=vertical,
+                                  xcomp, ycomp, vertical,
+                                  scalars, spectra,
                                   longest_period=longest,
                                   shortest_period=shortest)
 
@@ -331,7 +297,7 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
 
         eqk = Earthquake(eq_id,
                          eq_id,
-                         pd.to_datetime(metadata["event_time"]),
+                         get_event_time(metadata["event_time"]),
                          utils.longitude(metadata["ev_longitude"]),
                          utils.latitude(metadata["ev_latitude"]),
                          eq_depth,
@@ -371,9 +337,9 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         sof = metadata["fm_type_code"].strip() or "U"
 
         # Rupture geometry (each None if not provided)
-        length = utils.positive_float(metadata["es_length"], "es_length")
-        width = utils.positive_float(metadata["es_width"], "es_width")
-        ztor = utils.positive_float(metadata["es_z_top"], "es_z_top")
+        length = utils.positive_float(metadata["es_length"])
+        width = utils.positive_float(metadata["es_width"])
+        ztor = utils.positive_float(metadata["es_z_top"])
         rupture = Rupture(eq_id, eq_id, mag, length, width, ztor)
 
         # Mechanism
@@ -391,15 +357,15 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         then we can calculate by constructing a finite rupture within
         the OpenQuake Engine.
         """
-        repi = utils.positive_float(metadata["epi_dist"], "epi_dist")
+        repi = utils.positive_float(metadata["epi_dist"])
         rhypo = sqrt(repi ** 2. + hypo_depth ** 2.) if repi is not None else None
-        rjb = utils.positive_float(metadata["JB_dist"], "JB_dist")
-        rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
+        rjb = utils.positive_float(metadata["JB_dist"])
+        rrup = utils.positive_float(metadata["rup_dist"])
         r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
         ry0 = utils.vfloat(metadata["Ry0_dist"], "Ry0_dist")
         if ry0 is not None:
             ry0 = abs(ry0)  # Negative at one end of the rupture in NGA-Sub
-        azimuth = utils.positive_float(metadata.get("epi_az", ""), "epi_az")
+        azimuth = utils.positive_float(metadata.get("epi_az", ""))
 
         return RecordDistance(repi, rhypo, rjb, rrup, r_x, ry0, azimuth=azimuth)
 
@@ -430,22 +396,19 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
                           vs30_measured,
                           network_code=network_code)
 
-    def _parse_component(self, metadata, wfid, comp):
+    def _parse_component(self, metadata, comp):
         """
-        Parse the waveform metadata of the given component.
+        Parse the metadata of the given as-recorded component.
         """
         def get_value(key):
             return utils.vfloat(metadata.get(key, ""), key)
 
-        component = Component(wfid,
-                              get_value(f"{comp}_azimuth_deg"),
-                              waveform_filter={"Low-Cut": get_value(f"{comp}_hp"),
-                                               "High-Cut": get_value(f"{comp}_lp")},
-                              units="cm/s/s")
-        component.late_trigger = utils.vint(
-            metadata.get("late_triggered_flag_01", ""), "late_triggered_flag_01")
-
-        return component
+        return Component(get_value(f"{comp}_azimuth_deg"),
+                         {"Low-Cut": get_value(f"{comp}_hp"),
+                          "High-Cut": get_value(f"{comp}_lp")},
+                         late_trigger=utils.vint(
+                             metadata.get("late_triggered_flag_01", ""),
+                             "late_triggered_flag_01"))
 
     @abc.abstractmethod
     def _get_nodal_planes(self, metadata, sof):

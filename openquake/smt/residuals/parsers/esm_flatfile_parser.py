@@ -17,7 +17,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 """
-Parse the ESM18 flatfile into SMT metadata.
+Parse the ESM18 flatfile into an SMT database.
 """
 from openquake.smt.residuals.parsers.base_database_parser import (
     SMDatabaseReader, get_longest_usable_period, get_nodal_plane)
@@ -99,7 +99,7 @@ HOUSING = {
 
 class ESMFlatfileParser(SMDatabaseReader):
     """
-    Parses the data from the flatfile to a set of metadata objects
+    Parses the records of the ESM18 flatfile into a database.
     """
     headers = HEADERS
     id_columns = ["event_id", "network_code", "station_code", "location_code"]
@@ -132,11 +132,11 @@ class ESMFlatfileParser(SMDatabaseReader):
         Returns the measured vs30, or the one from the topographic slope if
         there is no measured value.
         """
-        vs30 = utils.positive_float(metadata["vs30_m_sec"], "vs30_m_sec")
+        vs30 = utils.positive_float(metadata["vs30_m_sec"])
         if vs30 is not None:
             return vs30, True
 
-        return utils.positive_float(metadata["vs30_m_sec_WA"], "vs30_m_sec_WA"), False
+        return utils.positive_float(metadata["vs30_m_sec_WA"]), False
 
     def _get_usable_periods(self, metadata, xcomp, ycomp):
         """

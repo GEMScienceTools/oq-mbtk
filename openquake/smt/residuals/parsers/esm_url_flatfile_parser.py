@@ -86,9 +86,9 @@ METADATA_COLUMNS = {
 }
 
 # Intensity measures e.g. "rotd50_t0_010" (the Arias intensity is "ai" in some
-# of the older versions, and "rot_d00_t90" is a typo in the current version)
+# of the older versions)
 IM_COLUMN = re.compile(
-    r"(u|v|w|rot_?d00|rotd50|rotd100)_(pga|pgv|pgd|t90|housner|cav|ia|ai|t\d+_\d+)")
+    r"(u|v|w|rotd00|rotd50|rotd100)_(pga|pgv|pgd|cav|ia|ai|t\d+_\d+)")
 
 ESM18_IMTS = {"cav": "CAV", "ai": "ia"}
 
@@ -135,8 +135,8 @@ def parse_esm_url(esm):
         match = IM_COLUMN.fullmatch(col)
         if match:
             comp, imt = match.groups()
-            comp = comp.replace("_", "").replace("rotd", "rotD")
-            comp = comp if comp.startswith("rot") else comp.upper()
+            comp = (comp.replace("rotd", "rotD") if comp.startswith("rot")
+                    else comp.upper())
             if imt.startswith("t"):
                 imt = imt.upper()
             data[f"{comp}_{ESM18_IMTS.get(imt, imt)}"] = esm[col]
@@ -146,7 +146,7 @@ def parse_esm_url(esm):
 
 class ESMFlatfileParserURL(ESMFlatfileParser):
     """
-    Parses the data from the flatfile to a set of metadata objects.
+    Parses the records of a flatfile in the esm URL format into a database.
     """
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, flatfile_location):

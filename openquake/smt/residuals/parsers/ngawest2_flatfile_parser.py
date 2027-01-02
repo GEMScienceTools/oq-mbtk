@@ -110,7 +110,7 @@ def _get_intensity_measures(ngawest2, comp):
 def _parse_ngawest2(ngawest2, ngawest2_vert):
     """
     Convert NGAWest2 flatfiles (RotD50 and vertical) into a GEM format flatfile
-    which can be readily parsed into SMT metadata.
+    which can be readily parsed into an SMT database.
     """
     # Drop records with missing metadata or a non-valid rake (some of the valid
     # ones are in the range of 180 to 360 degrees)
@@ -172,7 +172,7 @@ def _parse_ngawest2(ngawest2, ngawest2_vert):
 
 class NGAWest2FlatfileParser(GEMFlatfileParser):
     """
-    Parses the data from flatfile to a set of metadata objects.
+    Parses the records of the NGAWest2 flatfiles into a database.
     """
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, ngaw2_horz, ngaw2_vert):

@@ -196,15 +196,17 @@ def get_res_df(residuals, gmpe, imt, param):
     one row per record, but the inter-event residual of each event is
     only given once (NaN for the other records of the event).
     """
-    store = []
-    for ctx in residuals.contexts:
-        eq = {"vals": _get_ctx_vals(ctx, imt, param), **ctx["Residual"][gmpe][imt]}
-        if "Inter event" in eq:
-            eq["Inter event"] = np.where(
-                np.arange(len(eq["vals"])) == 0, eq["Inter event"], np.nan)
-        store.append(pd.DataFrame(eq))
+    df = pd.DataFrame({
+        "vals": _get_scatter_vals(residuals, imt, "Total", param),
+        **{res_type: np.concatenate([ctx["Residual"][gmpe][imt][res_type]
+                                     for ctx in residuals.contexts])
+           for res_type in residuals.types[gmpe][imt]}})
+    if "Inter event" in df:
+        is_first = np.concatenate([np.arange(len(ctx["Retained"][imt])) == 0
+                                   for ctx in residuals.contexts])
+        df.loc[~is_first, "Inter event"] = np.nan
 
-    return pd.concat(store)
+    return df
 
 
 def bin_res_wrt_var(residuals, gmpe, imt, param, bin_width):

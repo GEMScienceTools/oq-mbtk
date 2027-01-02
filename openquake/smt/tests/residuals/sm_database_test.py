@@ -174,6 +174,23 @@ class DatabaseTestCase(unittest.TestCase):
             np.testing.assert_allclose(
                 np.degrees(np.arctan(ctx["Ctx"].slope)), [rec.site.slope for rec in recs])
 
+    def test_observations(self):
+        """
+        Check the observed values of records with different periods, and that an
+        error is raised if the intensity measure is missing for a record.
+        """
+        records = self.database.records
+        periods = [np.array([0.1, 1.0, 3.0]), np.array([0.2, 0.8, 2.0])]
+        for idx, rec in enumerate(records):
+            rec.spectra["Geometric"] = periods[idx % 2], periods[idx % 2] * (idx + 1)
+        values = self.database.get_observations(["SA(0.5)", "SA(1.0)"], records)
+        for imt, period in [("SA(0.5)", 0.5), ("SA(1.0)", 1.0)]:
+            np.testing.assert_allclose(
+                values[imt], period * np.arange(1, len(records) + 1))
+        del records[-1].scalars["Geometric"]["PGV"]
+        with self.assertRaisesRegex(ValueError, "PGV is not available"):
+            self.database.get_observations(["PGV"], records)
+
     def test_missing_parameters(self):
         """
         Check an error is raised if a missing parameter gives nans, and that a

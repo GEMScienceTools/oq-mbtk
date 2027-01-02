@@ -84,7 +84,6 @@ class SMRecordSelector(object):
             else:
                 return GroundMotionDatabase(self.database.id,
                                             self.database.name,
-                                            self.database.directory,
                                             selected_records)
         else:
             return selected_records 

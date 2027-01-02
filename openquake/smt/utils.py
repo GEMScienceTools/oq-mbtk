@@ -22,7 +22,7 @@ import os
 import re
 import numpy as np
 from scipy.constants import g
-from shapely.geometry import MultiPolygon
+from shapely.geometry import box
 
 from openquake.hazardlib.geo import PlanarSurface, Point
 from openquake.hazardlib.source.rupture import BaseRupture
@@ -138,15 +138,12 @@ MARKERS = [
 ### Plotting utils
 def add_borders(ax):
     """
-    Plot the borders of the countries.
+    Plot the borders of the countries within the limits of the axes.
     """
-    polys = read_geometries(GEOPACKAGE, 'shapeGroup')['geom']
-    for poly in polys:
-        if isinstance(poly, MultiPolygon):
-            for onepoly in poly.geoms:
-                ax.add_patch(PolygonPatch(onepoly, fc="tab:grey", alpha=0.2))
-        else:
-            ax.add_patch(PolygonPatch(poly, fc="tab:grey", alpha=0.2))
+    (xmin, xmax), (ymin, ymax) = ax.get_xlim(), ax.get_ylim()
+    polys = read_geometries(GEOPACKAGE, 'shapeGroup')['geom'].explode()
+    for poly in polys[polys.intersects(box(xmin, ymin, xmax, ymax))]:
+        ax.add_patch(PolygonPatch(poly, fc="tab:grey", alpha=0.2))
 
 
 ### Utils for value validation ###
@@ -158,16 +155,13 @@ def remove_note(value):
     return value.split("(")[0].strip()
 
 
-def positive_float(value, key, verbose=False):
+def positive_float(value):
     """
     Returns the float value if it is positive or zero, None otherwise.
     """
     value = remove_note(value)
     if value and float(value) >= 0.0:
         return float(value)
-    if verbose:
-        print("Positive float value (or 0.0) is needed for %s - %s is given"
-              % (key, str(value)))
     return None
 
 
@@ -367,7 +361,8 @@ def get_interpolated_period(target_period, periods, values):
 
     :param float target_period: Period required for interpolation
     :param np.ndarray periods: Spectral Periods
-    :param np.ndarray values: Ground motion values
+    :param np.ndarray values: Ground motion values (with a column per record if
+        there are several)
     """
     if (target_period < np.min(periods)) or (target_period > np.max(periods)):
         raise ValueError("Period not within calculated range: %s" %

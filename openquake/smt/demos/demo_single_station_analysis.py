@@ -34,17 +34,17 @@ THRESHOLD = 20
 
 def make_database(flatfile, out_dir):
     """
-    Compute the residuals from the example flatfile, GMMs and imts.
+    Parse the flatfile into an SMT ground-motion database.
     """
-    # Create metadata directory
-    metadata_dir = os.path.join(out_dir, 'metadata')
+    # Specify new directory for the database
+    database_dir = os.path.join(out_dir, 'database')
             
-    # Parse the metadata
-    ESMFlatfileParserURL.autobuild("000", 'db', metadata_dir, flatfile)
+    # Parse the flatfile
+    ESMFlatfileParserURL.autobuild("000", 'db', database_dir, flatfile)
     
-    # Get inputs
-    metadata = os.path.join(metadata_dir, 'metadatafile.pkl')
-    sm_database = pickle.load(open(metadata,"rb")) 
+    # Load the database
+    database_file = os.path.join(database_dir, 'metadatafile.pkl')
+    sm_database = pickle.load(open(database_file,"rb")) 
 
     return sm_database
 
@@ -121,7 +121,7 @@ def main(flatfile=FLATFILE,
         shutil.rmtree(out_dir)
     os.makedirs(out_dir)
 
-    # Get residuals
+    # Parse flatfile into a database
     sm_database = make_database(flatfile, out_dir)
     
     # Run the single station analysis

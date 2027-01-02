@@ -16,11 +16,10 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 """
-Basic Pseudo-database built on top of hdf5 files for a set of processed
-ground-motion records.
+Classes for a database of processed ground-motion records, which holds the
+metadata and the intensity measures of each record.
 """
 import numpy as np
-import h5py
 from datetime import datetime
 
 from openquake.hazardlib import imt
@@ -77,23 +76,13 @@ class Magnitude(object):
         The magnitude value
     :param str mtype:
         Magnitude Type
-    :param float sigma:
-        The magnitude uncertainty (standard deviation)
+    :param str source:
+        Source of the magnitude
     """
-    def __init__(self, value, mtype, sigma=None, source=""):
+    def __init__(self, value, mtype, source=""):
         self.value = value
         self.mtype = mtype
-        self.sigma = sigma
         self.source = source
-
-    def __eq__(self, m):
-        same_value = np.fabs(self.value - m.value) < 1.0E-3
-        if self.sigma and m.sigma:
-            same_sigma = np.fabs(self.sigma - m.sigma) < 1.0E-7
-        else:
-            same_sigma = self.sigma == m.sigma
-        return same_value and same_sigma and (self.mtype == m.mtype) and\
-            (self.source == m.source)
 
 
 class Rupture(object):
@@ -111,10 +100,6 @@ class Rupture(object):
         Total rupture width (km)
     :param float ztor:
         Depth to the top of rupture (km)
-    :param float area:
-        Rupture area in km^2
-    :param float aspect:
-        Rupture aspect ratio
     """
     def __init__(self,
                  eq_id,
@@ -122,51 +107,13 @@ class Rupture(object):
                  magnitude,
                  length,
                  width,
-                 ztor,
-                 area=None,
-                 aspect=None):
+                 ztor):
         self.id = eq_id
         self.name = eq_name
         self.magnitude = magnitude
         self.length = length
         self.width = width
         self.ztor = ztor
-        self.area = area
-        self.area = self.get_area()
-        self.aspect = aspect
-        self.aspect = self.get_aspect()
-
-    def get_area(self):
-        """
-        Returns the area of the rupture
-        """
-        if self.area:
-            return self.area
-        if self.length and self.width:
-            return self.length * self.width
-        else:
-            return None
-
-    def get_aspect(self):
-        """
-        Returns the aspect ratio
-        """
-        if self.aspect:
-            # Trivial case
-            return self.aspect
-        if self.length and self.width:
-            # If length and width both specified
-            return self.length / self.width
-        if self.length and self.area:
-            # If length and area specified
-            self.width = self.area / self.length
-            return self.length / self.width
-        if self.width and self.area:
-            # If width and area specified
-            self.length = self.area / self.width
-            return self.length / self.width
-        # out of options - returning None
-        return None
 
 
 class GCMTNodalPlanes(object):
@@ -362,20 +309,18 @@ class RecordSite(object):
         30-m average shear wave velocity (m/s)
     :param bool vs30_measured:
         True if Vs30 is measured, False if it is inferred
-    :param str building_structure:
-        Description of structure hosting the instrument
-    :param str instrument_type:
-        Description of instrument type
     :param str network_code:
         Code of strong motion recording network
-    :param float z1pt0:
-        Depth (m) to 1.0 km/s shear-wave velocity interface
-    :param float z2pt5:
-        Depth (km) to 2.5 km/s shear-wave velocity interface
     :param bool backarc:
         True if site is in subduction backarc, False otherwise
 
-    The topographic slope (degrees) is stored in the slope attribute.
+    The following attributes are None unless they are set by the parser:
+     - building_structure: description of structure hosting the instrument
+     - instrument_type: description of instrument type
+     - sensor_depth: depth of the sensor (m)
+     - z1pt0: depth (m) to 1.0 km/s shear-wave velocity interface
+     - z2pt5: depth (km) to 2.5 km/s shear-wave velocity interface
+     - slope: topographic slope (degrees)
     """
     def __init__(self,
                  site_id,
@@ -408,51 +353,47 @@ class RecordSite(object):
 
 class Component(object):
     """
-    Contains the metadata relating to waveform of the record
-    :param str waveform_id:
-        Waveform unique identifier
-    :param orientation:
-        Orientation of record as either azimuth (degrees, float) or string
+    Contains the metadata relating to an as-recorded component of the record
+    :param float orientation:
+        Azimuth of the component (degrees)
     :param dict waveform_filter:
         Waveform filter properties as dictionary
-    :param str units:
-        Units of record
+    :param int late_trigger:
+        Flag of the flatfile for a late triggered record
     """
-    def __init__(self,
-                 waveform_id,
-                 orientation,
-                 waveform_filter=None,
-                 units=None):
-        self.id = waveform_id
+    def __init__(self, orientation, waveform_filter, late_trigger=None):
         self.orientation = orientation
         self.filter = waveform_filter
-        self.units = units  # Equivalent to gain unit
-        self.late_trigger = None
+        self.late_trigger = late_trigger
 
 
 class GroundMotionRecord(object):
     """
-    Class containing the full representation of the strong motion record
-    :param str id:
+    Class containing the metadata and the intensity measures of a record
+    :param str gm_id:
         Ground motion record unique identifier
     :param event:
         Earthquake event representation as :class: Earthquake
     :param distance:
         Distances representation as :class: RecordDistance
-    :param site:
+    :param record_site:
         Site representation as :class: RecordSite
-    :param xrecord:
-        x-component of record as instance of :class: Component
-    :param yrecord:
-        y-component of record as instance of :class: Component
+    :param x_comp:
+        Metadata of the x-component as instance of :class: Component
+    :param y_comp:
+        Metadata of the y-component as instance of :class: Component
     :param vertical:
-         vertical component of record as instance of :class: Component
+        Metadata of the vertical component as instance of :class: Component
+    :param dict scalars:
+        Scalar intensity measures per component e.g. {"rotD50": {"PGA": 9.81}}
+        (PGA in cm/s/s, PGV and CAV in cm/s, PGD in cm and IA in m/s)
+    :param dict spectra:
+        Periods (s) and spectral accelerations (cm/s/s) per component, each
+        as arrays e.g. {"rotD50": (periods, accelerations)}
     :param float longest_period:
         Longest usable period of record-pair
     :param float shortest_period:
         Shortest usable period of record-pair
-    :param str datafile:
-        Path to the hdf5 file of the intensity measures of the record
     """
     def __init__(self,
                  gm_id,
@@ -461,10 +402,11 @@ class GroundMotionRecord(object):
                  record_site,
                  x_comp,
                  y_comp,
-                 vertical=None,
+                 vertical,
+                 scalars,
+                 spectra,
                  longest_period=None,
-                 shortest_period=None,
-                 datafile=None):
+                 shortest_period=None):
         self.id = gm_id
         assert isinstance(event, Earthquake)
         self.event = event
@@ -472,15 +414,15 @@ class GroundMotionRecord(object):
         self.distance = distance
         assert isinstance(record_site, RecordSite)
         self.site = record_site
-        assert isinstance(x_comp, Component) and isinstance(y_comp, Component)
+        for comp in (x_comp, y_comp, vertical):
+            assert isinstance(comp, Component)
         self.xrecord = x_comp
         self.yrecord = y_comp
-        if vertical:
-            assert isinstance(vertical, Component)
         self.vertical = vertical
+        self.scalars = scalars
+        self.spectra = spectra
         self.average_lup = longest_period
         self.average_sup = shortest_period
-        self.datafile = datafile
 
 
 class _FixedArea:
@@ -499,22 +441,14 @@ class GroundMotionDatabase(ContextDB):
         Database identifier
     :param str db_name:
         Database name
-    :param str db_directory:
-        Path to database directory
     :param list records:
         Strong motion data as list of :class: GroundMotionRecord (defaults to
         None: empty list)
     """
-    def __init__(self,
-                 db_id,
-                 db_name,
-                 db_directory=None,
-                 records=None):
+    def __init__(self, db_id, db_name, records=None):
         self.id = db_id
         self.name = db_name
-        self.directory = db_directory
         self.records = list(records) if records is not None else []
-        self.scalar_imts = ["PGA", "PGV", "PGD", "IA", "CAV"]
 
     def __iter__(self):
         """
@@ -540,34 +474,41 @@ class GroundMotionDatabase(ContextDB):
 
     def get_observations(self, imts, records, component="Geometric"):
         """
-        Return a dict with the list of observed values for each of the given
-        imts. See superclass docstring for details
+        Return a dict with the array of observed values for each of the given
+        imts (in the units of the record)
         """
-        values = {imtx: [] for imtx in imts}
         for record in records:
-            with h5py.File(record.datafile, "r") as fle: # Only open each file once
-                for imtx in values:
-                    values[imtx].append(self._get_observation(fle, imtx, component))
+            if component not in record.spectra:
+                raise ValueError(
+                    f"The {component} component is not available in the database (the "
+                    f"components are {', '.join(record.spectra)})")
+
+        return {imtx: self._get_observed_values(imtx, records, component)
+                for imtx in imts}
+
+    def _get_observed_values(self, imtx, records, component):
+        """
+        Return the observed value of the given imt for each of the records.
+        """
+        if not imtx.startswith("SA("):
+            if any(imtx not in record.scalars[component] for record in records):
+                raise ValueError(f"{imtx} is not available in the database for the "
+                                 f"{component} component")
+            return np.array([record.scalars[component][imtx] for record in records])
+
+        # Interpolate once for the records with the same periods
+        groups = {}
+        for idx, record in enumerate(records):
+            groups.setdefault(id(record.spectra[component][0]), []).append(idx)
+        values = np.empty(len(records))
+        for idxs in groups.values():
+            spectra = [records[idx].spectra[component] for idx in idxs]
+            values[idxs] = utils.get_interpolated_period(
+                imt.from_string(imtx).period,
+                spectra[0][0],
+                np.array([accels for _, accels in spectra]).T)
 
         return values
-
-    def _get_observation(self, fle, imtx, component):
-        """
-        Return the observed value of the given imt from the file of a record.
-        """
-        if component not in fle["IMS/H/Scalar"]:
-            raise ValueError(
-                f"The {component} component is not available in the database (the "
-                f"components are {', '.join(fle['IMS/H/Scalar'])})")
-        if imtx in self.scalar_imts:
-            return self.get_scalar(fle, imtx, component)
-        if imtx.startswith("SA("):
-            response = fle["IMS/H/Spectra/Response"]
-            return utils.get_interpolated_period(
-                imt.from_string(imtx).period,
-                response["Periods"][:],
-                response[f"Acceleration/{component}/damping_05"][:])
-        raise ValueError("IMT %s is unsupported!" % imtx)
 
     @staticmethod
     def _msr_aratio_trt(trt_str):
@@ -802,22 +743,6 @@ class GroundMotionDatabase(ContextDB):
             dists = [getattr(rec.distance, attname) for rec in records]
             setattr(ctx, attname, np.array(
                 [0. if dist is None else dist for dist in dists], dtype=float))
-
-    def get_scalar(self, fle, i_m, component="Geometric"):
-        """
-        Retrieves the scalar IM from the database
-        :param fle:
-            Instance of :class: h5py.File
-        :param str i_m:
-            Intensity measure
-        :param str component:
-            Horizontal component of IM
-        """
-        scalars = fle[f"IMS/H/Scalar/{component}"]
-        if i_m not in scalars:
-            raise ValueError("Scalar IM %s not in record database" % i_m)
-
-        return scalars[i_m][0]
 
     def __len__(self):
         """
