@@ -226,10 +226,18 @@ class ResidualsTestCase(unittest.TestCase):
                     assert_allclose(residuals.residuals[key][imt]["Total"],
                                     expected.residuals[exp_key][imt]["Total"])
 
-        # Check an error is raised for a ModifiableGMPE (including if numbered)
-        for key in ("ModifiableGMPE", "1-ModifiableGMPE"):
+        # Check an error is raised for a ModifiableGMPE
+        mgmpe = "[ModifiableGMPE]\ngmpe.BooreEtAl2014.sigma_mu_epsilon = 0.5"
+        pth = os.path.join(self.out_location, "mgmpe.toml")
+        with open(pth, "w") as f:
+            f.write('[models.1-ModifiableGMPE]\ngmpe = "BooreEtAl2014"\n'
+                    '[imts]\nimt_list = ["PGA"]')
+        for func, args in [(res.Residuals.from_toml, [pth]),
+                           (res.Residuals, [[mgmpe], ["PGA"]]),
+                           (res.Residuals, [[valid.gsim(mgmpe)], ["PGA"]]),
+                           (res.SingleStationAnalysis, [["A"], [mgmpe], ["PGA"]])]:
             with self.assertRaisesRegex(ValueError, "ModifiableGMPE is not supported"):
-                res.get_gmm_from_toml(key, {"models": {key: {"gmpe": "BooreEtAl2014"}}})
+                func(*args)
 
     def test_llh_ln_units(self):
         """

@@ -25,6 +25,8 @@ import numpy as np
 from scipy.constants import g
 from shapely.geometry import box
 
+from openquake.hazardlib.calc.filters import MAXMAG, magdepdist
+from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.geo import PlanarSurface, Point
 from openquake.hazardlib.source.rupture import BaseRupture
 from openquake.hazardlib.gsim import get_available_gsims
@@ -295,9 +297,7 @@ def make_rup(lon,
                                         dip,
                                         rake,
                                         ztor)
-    rup = BaseRupture(mag, rake, trt, hypoc, srf)
-    rup.hypocenter.depth = dep
-    return rup
+    return BaseRupture(mag, rake, trt, hypoc, srf)
 
 
 def full_dtype_gmm():
@@ -310,6 +310,16 @@ def full_dtype_gmm():
     gmpe.REQUIRES_DISTANCES = frozenset(
         ['repi', 'rrup', 'rjb', 'rhypo', 'rx', 'ry0', 'rvolc', 'azimuth'])
     return gmpe
+
+
+def make_cmaker(gmpe, imts, mag, trt):
+    """
+    Make the ContextMaker of a GMM for the given IMTs, magnitude and TRT. None
+    of the sites are dropped because of their distance from the rupture.
+    """
+    oqp = {'imtls': {str(imt): [] for imt in imts}, 'mags': [f'{mag:.2f}'],
+           'maximum_distance': magdepdist([(0., 20000.), (MAXMAG, 20000.)])}
+    return ContextMaker(trt, [gmpe], oqp)
 
 
 ### Utils for the observed ground motions ###
@@ -400,7 +410,8 @@ def check_gsim_list(gsim_list):
     """
     Check the GSIM models or strings in `gsim_list`, and return a dict of
     gsim names (str) mapped to their :class:`openquake.hazardlib.Gsim`.
-    Raises error if any Gsim in the list is not supported in OpenQuake.
+    Raises error if any Gsim in the list is not supported in OpenQuake, or is
+    a ModifiableGMPE (not supported within the residuals module).
 
     If a Gsim is passed as instance, its string representation is inferred
     from the class name and optional arguments. If a Gsim is passed as string,
@@ -412,6 +423,9 @@ def check_gsim_list(gsim_list):
     """
     output_gsims = {}
     for gs in gsim_list:
+        if str(gs).strip().startswith("[ModifiableGMPE"):
+            raise ValueError("The use of ModifiableGMPE is not "
+                             "supported within the residuals module.")
         if isinstance(gs, GMPE):
             # str(gs) is the toml block '[Name]\nkw = \"v\"' which already
             # carries the kwargs that distinguish GSIMs sharing a base class

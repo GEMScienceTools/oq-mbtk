@@ -23,11 +23,9 @@ import numpy as np
 from datetime import datetime
 
 from openquake.hazardlib import imt
-from openquake.hazardlib import scalerel 
+from openquake.hazardlib import scalerel
 from openquake.hazardlib.site import Site, SiteCollection
 from openquake.hazardlib.geo.point import Point
-from openquake.hazardlib.contexts import ContextMaker
-from openquake.hazardlib.calc.filters import magdepdist
 from openquake.hazardlib.const import TRT
 
 from openquake.smt import utils
@@ -578,14 +576,8 @@ class GroundMotionDatabase(ContextDB):
             Site(Point(*loc)) for loc in zip(ctx.lons, ctx.lats, ctx.depths)])
 
         # Make the ctx which contains all distances
-        mag_str = [f'{rup.mag:.2f}']
-        oqp = {'imtls': {"PGA": []}, 'mags': mag_str,
-               # Use large max dist to avoid filtering out very
-               # far away sites within genctx (in the ctx maker)
-               'maximum_distance': magdepdist(
-                   [(0.0, 20000.), (10.2, 20000.)])}
-        ctxm = ContextMaker(
-            rup.tectonic_region_type, [utils.full_dtype_gmm()], oqp)
+        ctxm = utils.make_cmaker(
+            utils.full_dtype_gmm(), ["PGA"], rup.mag, rup.tectonic_region_type)
         oq_ctx, = ctxm.get_ctxs([rup], sites)
         assert len(oq_ctx) == len(ctx.lons) # One value per record
 

@@ -27,7 +27,7 @@ import pandas as pd
 from scipy.special import ndtr
 from scipy.stats import norm
 
-from openquake.hazardlib import imt, valid, nrml
+from openquake.hazardlib import imt, nrml
 from openquake.hazardlib.contexts import simple_cmaker
 from openquake.baselib.node import Node as N
 from openquake.hazardlib.gsim_lt import GsimLogicTree
@@ -83,27 +83,14 @@ EXPORT_NAMES = {"custom_site_id": "st_code",
 
 
 ### Util functions
-def get_gmm_from_toml(key, config):
-    """
-    Get a GMM from the configuration loaded from a TOML file.
-    """
-    gmm_string = get_gmm_string(key, config['models'])
-
-    # ModifiableGMPE is not implemented for use in res module
-    if gmm_string.startswith("[ModifiableGMPE]"):
-        raise ValueError("The use of ModifiableGMPE is not "
-                         "supported within the residuals module.")
-
-    return valid.gsim(gmm_string)
-
-
 def get_gmms_and_imts_from_toml(filename):
     """
-    Get the list of GMMs and the list of IMTs from a TOML file.
+    Get the list of GMMs (as strings which include the arguments of each one)
+    and the list of IMTs from a TOML file.
     """
     # Read in toml file with dict of gmpes and subdict of imts
     config = toml.load(filename)
-    gmpe_list = [get_gmm_from_toml(key, config) for key in config['models']]
+    gmpe_list = [get_gmm_string(key, config['models']) for key in config['models']]
 
     return gmpe_list, config['imts']['imt_list']
 
@@ -242,7 +229,6 @@ class Residuals(object):
         :param  imts:
             A list e.g. ['PGA', 'SA(0.1)', 'SA(1.0)']
         """
-        # Residuals object
         gmpe_list = copy.deepcopy(gmpe_list)
         self.gmpe_list = check_gsim_list(gmpe_list)
         self.types = {gmpe: {} for gmpe in self.gmpe_list}
@@ -252,7 +238,7 @@ class Residuals(object):
         sa = any("SA(" in imtx for imtx in self.imts)
         for gmpe in self.gmpe_list:
 
-            # If evaluting GMMs for SA then get the min/max periods
+            # If evaluating GMMs for SA then get the min/max periods
             gmpe_i = self.gmpe_list[gmpe]
             table = get_coeffs_table(gmpe_i)
             if table is not None:
@@ -548,10 +534,10 @@ class Residuals(object):
                     (i.e. event) for a given imt, in natural log
         :param mean: array of ground-shaking values for the same ctx 
                      predicted by the given GMPE and imt, in natural log
-        :param inter: float representing the inter-event component of GMPE
-                      sigma for a given imt
-        :param intra: float representing the intra-event component of GMPE
-                      sigma for a given imt
+        :param inter: array of the inter-event component of GMPE sigma for the
+                      same ctx and imt
+        :param intra: array of the intra-event component of GMPE sigma for the
+                      same ctx and imt
         :param normalise: bool which if True normalises the residuals using
                           the corresponding GMPE sigma components
         :param event_term: float representing the inter-event residual of the

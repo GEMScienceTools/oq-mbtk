@@ -632,7 +632,7 @@ def _set_residuals_means_and_stds_plots(
     y-axis limits.
     """
     # Create figure
-    fig, ax = plt.subplots(nrows=3, ncols=2, figsize=(14, 14))
+    _, ax = plt.subplots(nrows=3, ncols=2, figsize=(14, 14))
 
     # Plot mean of zero and (if normalised residuals) total sigma of 1
     for ax_idx in range(0, 3):
@@ -665,7 +665,7 @@ def _set_residuals_means_and_stds_plots(
     ax[0, 0].set_title(f'Mean of GMPE Residuals ({units})', fontsize=12)
     ax[0, 1].set_title(f'Std Dev of GMPE Residuals ({units})', fontsize=12)
 
-    return fig, ax
+    return ax
 
 
 def plot_residual_means_and_stds(
@@ -721,7 +721,7 @@ def plot_residual_means_and_stds_with_period(residuals, filename):
                     for gmpe in residuals.gmpe_list}
 
     # Set plots
-    fig, ax = _set_residuals_means_and_stds_plots(
+    ax = _set_residuals_means_and_stds_plots(
         residuals, res_dists, exp_stds, imts_to_plot)
 
     # Plot data

@@ -35,11 +35,9 @@ from openquake.hazardlib.geo.surface import MultiSurface
 from openquake.hazardlib.site import SiteCollection
 from openquake.hazardlib.const import TRT
 from openquake.hazardlib.imt import from_string
-from openquake.hazardlib.contexts import ContextMaker
-from openquake.hazardlib.calc.filters import magdepdist, MINMAG, MAXMAG
 from openquake.hazardlib.gsim.mgmpe.modifiable_gmpe import ModifiableGMPE
 
-from openquake.smt.utils import make_rup, clean_gmm_label
+from openquake.smt.utils import make_cmaker, make_rup, clean_gmm_label
 
 
 # Distance types the attenuation curves can be computed for
@@ -135,31 +133,37 @@ def _get_first_point(sfc, from_point):
     elif from_point == 'BR': # Get bottom right
         idx = 3
     else:
-        raise ValueError('Unsupported option from first point')
+        raise ValueError('Unsupported option for from_point')
 
     return Point(
         sfc.corner_lons[idx], sfc.corner_lats[idx], sfc.corner_depths[idx])
 
 
 def get_sites_from_rupture(rup,
+                           site_props,
                            from_point='TC',
                            toward_azimuth=90,
                            direction='positive',
                            hdist=100,
-                           step=5.,
-                           site_props=None):
+                           step=5.):
     """
     Get the sites from the rupture to create the context with.
     :param rup:
         Rupture object
+    :param site_props:
+        A dictionary of the OQ site parameters, which are the same for each site
     :param from_point:
         A string. Options: 'EP', 'MP', 'TC', 'BC', 'TL', 'TR', 'BR', 'BL'
         ('EP' is the epicentre and the others are points of the surface)
+    :param toward_azimuth:
+        Azimuth of the line of sites relative to the strike of the rupture (degrees)
     :param direction:
         A string. Options: 'positive' (sites toward the azimuth) or 'negative'
         (sites in the opposite direction, ordered from the furthest one)
-    :param site_props:
-        A dictionary of the OQ site parameters, which are the same for each site
+    :param hdist:
+        Length of the line of sites (km)
+    :param step:
+        Spacing of the sites (km)
     :return:
         A :class:`openquake.hazardlib.site.SiteCollection` instance
     """
@@ -215,13 +219,10 @@ def get_rup(mag, lon, lat, depth, ztor, aratio, strike, dip, rake, trt):
 
 def get_cmaker(gmpe, imts, mag, trt):
     """
-    Get the ContextMaker of a GMM for the given IMTs.
+    Get the ContextMaker of a GMM for the given IMTs, which also provides each
+    of the DIST_TYPES.
     """
-    oqp = {'imtls': {str(imt): [] for imt in imts}, 'mags': [f'{mag:.2f}'],
-           # Use large max dist so no sites are dropped (e.g. rrup can
-           # be far larger than maxR for deep ruptures)
-           'maximum_distance': magdepdist([(MINMAG, 20000.), (MAXMAG, 20000.)])}
-    ctxm = ContextMaker(trt, [gmpe], oqp)
+    ctxm = make_cmaker(gmpe, imts, mag, trt)
 
     # Add main R types so can plot against repi, rrup, rjb and rhypo
     # NOTE: They are not added to the GMM because some GMMs select what
@@ -383,12 +384,12 @@ def att_curves(gmpe,
     else:
         from_pnt = 'TC' # Sites from center of top edge
     sites = get_sites_from_rupture(rup,
+                                   props,
                                    from_point=from_pnt,
                                    toward_azimuth=90,
                                    direction=direction,
                                    hdist=maxR,
-                                   step=step,
-                                   site_props=props)
+                                   step=step)
 
     # Create context
     trt_rup = rup.tectonic_region_type

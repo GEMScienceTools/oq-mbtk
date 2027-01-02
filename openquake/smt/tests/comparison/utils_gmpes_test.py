@@ -173,13 +173,13 @@ class AttenuationCurvesTestCase(unittest.TestCase):
             for par, val in [('vs30', 800), ('z2pt5', 0.57), ('region', 3), ('backarc', 1)]:
                 self.assertTrue(np.all(sites.array[par] == val))
 
-    def test_deep_ruptures(self):
+    def test_deep_and_small_ruptures(self):
         """
-        Check there is a value for each site if the rupture is deep.
+        Check there is a value for each site if the rupture is deep or small.
         """
-        for depth in [20, 180, 220]:
+        for mag, depth in [(6.5, 20), (6.5, 180), (6.5, 220), (2.0, 20)]:
             mean, _, r_vals = get_curves(
-                valid.gsim('AbrahamsonGulerce2020SSlab'), depth=depth, trt='slab')
+                valid.gsim('AbrahamsonGulerce2020SSlab'), mag=mag, depth=depth, trt='slab')
             self.assertEqual(len(r_vals), 100)
             self.assertTrue(np.all(np.isfinite(mean)))
 

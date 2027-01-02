@@ -17,7 +17,7 @@ Within a residual analysis, the information provided in each ground-motion recor
 
 When computing the expected ground-motions by each GMPE, the SMT leverages the OpenQuake Engine's capabilities to construct a finite rupture for each event from the available information for each earthquake, from which the distance types required for each GMPE (e.g. rjb, rrup) can be computed relative to each site (i.e. station) in the flatfile if missing for the given record. NOTE: The distance metrics in the flatfile will inherently be the result of a different finite rupture from that modelled within OpenQuake Engine for distance metric computation - if the user requires complete consistency between the considered distance metrics, the user can just remove all distance metrics provided within the inputted flatfile to ensure all of the metrics are computed using OpenQuake Engine instead.
 
-Parsers are provided in the smt for the flatfiles of the ESM web service (``ESMFlatfileParserURL``), the ESM 2018 flatfile (``ESMFlatfileParser``), the NGA-West2 flatfiles (``NGAWest2FlatfileParser``) and the GEM flatfile (``GEMFlatfileParser``). The parsers can be found in ``oq-mbtk\openquake\smt\residuals\parsers``. The smt does not process time histories, and therefore the flatfile must contain the intensity measure values.
+Parsers are provided in the smt for the flatfiles of the ESM web service (``ESMFlatfileParserURL``), the ESM 2018 flatfile (``ESMFlatfileParser``), the NGA-West2 flatfiles (``NGAWest2FlatfileParser``, which requires both the RotD50 and the vertical flatfile) and the GEM flatfile (``GEMFlatfileParser``). The parsers can be found in ``oq-mbtk\openquake\smt\residuals\parsers``. The smt does not process time histories, and therefore the flatfile must contain the intensity measure values.
 
 The rows of a flatfile with missing or invalid metadata (e.g. no magnitude or Vs30) are skipped by the parsers. This only raises a warning, which provides the number of skipped rows and the reasons for the first five of them. The NGA-West2 parser also prints the number of records it removes beforehand because of missing values. An error is raised if all of the rows are invalid.
 
@@ -91,7 +91,7 @@ We can specify the inputs to perform a residual analysis as follows:
         
 2. We can also specify the GMPEs and intensity measures within a ``.toml`` file. The ``.toml`` file method permits easier specification of additional parameters accepted by some GMMs compared to when specifying them in lists of strings as demonstrated above.
 
-   The additional input parameters which are specifiable for certain GMPEs are available within their corresponding GMPE modules (the ``.py`` GMM files found in ``oq-engine\openquake\hazardlib\gsim``). Note that ModifiableGMPE cannot be specified within the ``.toml`` file of a residual analysis (an error is raised), but it can be specified within that of the Comparison module.
+   The additional input parameters which are specifiable for certain GMPEs are available within their corresponding GMPE modules (the ``.py`` GMM files found in ``oq-engine\openquake\hazardlib\gsim``). Note that ModifiableGMPE cannot be used within a residual analysis (an error is raised), but it can be used within the Comparison module.
    
    The ``.toml`` file for specifying GMPEs and intensity measures to consider within a residual analysis should be specified as follows:
    
@@ -187,7 +187,7 @@ Plotting of Residuals
 
 1. Now we have computed the residuals, we can generate various basic plots describing the residual distribution.
 
-   We can generate plots of the probability density function plots for total, inter-event and intra-event residuals to compare the residual distributions to those expected for a GMPE which exactly represents the observations. The residuals are labelled as ``Z`` if they are normalised by each GMPE's sigma, and as ``Residual`` in ln units if they are not (the expected distribution is only plotted for normalised residuals).
+   We can generate probability density function plots of the total, inter-event and intra-event residuals to compare the residual distributions to those expected for a GMPE which exactly represents the observations. The residuals are labelled as ``Z`` if they are normalised by each GMPE's sigma, and as ``Residual`` in ln units if they are not (the expected distribution is only plotted for normalised residuals).
 
    The expected distribution has a mean of zero. Its standard deviation is 1 for the total residuals (i.e. the standard normal distribution), but is below 1 for the inter-event and intra-event residuals if events have few records. This is because the method of Abrahamson and Youngs (1992) pulls the inter-event residual of an event towards zero if it has few records. The expected standard deviations are computed from the number of records per event and the inter-event and intra-event sigma of the GMPE, and are given in the legend of each plot.
 
@@ -415,7 +415,7 @@ Comparing GMPEs
         max_period = 2 # Max period for response spectra (a GMPE is only plotted up to its own max period)
         minR = 0 # Min dist. (of dist_type) used in trellis, ratio, Sammon's, clusters and matrix plots
         maxR = 300 # Max dist. of the sites from the rupture, and max dist. of the trellis and ratio plots
-        dist_type='repi' # Specify distance metric for trellis and response spectra
+        dist_type='repi' # Distance metric of all of the plots ('repi', 'rrup', 'rjb' or 'rhypo')
         dist_list = [10, 100, 250] # Distance intervals for use in spectra plots
         Nstd = 0 # Number of sigma above and below the median to also plot (0 = median only)
 
@@ -434,8 +434,8 @@ Comparing GMPEs
         strike = 0
         dip = 45
         rake = 60 # Must be provided. Strike and dip can be approximated if set to -999
-        mags = [5,6,7] # mags used only for trellis and response spectra
-        depths = [20,25,30] # depth per magnitude for trellis and response spectra
+        mags = [5,6,7] # mags of the trellis, response spectra and ratio plots
+        depths = [20,25,30] # depth per magnitude of the trellis, response spectra and ratio plots
         ztor = -999 # List with one ztor (km) per magnitude, or set to -999 to NOT consider
         aratio = 2 # If set to -999 the user-provided trt string will be used to assign a trt-dependent aratio
         trt = -999 # Either -999 to use provided aratio OR specify a trt string to assign a trt-dependent proxy
@@ -618,7 +618,7 @@ Comparing GMPEs
    
     Using the capabilities of this GMPE class we can modify GMPEs in various ways, including scaling the median and/or sigma by either a scalar or a vector (different scalar per IMT), set a fixed total GMPE sigma, partition the GMPE sigma using a ratio and using a different sigma model or site amplification model than those provided by a GMPE by default. A vector must contain each of the intensity measures which are considered (including the periods of the response spectra), because the GMPE is otherwise left out of the plots for the missing ones. If several modifications are specified for a GMPE then they are applied in the order in which they are listed in the ``.toml`` file.
 
-    Some examples of how the ModifiableGMPE can be used within the comparison module input ``.toml`` when specifying GMPEs is provided below. Note that ModifiableGMPE is not currently supported to be usable within the residuals input ``.toml`` (an error will be raised):
+    Some examples of how the ModifiableGMPE can be used within the comparison module input ``.toml`` when specifying GMPEs are provided below. Note that ModifiableGMPE is not supported within a residual analysis (an error is raised):
    
     .. code-block:: ini
 
