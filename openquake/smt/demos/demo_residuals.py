@@ -52,7 +52,7 @@ def get_residuals(database_dir, gmms_imts, comp, out_dir):
     measure types.
     """
     # Get inputs
-    database_file = os.path.join(database_dir, 'metadatafile.pkl')
+    database_file = os.path.join(database_dir, 'database.pkl')
     database = pickle.load(open(database_file,"rb")) 
 
     # Get residuals

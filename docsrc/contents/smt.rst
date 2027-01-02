@@ -129,7 +129,7 @@ We can specify the inputs to perform a residual analysis with as follows:
        > import openquake.smt.residuals.residual_plotter as rspl
        >   
        > # Create path to the file of the parsed database
-       > database_file = os.path.join(database, 'metadatafile.pkl')
+       > database_file = os.path.join(database, 'database.pkl')
        >
        > # Load the database
        > sm_database = pickle.load(open(database_file, "rb"))

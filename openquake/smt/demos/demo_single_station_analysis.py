@@ -43,7 +43,7 @@ def make_database(flatfile, out_dir):
     ESMFlatfileParserURL.autobuild("000", 'db', database_dir, flatfile)
     
     # Load the database
-    database_file = os.path.join(database_dir, 'metadatafile.pkl')
+    database_file = os.path.join(database_dir, 'database.pkl')
     sm_database = pickle.load(open(database_file,"rb")) 
 
     return sm_database

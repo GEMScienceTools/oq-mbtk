@@ -37,7 +37,7 @@ def build_database(folder, parser=ESMFlatfileParserURL, flatfiles=(ESM_FLATFILE,
     within the given folder, and return it as loaded from the pickle file.
     """
     parser.autobuild("000", "test", folder, *flatfiles)
-    with open(os.path.join(folder, "metadatafile.pkl"), "rb") as f:
+    with open(os.path.join(folder, "database.pkl"), "rb") as f:
         return pickle.load(f)
 
 

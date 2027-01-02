@@ -176,7 +176,7 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
     def autobuild(cls, dbid, dbname, output_location, flatfile_location):
         """
         Build the database, and store it (i.e. the metadata and the intensity
-        measures of each record) in a new directory as metadatafile.pkl.
+        measures of each record) in a new directory as database.pkl.
 
         :param str dbid: database identifier
         :param str dbname: database name
@@ -196,7 +196,7 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         parser.parse()
 
         # Save the database to file
-        database_file = os.path.join(output_location, "metadatafile.pkl")
+        database_file = os.path.join(output_location, "database.pkl")
         print("Storing database to file %s" % database_file)
         with open(database_file, "wb") as f:
             pickle.dump(parser.database, f)
