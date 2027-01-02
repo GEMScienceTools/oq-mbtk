@@ -64,34 +64,47 @@ class ResidualsTestCase(unittest.TestCase):
         cls.residuals = res.Residuals(cls.gsims, cls.imts)
         cls.residuals.compute_residuals(database, component="Geometric")
 
-    def test_histogram_data(self):
+    def test_histograms(self):
         """
-        Check the bins have the given width and include all of the residuals,
-        and that the area of the histogram is one.
+        Check the bins have the given width, that each bar is centred on the bin of
+        the residuals which it represents, and that all of the residuals are within
+        the bins and the limits of the axis.
         """
         for gsim in self.gsims:
-            for imt in self.imts:
-                for width in [0.1, 0.2]:
-                    data = _get_residuals_density_distribution(
-                        self.residuals, gsim, imt, bin_width=width)
-                    self.assertEqual(list(data), self.residuals.types[gsim][imt])
-                    for res_type, vals in data.items():
-                        pts = self.residuals.residuals[gsim][imt][res_type]
-                        self.assertEqual((vals["xlabel"], vals["ylabel"]),
-                                         (f"Z ({imt})", "Probability Density"))
-                        np.testing.assert_allclose(np.diff(vals["x"]), width)
-                        self.assertLessEqual(vals["x"][0], pts.min())
-                        self.assertGreaterEqual(vals["x"][-1] + width, pts.max())
-                        self.assertAlmostEqual(vals["y"].sum() * width, 1)
-                        self.assertAlmostEqual(vals["mean"], pts.mean())
-                        self.assertAlmostEqual(vals["stddev"], pts.std())
+            for imt, width in zip(self.imts, [0.1, 0.5]):
+                data = _get_residuals_density_distribution(
+                    self.residuals, gsim, imt, bin_width=width)
+                self.assertEqual(list(data), self.residuals.types[gsim][imt])
+                axs = get_axes(ResidualPlot, self.residuals, gsim, imt, self.fname,
+                               bin_width=width)
+                for ax, (res_type, vals) in zip(axs, data.items()):
+                    pts = self.residuals.residuals[gsim][imt][res_type]
+                    self.assertEqual((vals["xlabel"], vals["ylabel"]),
+                                     (f"Z ({imt})", "Probability Density"))
+                    np.testing.assert_allclose(np.diff(vals["x"]), width)
+                    self.assertAlmostEqual(vals["mean"], pts.mean())
+                    self.assertAlmostEqual(vals["stddev"], pts.std())
+                    self.assertEqual(len(ax.patches), len(vals["x"]))
+                    for bar in ax.patches:
+                        mid = bar.get_x() + bar.get_width() / 2
+                        in_bin = (pts >= mid - width / 2) & (pts < mid + width / 2)
+                        self.assertAlmostEqual(bar.get_height(), in_bin.mean() / width)
+                    self.assertAlmostEqual(
+                        sum(bar.get_height() for bar in ax.patches) * width, 1)
+                    self.assertLessEqual(ax.get_xlim()[0], pts.min())
+                    self.assertGreaterEqual(ax.get_xlim()[1], pts.max())
 
     def test_scatter_data(self):
         """
         Check the residuals, labels and means per bin for each variable. The
         means must be those of the points which are plotted (i.e. for the same
-        variable, and with one inter-event residual per event).
+        variable, and with one inter-event residual per event). The bins must
+        include all of the values, including if they are all the same or if their
+        range is narrower than a bin.
         """
+        for vals, exp in [([1, 2, 4.5], [1, 2, 3, 4.5]), ([1, 1.5], [1, 1.5]),
+                          ([3, 3], [2.5, 3.5])]:
+            np.testing.assert_allclose(get_bin_edges(vals, 1), exp)
         cases = [("magnitude", {}, "Magnitude (Mw)", 0.25),
                  ("depth", {}, "Hypocentral Depth (km)", 5),
                  ("vs30", {}, "Vs30 (m/s)", 100),
@@ -123,15 +136,6 @@ class ResidualsTestCase(unittest.TestCase):
                         np.testing.assert_allclose(
                             vals["bin_midpoints"], (edges[:-1] + edges[1:]) / 2)
 
-    def test_bin_edges(self):
-        """
-        Check the bins include all of the values, including if they are all the
-        same or if their range is narrower than a bin.
-        """
-        for vals, exp in [([1, 2, 4.5], [1, 2, 3, 4.5]), ([1, 1.5], [1, 1.5]),
-                          ([3, 3], [2.5, 3.5])]:
-            np.testing.assert_allclose(get_bin_edges(vals, 1), exp)
-
     def test_panels(self):
         """
         Check each plot has a panel per type of residual which shows all of
@@ -151,37 +155,31 @@ class ResidualsTestCase(unittest.TestCase):
                     for ax, vals in zip(axs, expected):
                         np.testing.assert_array_equal(ax.lines[0].get_ydata(), vals)
 
-    def test_log_distance_of_zero(self):
+    def test_distance_axes(self):
         """
-        Check records with a distance of zero are shown using a log axis.
+        Check the records with a distance of zero are shown using a log axis, and
+        that those with a negative rx are within the limits of a linear axis (rx
+        cannot be plotted using a log axis).
         """
-        data = get_scatter_data(
-            self.residuals, self.gsims[0], "PGA", "distance", "rjb")
-        data["Total"]["x"][0] = 0.0
-        plot = ResidualWithDistance(self.residuals, self.gsims[0], "PGA",
-                                    self.fname, plot_type="log", distance_type="rjb")
+        args = (self.residuals, self.gsims[0], "PGA", self.fname)
+        plot = ResidualWithDistance(*args, plot_type="log", distance_type="rjb")
+        data = plot.get_plot_data()["Total"]
+        data["x"][0] = 0.0
         _, ax = plt.subplots()
-        plot.draw(ax, data["Total"], "Total")
+        plot.draw(ax, data, "Total")
         xdata = ax.lines[0].get_xdata()
         plt.close()
         self.assertEqual(xdata[0], 0.1)
-        np.testing.assert_array_equal(xdata[1:], data["Total"]["x"][1:])
+        np.testing.assert_array_equal(xdata[1:], data["x"][1:])
 
-    def test_negative_distances(self):
-        """
-        Check the records with a negative rx are within the x axis limits, and
-        that rx cannot be plotted using a log axis.
-        """
-        plot = ResidualWithDistance(
-            self.residuals, self.gsims[0], "PGA", self.fname, distance_type="rx")
+        plot = ResidualWithDistance(*args, distance_type="rx")
         data = plot.get_plot_data()["Total"]
         self.assertLess(data["x"].min(), 0)
         self.assertEqual(plot.get_axis_xlim(data, "Total"),
                          (data["x"].min(), data["x"].max()))
         for dist in ["rx", "rcdpp"]:
             with self.assertRaisesRegex(ValueError, "log axis"):
-                ResidualWithDistance(self.residuals, self.gsims[0], "PGA",
-                                     self.fname, plot_type="log", distance_type=dist)
+                ResidualWithDistance(*args, plot_type="log", distance_type=dist)
 
     def test_colors(self):
         """

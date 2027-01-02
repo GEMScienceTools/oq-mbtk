@@ -206,7 +206,8 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         """
         Parse the flatfile.
         """
-        with open(self.flatfile, "r", encoding="utf-8", newline="") as f:
+        # The byte-order mark added by some programs (e.g. Excel) is not read
+        with open(self.flatfile, "r", encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
             for hdr in self.headers:
                 if hdr not in reader.fieldnames:

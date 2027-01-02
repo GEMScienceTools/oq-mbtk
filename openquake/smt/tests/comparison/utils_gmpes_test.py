@@ -146,10 +146,11 @@ class AttenuationCurvesTestCase(unittest.TestCase):
                 for vals in [mean, std]:
                     self.assertEqual(np.all(np.isnan(vals[0][i])), imt in missing)
 
-    def test_invalid_argument(self):
+    def test_unsupported(self):
         """
-        Check the error of a GMM with an unsupported argument is raised, and that
-        nans are still given for a period which it does not support.
+        Check the error of a GMM with an unsupported argument is raised, that nans
+        are still given for a period which it does not support, and that a warning
+        is raised if a GMM provides values for an IMT which it is not defined for.
         """
         gmm = '[YenierAtkinson2015BSSA]\nregion = "{}"'
         with self.assertRaisesRegex(ValueError, 'CA is a region not supported'):
@@ -157,12 +158,6 @@ class AttenuationCurvesTestCase(unittest.TestCase):
         for imt, missing in [('SA(1.0)', False), ('SA(20.0)', True)]:
             mean, _, _ = get_curves(valid.gsim(gmm.format('CENA')), imt)
             self.assertEqual(np.isnan(mean).all(), missing)
-
-    def test_undefined_imt(self):
-        """
-        Check a warning is raised if a GMM provides values for an IMT which it
-        is not defined for.
-        """
         with self.assertWarnsRegex(UserWarning, r'Campbell1997.* SA\(1.0\) '):
             get_curves(valid.gsim('Campbell1997'), 'SA(1.0)')
 
@@ -195,28 +190,25 @@ class AttenuationCurvesTestCase(unittest.TestCase):
             self.assertEqual(len(r_vals), 100)
             self.assertTrue(np.all(np.isfinite(mean)))
 
-    def test_hypocenter_not_in_middle(self):
+    def test_provided_ruptures(self):
         """
-        Check the sites start at the epicentre if using repi or rhypo.
+        Check a rupture with several planes can be used with each distance, and that
+        the sites start at the epicentre if using repi or rhypo, including if this
+        is not in the middle of the rupture.
         """
-        rup = make_rup(mag=7.0)
-        rup.hypocenter = Point(0, 0.2, 12)
         gmm = valid.gsim('BooreEtAl2014')
-        for dist_type, r_min in [('repi', 0), ('rhypo', 12)]:
-            r_vals = get_curves(gmm, rup=rup, dist_type=dist_type)[2]
-            np.testing.assert_allclose(r_vals[0], r_min, atol=1e-6)
-
-    def test_multi_plane_rupture(self):
-        """
-        Check a rupture with several planes can be used with each distance.
-        """
         rup, other = make_rup(), make_rup(lat=0.3, strike=20)
         rup.surface = MultiSurface([rup.surface, other.surface])
         for dist_type in ['rrup', 'rjb', 'repi', 'rhypo']:
-            mean, _, r_vals = get_curves(
-                valid.gsim('BooreEtAl2014'), rup=rup, dist_type=dist_type)
+            mean, _, r_vals = get_curves(gmm, rup=rup, dist_type=dist_type)
             self.assertTrue(np.all(np.isfinite(mean)))
             self.assertTrue(np.all(np.diff(r_vals) >= -1e-6))
+
+        rup = make_rup(mag=7.0)
+        rup.hypocenter = Point(0, 0.2, 12)
+        for dist_type, r_min in [('repi', 0), ('rhypo', 12)]:
+            r_vals = get_curves(gmm, rup=rup, dist_type=dist_type)[2]
+            np.testing.assert_allclose(r_vals[0], r_min, atol=1e-6)
 
 
 class RuptureTestCase(unittest.TestCase):

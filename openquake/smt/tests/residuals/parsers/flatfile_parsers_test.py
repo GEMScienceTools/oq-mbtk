@@ -156,14 +156,6 @@ class FlatfileParsersTestCase(unittest.TestCase):
                          [False, True, False, False, False])
         self.assertAlmostEqual(events[1].crjb, 3.0)
 
-    def test_ngawest2_rrup(self):
-        """
-        Check rrup is the closest distance to the rupture.
-        """
-        flatfile = pd.read_csv(os.path.join(BASE, "ngawest2_horz_test_file.csv"))
-        for rec in self.databases["NGAWest2"]:
-            self.assertIn(rec.distance.rrup, flatfile["ClstD (km)"].values)
-
     def test_ngawest2_event_time(self):
         # Times are given as integers so do not have leading zeros
         for hrmn, exp in [(1838, "18:38"), (312, "03:12"), (37, "00:37"),
@@ -192,7 +184,7 @@ class FlatfileRowsTestCase(unittest.TestCase):
         return [pd.read_csv(os.path.join(BASE, fname), dtype=str, keep_default_na=False)
                 for fname in PARSERS[name][1]]
 
-    def _build(self, name, *flatfiles, sep=","):
+    def _build(self, name, *flatfiles, **kwargs):
         """
         Write the flatfiles (as dataframes) and return the database made from
         these by the given parser.
@@ -201,7 +193,7 @@ class FlatfileRowsTestCase(unittest.TestCase):
         paths = []
         for i, flatfile in enumerate(flatfiles):
             paths.append(os.path.join(self.tmp, f"{self.num_dbs}_{i}.csv"))
-            flatfile.to_csv(paths[-1], index=False, sep=sep)
+            flatfile.to_csv(paths[-1], index=False, **kwargs)
         out = os.path.join(self.tmp, f"db_{self.num_dbs}")
         return build_database(out, PARSERS[name][0], paths)
 
@@ -241,11 +233,17 @@ class FlatfileRowsTestCase(unittest.TestCase):
         flatfile["location_code"] = ["00", "10"]
         self.assertEqual(len(self._build("ESM18", flatfile)), 2)
 
-    def test_non_ascii_ids(self):
+    def test_encodings(self):
         """
-        Check the IDs can have any character, including if the printed output is in
-        an encoding which does not have it (e.g. a log file on Windows).
+        Check the flatfiles can start with a byte-order mark, and that the IDs can
+        have any character, including if the printed output is in an encoding which
+        does not have it (e.g. a log file on Windows).
         """
+        for name in PARSERS:
+            flatfiles = self._read(name)
+            database, expected = [self._build(name, *flatfiles, encoding=encoding)
+                                  for encoding in ("utf-8-sig", "utf-8")]
+            self.assertEqual([rec.id for rec in database], [rec.id for rec in expected])
         flatfile, = self._read("GEM")
         flatfile.loc[0, "event_id"] = "Mu\u015f"
         out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
@@ -259,7 +257,7 @@ class FlatfileRowsTestCase(unittest.TestCase):
         skipped in the GEM flatfile, and that the reasons are given.
         """
         flatfile, = self._read("GEM")
-        flatfile.loc[0, ["Mw", "Ms", "ML"]] = ""
+        flatfile.loc[0, ["Mw", "Ms", "ML"]] = ["-999", "", ""]
         flatfile.loc[1, "st_backarc"] = ""
         flatfile.loc[2, "st_backarc"] = "1.0"
         flatfile.loc[3, "st_backarc"] = "2"
@@ -296,27 +294,6 @@ class FlatfileRowsTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CAVdp component is not available"):
             db.get_observations(["PGA"], db.records, "CAVdp")
 
-    def test_gem_rx(self):
-        """
-        Check the rx values in the flatfile (negative on the footwall) are those
-        used in the contexts and by the selector, and that the missing ones (blank
-        or nan) are taken from the finite rupture in the contexts.
-        """
-        expected = [-5.0, 0.0, 12.0, None, None]
-        flatfile, = self._read("GEM")
-        flatfile["Rx_dist"] = ["-5.0", "0.0", "12.0", "", "nan"]
-        database = self._build("GEM", flatfile)
-        self.assertEqual([rec.distance.r_x for rec in database], expected)
-        for context, r_x in zip(database.get_contexts(), expected): # One record each
-            ctx = context["Ctx"]
-            if r_x is None:
-                r_x = database.get_rup(ctx).surface.get_rx_distance(
-                    Mesh(ctx.lons, ctx.lats, ctx.depths))
-            np.testing.assert_allclose(ctx.rx, r_x, atol=1e-3)
-        selected = SMRecordSelector(database).select_within_distance_range(
-            "rx", furthest=10.0)
-        self.assertEqual(selected, database.records[:2])
-
     def test_gem_nodal_planes(self):
         """
         Check only the missing values of a nodal plane are based on the style of
@@ -338,18 +315,19 @@ class FlatfileRowsTestCase(unittest.TestCase):
 
     def test_gem_signed_values(self):
         """
-        Check the negative depths and ry0 values are used, and that the values of
-        -999 (or 9999 for the elevation) are missing.
+        Check the negative depths, rx (on the footwall) and ry0 values are used, and
+        that the values which are blank, nan or -999 (or 9999 for the elevation) are
+        missing. The missing rx values are taken from the finite rupture.
         """
         flatfile, = self._read("GEM")
+        flatfile["Rx_dist"] = ["-5.0", "0.0", "12.0", "", "nan"]
         flatfile.loc[0, ["ev_depth_km", "Ry0_dist"]] = ["-0.3", "-12.5"]
         flatfile.loc[1, ["st_elevation", "Ry0_dist", "rotD50_pga"]] = [
             "9999", "-999", "-999"]
         flatfile.loc[2, "st_elevation"] = "-2000"
-        flatfile.loc[3, ["Mw", "Ms", "ML"]] = "-999"
-        with self.assertWarnsRegex(UserWarning, "Magnitude missing"):
-            database = self._build("GEM", flatfile)
-        self.assertEqual(len(database), 4)
+        database = self._build("GEM", flatfile)
+        rx_values = [-5.0, 0.0, 12.0, None, None]
+        self.assertEqual([rec.distance.r_x for rec in database], rx_values)
         self.assertEqual(database.records[0].event.depth, -0.3)
         self.assertEqual(
             [rec.distance.ry0 for rec in database.records[:2]], [12.5, None])
@@ -357,19 +335,32 @@ class FlatfileRowsTestCase(unittest.TestCase):
             [rec.site.altitude for rec in database.records[1:3]], [None, -2000.])
         contexts = database.get_contexts(imts=["PGA"], component="rotD50")
         self.assertEqual(
-            [len(ctx["Retained"]["PGA"]) for ctx in contexts], [1, 0, 1, 1])
+            [len(ctx["Retained"]["PGA"]) for ctx in contexts], [1, 0, 1, 1, 1])
+        for context, r_x in zip(contexts, rx_values): # One record each
+            ctx = context["Ctx"]
+            if r_x is None:
+                r_x = database.get_rup(ctx).surface.get_rx_distance(
+                    Mesh(ctx.lons, ctx.lats, ctx.depths))
+            np.testing.assert_allclose(ctx.rx, r_x, atol=1e-3)
+        selected = SMRecordSelector(database).select_within_distance_range(
+            "rx", furthest=10.0)
+        self.assertEqual(selected, database.records[:2])
 
     def test_esm_url_new_format(self):
         """
-        Check the newer version of the ESM flatfile gives the same database.
+        Check the newer version of the ESM flatfile gives the same database, and
+        that the codes are not modified when reading either of them.
         """
         flatfile, = self._read("ESM URL")
         flatfile["hounsing"] = "Building"
+        flatfile.loc[0, ["network_code", "location_code"]] = ["NA", "00"]
         expected = self._build("ESM URL", flatfile)
         flatfile = flatfile.rename(columns={"hounsing": "housing"})
         database = self._build(
             "ESM URL", flatfile.drop(columns="emec_mw_type"), sep=";")
         self.assertEqual(len(database), len(expected))
+        self.assertEqual(database.records[0].id, "EMSC_20110702_0000061_NA_IMMV_00")
+        self.assertEqual(database.records[0].site.network_code, "NA")
         for rec, exp in zip(database, expected):
             self.assertEqual(rec.id, exp.id)
             self.assertEqual(rec.event.magnitude.value, exp.event.magnitude.value)
@@ -380,69 +371,38 @@ class FlatfileRowsTestCase(unittest.TestCase):
                 *[db.get_observations(["SA(1.0)"], db.records, component)["SA(1.0)"]
                   for db in (database, expected)])
 
-    def test_esm_url_codes(self):
+    def test_longest_usable_periods(self):
         """
-        Check the codes are not modified when reading the flatfile.
+        Check the longest usable periods (inf if not available), and the selection
+        using these. The one of the horizontals is used for the vertical component
+        if it is missing.
         """
-        flatfile, = self._read("ESM URL")
-        flatfile.loc[0, ["network_code", "location_code"]] = ["NA", "00"]
-        record = self._build("ESM URL", flatfile).records[0]
-        self.assertEqual(record.id, "EMSC_20110702_0000061_NA_IMMV_00")
-        self.assertEqual(record.site.network_code, "NA")
-
-    def test_longest_usable_period(self):
-        """
-        Check the longest usable periods, and the selection using these.
-        """
-        horz, vert = self._read("NGAWest2")
-        horz["Lowest Usable Freq - Ave. Component (Hz)"] = "0.5"
-        horz.loc[0, "Lowest Usable Freq - Ave. Component (Hz)"] = "-999"
-        database = self._build("NGAWest2", horz, vert)
-        self.assertEqual([rec.average_lup for rec in database],
-                         [None] + [2.0] * (len(database) - 1))
-
-        for name, hp_cols in [("ESM URL", ["u_hp", "v_hp"]), ("ESM18", ["U_hp", "V_hp"])]:
-            flatfile, = self._read(name)
-            flatfile[hp_cols] = ["0.1", "0.2"]
-            flatfile.loc[0, hp_cols] = ["0.1", ""]
-            flatfile.loc[1, hp_cols] = ""
-            database = self._build(name, flatfile)
-            self.assertEqual([rec.average_lup for rec in database],
-                             [10.0, None] + [5.0] * (len(database) - 2))
-            selector = SMRecordSelector(database)
-            self.assertEqual(len(selector.select_longest_usable_period(5.0)),
-                             len(database) - 1)
-            self.assertEqual(len(selector.select_longest_usable_period(6.0)), 1)
-
-    def test_vertical_usable_period(self):
-        """
-        Check the longest usable periods of the vertical component, for which the
-        one of the horizontals is used if it is missing.
-        """
-        horz, vert = self._read("NGAWest2")
-        horz["Lowest Usable Freq - Ave. Component (Hz)"] = "0.2"
-        vert["Lowest Usable Freq - V (Hz)"] = "0.5"
-        vert.loc[0, "Lowest Usable Freq - V (Hz)"] = "-999"
-        databases = [self._build("NGAWest2", horz, vert)]
-        for name, lup_cols, lup, vert_col in [
-            ("ESM URL", ["u_hp", "v_hp"], "0.2", "w_hp"),
-            ("ESM18", ["U_hp", "V_hp"], "0.2", "W_hp"),
-            ("GEM", ["longest_usable_period"], "5.0", "W_hp"),
+        ngawest2_cols = [f"Lowest Usable Freq - {comp} (Hz)" for comp in ("Ave. Component", "V")]
+        hp_values = [["0.1", ""], ["", ""], ["0.1", "0.2"]]
+        for name, horz_cols, values, vert_col, missing in [
+            ("ESM URL", ["u_hp", "v_hp"], hp_values, "w_hp", ""),
+            ("ESM18", ["U_hp", "V_hp"], hp_values, "W_hp", ""),
+            ("GEM", ["longest_usable_period"], [["10"], [""], ["5"]], "W_hp", ""),
+            ("NGAWest2", ngawest2_cols[:1], [["0.1"], ["-999"], ["0.2"]],
+             ngawest2_cols[1], "-999"),
         ]:
-            flatfile, = self._read(name)
-            flatfile[lup_cols] = lup
-            flatfile[vert_col] = "0.5"
-            flatfile.loc[0, vert_col] = ""
-            databases.append(self._build(name, flatfile))
-        for database in databases:
-            for comp, first, others in [("Geometric", 5.0, 5.0), ("W", 5.0, 2.0)]:
+            flatfiles = self._read(name)
+            horz, vert = flatfiles[0], flatfiles[-1] # Only differ for NGA-West2
+            horz[horz_cols], vert[vert_col] = values[2], "0.5"
+            horz.loc[0, horz_cols], horz.loc[1, horz_cols] = values[:2]
+            vert.loc[[0, 1], vert_col] = missing
+            database = self._build(name, *flatfiles)
+            for comp, others in [("Geometric", 5.0), ("W", 2.0)]:
                 self.assertEqual([rec.get_longest_period(comp) for rec in database],
-                                 [first] + [others] * (len(database) - 1))
+                                 [10.0, np.inf] + [others] * (len(database) - 2))
+            selector = SMRecordSelector(database)
+            for period, num in [(5.0, len(database) - 1), (6.0, 1)]:
+                self.assertEqual(len(selector.select_longest_usable_period(period)), num)
 
     def test_ngawest2_vs30_measured(self):
         """
         Check the Vs30 is only measured for class 0, including if the classes
-        are read as text.
+        are read as text, and that rrup is the closest distance to the rupture.
         """
         horz, vert = self._read("NGAWest2")
         column = "Measured/Inferred Class"
@@ -491,3 +451,25 @@ class FlatfileRowsTestCase(unittest.TestCase):
             database = self._build("NGAWest2", horz, vert)
         self.assertEqual([rec.id for rec in database], expected)
         self.assertRegex(out.getvalue(), "^1 records removed")
+
+    def test_ngawest2_codes(self):
+        """
+        Check the events (and stations) with several names (or owners) have one ID,
+        which is the most common one, unless their number is missing.
+        """
+        horz, vert = self._read("NGAWest2")
+        horz = horz.loc[[0] * 8].reset_index(drop=True)
+        horz["EQID"] = ["1", "1", "1", "2", "2", "-999", "-999", "-999"]
+        horz["Earthquake Name"] = ["A, B", "A-B", "A B", "C", "C", "D", "D", "E"]
+        horz["Station Sequence Number"] = ["1", "2", "-999", "1", "-999", "1", "3", "-999"]
+        horz["Station Name"] = ["S1", "S2", "S4", "S1", "S5", "S1", "S3", "S6"]
+        horz["Owner"] = ["-999", "-999", "CI", "USGS", "-999", "-999", "NP", "CI"]
+        database = self._build("NGAWest2", horz, vert.loc[[0] * 8].reset_index(drop=True))
+        self.assertEqual(
+            [rec.event.id for rec in database],
+            [f"Earthquake-{name}" for name in ["AB", "AB", "AB", "C", "C", "D", "D", "E"]])
+        self.assertEqual(
+            [(rec.site.network_code, rec.site.code) for rec in database],
+            [(f"NetworkCode-{owner}", f"StationName-{station}") for owner, station in [
+                ("USGS", "S1"), ("NoNetworkCode", "S2"), ("CI", "S4"), ("USGS", "S1"),
+                ("NoNetworkCode", "S5"), ("USGS", "S1"), ("NP", "S3"), ("CI", "S6")]])

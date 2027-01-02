@@ -110,15 +110,6 @@ class DatabaseTestCase(unittest.TestCase):
         self.assertIsNone(selector.select_within_magnitude(8, as_db=True))
         self.assertIsNone(selector.select_event_within_fault_distance([fault], 0))
 
-    def test_site_selection(self):
-        # The lower vs30 of each site class is within the class
-        for rec in self.database.records:
-            rec.site.vs30 = 900.0
-        self.database.records[0].site.vs30 = 360.0
-        self.database.records[1].site.vs30 = 300.0
-        self.assertEqual(vis._site_selection(self.database, "C", "NEHRP"), [0])
-        self.assertEqual(vis._site_selection(self.database, "D", "NEHRP"), [1])
-
     def test_missing_site_params(self):
         # The defaults are used only for the records without a value
         records = self.database.records[:4]
@@ -154,6 +145,13 @@ class DatabaseTestCase(unittest.TestCase):
         ax = get_axes(vis.db_mag_dist_vs30_by_trt, self.database, "repi", self.fname)[0]
         self.assertEqual([text.get_text() for text in ax.get_legend().get_texts()],
                          ["Unknown", "active_crustal"])
+
+        # The lower vs30 of each site class is within the class
+        for idx, rec in enumerate(self.database.records):
+            rec.site.vs30 = {0: 360.0, 1: 300.0}.get(idx, 900.0)
+        for site_class, expected in [("C", [0]), ("D", [1])]:
+            self.assertEqual(
+                vis._site_selection(self.database, site_class, "NEHRP"), expected)
 
     def test_site_coordinates_and_slope(self):
         """

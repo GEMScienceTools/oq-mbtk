@@ -89,6 +89,18 @@ def _get_event_time(rec):
             f"{hour:02d}:{minute:02d}:00")
 
 
+def _get_common_codes(codes, numbers):
+    """
+    Get the most common code of each event (or station), because some of these
+    have several names (or owners) in the flatfile. The codes are not modified
+    if the number of the event (or station) is missing.
+    """
+    common = codes.groupby(numbers[numbers != MISSING]).agg(
+        lambda vals: vals.mode().get(0)) # None if all of the codes are missing
+
+    return numbers.map(common).fillna(codes)
+
+
 def _get_intensity_measures(ngawest2, comp):
     """
     Get the intensity measures of a flatfile with the headers and the units of
@@ -128,10 +140,12 @@ def _parse_ngawest2(ngawest2, ngawest2_vert):
     event_times = [_get_event_time(rec)
                    for rec in ngawest2[["YEAR", "MODY", "HRMN"]].itertuples()]
     sof = ngawest2["Mechanism Based on Rake Angle"].map(STYLES_OF_FAULTING)
-    owner = ngawest2["Owner"].replace("-999", "NoNetworkCode")
     events, stations = [
         ngawest2[col].astype(str).str.replace("[, /.:;]", "", regex=True)
         for col in ("Earthquake Name", "Station Name")]
+    events = _get_common_codes(events, ngawest2["EQID"])
+    owners = _get_common_codes(ngawest2["Owner"].replace("-999", np.nan),
+                               ngawest2["Station Sequence Number"])
 
     # Vs30 meas flag (Appendix C, pp. 116 of NGAWest2 report)
     # NOTE: The class is text because some of the inferred classes are e.g. "2a_4b"
@@ -154,7 +168,7 @@ def _parse_ngawest2(ngawest2, ngawest2_vert):
         "event_trt_from_classifier": "active_crustal",
         "fm_type_code": sof,
         "mainshock_aftershock_flag_from_db": np.where(aftershock, "aftershock", ""),
-        "network_code": "NetworkCode-" + owner,
+        "network_code": "NetworkCode-" + owners.fillna("NoNetworkCode"),
         "station_code": "StationName-" + stations,
         "vs30_meas_type": np.where(measured, "measured", "inferred"),
         **{gem: ngawest2[nga] for gem, nga in METADATA_COLUMNS.items()},

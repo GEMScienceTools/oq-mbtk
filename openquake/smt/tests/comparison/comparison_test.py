@@ -354,9 +354,10 @@ class ComparisonTestCase(unittest.TestCase):
 
     def test_site_params(self):
         """
-        Check the attenuation region is used by the ESHM20 version of the Kotha
-        et al. (2020) GMM, and that a warning is raised if a site parameter
-        which is required by a GMM is not provided.
+        Check the attenuation region and vs30measured are used by the ESHM20
+        version of the Kotha et al. (2020) GMM, that the vs30 is inferred if this
+        is not specified in the toml, and that a warning is raised if a site
+        parameter which is required by a GMM is not provided.
         """
         def get_last(gmm, site):
             pth = self.get_config({gmm: {}}, {'maxR': 200}, site=site)
@@ -368,19 +369,11 @@ class ComparisonTestCase(unittest.TestCase):
             missing = get_last('IdiniEtAl2017SInter', {})
         self.assertNotEqual(get_last('IdiniEtAl2017SInter', {'soiltype': 3}), missing)
 
-    def test_vs30measured(self):
-        """
-        Check that the vs30 is inferred if this is not specified in the toml, and
-        that it can be set as measured (which modifies both the median and the
-        sigma of the ESHM20 version of the Kotha et al. (2020) GMM).
-        """
-        def get_results(site):
+        results = []
+        for site in [{}, {'vs30measured': False}, {'vs30measured': True}]:
             pth = self.get_config({'KothaEtAl2020ESHM20': {}}, site=site)
-            return [self.get_curves(pth), self.get_spectra(pth)]
-
-        for default, inferred, measured in zip(get_results({}),
-                                               get_results({'vs30measured': False}),
-                                               get_results({'vs30measured': True})):
+            results.append([self.get_curves(pth), self.get_spectra(pth)])
+        for default, inferred, measured in zip(*results):
             pd.testing.assert_frame_equal(default, inferred)
             ratios = [self.get_median(df) / df.filter(like='Minus').iloc[:, 0].astype(float)
                       for df in (inferred, measured)] # exp(sigma)
@@ -461,7 +454,8 @@ class ComparisonTestCase(unittest.TestCase):
         """
         Check the Sammon maps, clusters and Euclidean distance matrices when
         considering the median, 16th percentile and 84th percentiles of the
-        distributions of predicted ground-motion from the considered GMPEs.
+        distributions of predicted ground-motion from the considered GMPEs, and
+        that a plot of each percentile is made for each of them.
         """
         # Use unequal weights because an LT which is equidistant from its 2 GMMs
         # is a tie, so rounding would decide which one it is merged with first
@@ -501,10 +495,7 @@ class ComparisonTestCase(unittest.TestCase):
                                            TARGET_ZMATRIX[perc][imt][0, 0],
                                            atol=1e-06)
 
-    def test_euclidean_outputs(self):
-        """
-        Check a plot of each percentile is made for each Euclidean analysis.
-        """
+        # Check the plots
         pth = self.get_config({'ChiouYoungs2014': {}, 'BooreEtAl2014': {}})
         outdir = tempfile.mkdtemp(dir=self.outdir)
         for plot in [comp.plot_sammons, comp.plot_cluster, comp.plot_matrix]:
@@ -512,24 +503,6 @@ class ComparisonTestCase(unittest.TestCase):
         self.assertEqual(set(os.listdir(outdir)), {
             f'{perc}_{name}.png' for perc in ['Median', '84th_perc', '16th_perc']
             for name in ['SammonMaps', 'Clustering', 'Euclidean']})
-
-    def test_logic_tree_spectra_missing_periods(self):
-        """
-        Check the logic tree spectrum is the weighted mean (in natural log) of
-        the GMMs where all of them cover the period, and is not given at the
-        other periods.
-        """
-        models = {gmm: {'lt_weight_gmc1': 0.5} # The second one only goes up to 3 s
-                  for gmm in ['AtkinsonBoore2006', 'BindiEtAl2014Rjb']}
-        spectra = comp.plot_spectra(
-            self.get_config(models, {'max_period': 5}), self.outdir)
-        key, = spectra['lt_gmc_1']
-        lt_mean = np.array(list(spectra['lt_gmc_1'][key][0].values()))
-        gmms = np.array([spectra['med'][gmm][key] for gmm in spectra['med']])
-        periods = spectra['periods']
-        self.assertTrue(np.all(np.isnan(lt_mean[periods > 3])))
-        self.assertFalse(np.any(np.isnan(lt_mean[periods <= 3])))
-        np.testing.assert_allclose(lt_mean, np.exp(np.log(gmms).mean(axis=0)))
 
     def test_logic_tree_curves_and_spectra(self):
         """
@@ -578,16 +551,28 @@ class ComparisonTestCase(unittest.TestCase):
             np.testing.assert_allclose(med, (p16 + p84) / 2)
             self.assertTrue(np.all(p84 > p16))
 
-    def test_logic_tree_unsupported_imt(self):
+    def test_logic_tree_unsupported_periods(self):
         """
-        Check the matrices of predictions do not provide a logic tree for an
-        IMT which is not supported by all of its GMMs.
+        Check the spectra and the matrices of predictions only provide a logic
+        tree for the periods which are supported by all of its GMMs. The spectrum
+        must be the weighted mean (in natural log) of the GMMs at these periods.
         """
-        config = comp.Configurations(self.get_config(
+        pth = self.get_config(
             {'BooreEtAl2014': {'lt_weight_gmc1': 0.5},
              'BindiEtAl2014Rjb': {'lt_weight_gmc1': 0.5}, # Only goes up to 3 s
              'ChiouYoungs2014': {}, 'CampbellBozorgnia2014': {}},
-            {'imt_list': ['SA(1.0)', 'SA(4.0)']}, eucl=['B14', 'Bi14', 'CY14', 'CB14']))
+            {'imt_list': ['SA(1.0)', 'SA(4.0)'], 'max_period': 5},
+            eucl=['B14', 'Bi14', 'CY14', 'CB14'])
+        spectra = comp.plot_spectra(pth, self.outdir)
+        key, = spectra['lt_gmc_1']
+        lt_mean = np.array(list(spectra['lt_gmc_1'][key][0].values()))
+        gmms = np.array([spectra['med'][gmm][key] for gmm in list(spectra['med'])[:2]])
+        periods = spectra['periods']
+        self.assertTrue(np.all(np.isnan(lt_mean[periods > 3])))
+        self.assertFalse(np.any(np.isnan(lt_mean[periods <= 3])))
+        np.testing.assert_allclose(lt_mean, np.exp(np.log(gmms).mean(axis=0)))
+
+        config = comp.Configurations(pth)
         mtxs = compute_matrix_gmpes(config)['median']
         self.assertTrue(np.all(np.isfinite(mtxs['SA(1.0)_lt_gmc_1'])))
         self.assertTrue(np.all(np.isnan(mtxs['SA(4.0)_lt_gmc_1'])))
@@ -604,10 +589,11 @@ class ComparisonTestCase(unittest.TestCase):
             self.assertEqual(len(mtx_dist[imt]), len(exp[imt]))
             self.assertEqual(len(coo[imt]), len(exp[imt]))
 
-    def test_shared_gmm(self):
+    def test_euclidean_data(self):
         """
         Check a GMM is plotted if it is within a logic tree for which the GMMs
-        are to be plotted and another one for which they are not.
+        are to be plotted and another one for which they are not, and that the
+        logic trees of another IMT with a similar name are not used.
         """
         lt_1, lt_2 = {'lt_weight_gmc1': 0.5}, {'lt_weight_gmc2_plot_lt_only': 0.5}
         config = comp.Configurations(self.get_config({
@@ -618,6 +604,16 @@ class ComparisonTestCase(unittest.TestCase):
         self.assertEqual(labels, ['G0', 'G1', 'lt_gmc_1', 'lt_gmc_2'])
         for row, idxs in [(2, [0, 1]), (3, [1, 2])]:
             np.testing.assert_allclose(data[row], mtxs['PGA'][idxs].mean(axis=0))
+
+        mtxs = {'SA(1.0)': np.array([[1., 2.], [2., 3.]]),
+                'SA(1.0)_lt_gmc_1': np.array([1.5, 2.5]),
+                'AvgSA(1.0)': np.array([[5., 6.], [7., 8.]]),
+                'AvgSA(1.0)_lt_gmc_1': np.array([6., 7.]),
+                'gmpe_list': ['a', 'b']}
+        data, labels, _, is_lt = get_euclidean_data('SA(1.0)', ['A', 'B'], mtxs)
+        np.testing.assert_array_equal(data, [[1., 2.], [2., 3.], [1.5, 2.5]])
+        self.assertEqual(labels, ['A', 'B', 'lt_gmc_1'])
+        self.assertEqual(list(is_lt), [False, False, True])
 
     def test_macroseismic_intensity(self):
         """
@@ -764,20 +760,6 @@ class ComparisonTestCase(unittest.TestCase):
             'PGA', config.gmpe_labels, mtxs, config.lt_labels)[1]
         self.assertEqual(labels, list('ABCDEFG') + ['Crust'] + [
             f'lt_gmc_{i}' for i in range(2, 6)] + ['Last'])
-
-    def test_euclidean_data_imts(self):
-        """
-        Check the logic trees of another IMT with a similar name are not used.
-        """
-        mtxs = {'SA(1.0)': np.array([[1., 2.], [2., 3.]]),
-                'SA(1.0)_lt_gmc_1': np.array([1.5, 2.5]),
-                'AvgSA(1.0)': np.array([[5., 6.], [7., 8.]]),
-                'AvgSA(1.0)_lt_gmc_1': np.array([6., 7.]),
-                'gmpe_list': ['a', 'b']}
-        data, labels, _, is_lt = get_euclidean_data('SA(1.0)', ['A', 'B'], mtxs)
-        np.testing.assert_array_equal(data, [[1., 2.], [2., 3.], [1.5, 2.5]])
-        self.assertEqual(labels, ['A', 'B', 'lt_gmc_1'])
-        self.assertEqual(list(is_lt), [False, False, True])
 
     def test_matrix_min_rrup(self):
         """

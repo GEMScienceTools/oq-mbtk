@@ -29,6 +29,12 @@ def test_gem_distances(gem_record):
     ctx = db.get_contexts()[0]['Ctx']
     assert_allclose([ctx.rrup[0], ctx.rjb[0], ctx.rx[0], ctx.ry0[0]],
                     [22.383, 22.241, -0.232, 22.222], atol=0.01)
+    # The distances of the record are used if they are supplied
+    dist = gem_record.distance
+    dist.rrup, dist.rjb, dist.r_x = 11.4, 0., -1.6
+    ctx = db.get_contexts()[0]['Ctx']
+    assert (ctx.rrup[0], ctx.rjb[0], ctx.rx[0]) == (11.4, 0., -1.6)
+    assert_allclose(ctx.ry0, 22.222, atol=0.01)
 
 
 def test_dipping_rupture(gem_record):
@@ -76,12 +82,3 @@ def test_dimension_fallback(gem_record, trt, length, width, expected):
     assert_allclose(ctx.width, expected[1], atol=0.001)
     # The engine measures the rectangle in Cartesian coordinates at depth.
     assert_allclose([surface.length, surface.width], expected, rtol=0.003)
-
-
-def test_supplied_distances(gem_record):
-    dist = gem_record.distance
-    dist.rrup, dist.rjb, dist.r_x = 11.4, 0., -1.6
-    db = GroundMotionDatabase('test', 'test', records=[gem_record])
-    ctx = db.get_contexts()[0]['Ctx']
-    assert (ctx.rrup[0], ctx.rjb[0], ctx.rx[0]) == (11.4, 0., -1.6)
-    assert_allclose(ctx.ry0, 22.222, atol=0.01)
