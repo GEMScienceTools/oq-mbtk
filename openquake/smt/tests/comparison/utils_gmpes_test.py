@@ -28,6 +28,7 @@ from openquake.hazardlib import valid
 from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.geo import Point
 from openquake.hazardlib.geo.surface import MultiSurface
+from openquake.hazardlib.gsim.mgmpe import modifiable_gmpe
 from openquake.hazardlib.imt import from_string
 from openquake.smt.comparison.sammons import sammon
 from openquake.smt.comparison.utils_gmpes import (_get_first_point,
@@ -41,6 +42,9 @@ from openquake.smt.comparison.utils_gmpes import (_get_first_point,
 
 SITE = {'vs30': 800, 'z1pt0': 30.0, 'z2pt5': 0.57, 'z1pt4': 100.0,
         'backarc': False, 'vs30measured': False, 'region': 0}
+
+# This and the skips can be removed once the engine's devel becomes master
+ENGINE_MASTER = not hasattr(modifiable_gmpe, '_build_adjustments')
 
 
 def get_curves(gmm, imt='PGA', mag=6.5, depth=15, ztor=None, dip=45,
@@ -104,6 +108,7 @@ class AttenuationCurvesTestCase(unittest.TestCase):
             self.assertEqual(
                 gmm.REQUIRES_DISTANCES, valid.gsim(name).REQUIRES_DISTANCES)
 
+    @unittest.skipIf(ENGINE_MASTER, 'Requires the devel branch of the engine')
     def test_several_imts(self):
         """
         Check the curves are the same if all of the IMTs are computed in one
@@ -266,6 +271,7 @@ class ModifiableGMPETestCase(unittest.TestCase):
             get_curves(get_mgmpe(base + double + cond), 'IA')[1],
             get_curves(get_mgmpe(base + cond), 'IA')[1])
 
+    @unittest.skipIf(ENGINE_MASTER, 'Requires the devel branch of the engine')
     def test_gmm_arguments(self):
         """
         Check the arguments of the underlying GMM are passed to it, including
