@@ -634,11 +634,24 @@ class ResidualsTestCase(unittest.TestCase):
 
     def test_single_station_event_terms(self):
         """
-        Check the residuals of each site match those of the regular analysis.
+        Check the residuals of each site match those of the regular analysis,
+        including if the second nodal plane is used.
         """
         ssa = res.SingleStationAnalysis(self.sites, GSIMS, self.imts)
         ssa.get_site_residuals(self.database)
         self.check_site_residuals(ssa, self.residuals)
+
+        # The rupture distances are not in the flatfile so depend on the plane
+        database = copy.deepcopy(self.database)
+        for rec in database.records:
+            rec.event.mechanism.nodal_planes.nodal_plane_2 = {
+                "strike": 45., "dip": 40., "rake": 90.}
+        residuals = res.Residuals(GSIMS, self.imts)
+        residuals.compute_residuals(database, nodal_plane_index=2)
+        ssa.get_site_residuals(database, nodal_plane_index=2)
+        self.check_site_residuals(ssa, residuals)
+        self.assertFalse(np.allclose(*[
+            obj.residuals[GSIMS[0]]["PGA"]["Total"] for obj in (residuals, self.residuals)]))
 
     def test_single_station_units(self):
         """

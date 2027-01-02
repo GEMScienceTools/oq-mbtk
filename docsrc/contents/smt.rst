@@ -368,6 +368,9 @@ Single Station Residual Analysis
        > # As in compute_residuals, SA values beyond the longest usable period of their record are left out by default
        > ssa1.get_site_residuals(sm_database, usable_periods_only=False) # Use all of the values
        >
+       > # The nodal plane of each event can also be changed as in compute_residuals
+       > ssa1.get_site_residuals(sm_database, nodal_plane_index=0)
+       >
        > # Get single station residual statistics (always in ln units) for each site and export to CSV
        > ssa1.station_residual_statistics(csv_output_fname)
       

@@ -977,13 +977,15 @@ class SingleStationAnalysis(object):
         """
         return cls(site_id_list, *get_gmms_and_imts_from_toml(filename))
 
-    def _get_event_terms(self, database, component, usable_periods_only):
+    def _get_event_terms(self, database, component, usable_periods_only,
+                         nodal_plane_index):
         """
         Get the inter-event residuals (in natural-log units) of each event using
         the records of all of the stations in the database.
         """
         resid = Residuals(self.frozen_gmpe_list, self.imts)
         resid.compute_residuals(database,
+                                nodal_plane_index=nodal_plane_index,
                                 component=component,
                                 normalise=False,
                                 usable_periods_only=usable_periods_only)
@@ -1005,7 +1007,8 @@ class SingleStationAnalysis(object):
                            database,
                            component="Geometric",
                            normalise=True,
-                           usable_periods_only=True):
+                           usable_periods_only=True,
+                           nodal_plane_index=1):
         """
         Calculates the total, inter-event and within-event residuals for
         each site. The inter-event residuals are computed using the records
@@ -1021,6 +1024,9 @@ class SingleStationAnalysis(object):
         :param usable_periods_only: If True, leave out the SA values beyond the
                                     longest usable period of their record (see
                                     Residuals.compute_residuals).
+        :param nodal_plane_index: 1 or 2 for the first or second nodal plane of
+                                  each event, or 0 for the idealised dip and rake
+                                  of its mechanism type
         """
         self.normalise = normalise
         self.site_residuals = []
@@ -1032,13 +1038,14 @@ class SingleStationAnalysis(object):
             raise ValueError(f"The following sites are not within the database: "
                              f"{', '.join(missing)}")
         event_terms = self._get_event_terms(
-            database, component, usable_periods_only)
+            database, component, usable_periods_only, nodal_plane_index)
         for site_id in self.site_ids:
             site_db = selector.select_from_site_id(site_id, as_db=True)
             # Use a deep copied gmpe list to avoid recursive GMM instantiation
             # issues when using check_gsim_list within Residuals obj's init
             resid = Residuals(self.frozen_gmpe_list, self.imts)
             resid.compute_residuals(site_db,
+                                    nodal_plane_index=nodal_plane_index,
                                     component=component,
                                     normalise=normalise,
                                     event_terms=event_terms,
