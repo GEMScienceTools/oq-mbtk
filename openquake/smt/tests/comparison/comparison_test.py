@@ -368,6 +368,26 @@ class ComparisonTestCase(unittest.TestCase):
             missing = get_last('IdiniEtAl2017SInter', {})
         self.assertNotEqual(get_last('IdiniEtAl2017SInter', {'soiltype': 3}), missing)
 
+    def test_vs30measured(self):
+        """
+        Check that the vs30 is inferred if this is not specified in the toml, and
+        that it can be set as measured (which modifies both the median and the
+        sigma of the ESHM20 version of the Kotha et al. (2020) GMM).
+        """
+        def get_results(site):
+            pth = self.get_config({'KothaEtAl2020ESHM20': {}}, site=site)
+            return [self.get_curves(pth), self.get_spectra(pth)]
+
+        for default, inferred, measured in zip(get_results({}),
+                                               get_results({'vs30measured': False}),
+                                               get_results({'vs30measured': True})):
+            pd.testing.assert_frame_equal(default, inferred)
+            ratios = [self.get_median(df) / df.filter(like='Minus').iloc[:, 0].astype(float)
+                      for df in (inferred, measured)] # exp(sigma)
+            self.assertTrue(np.all(ratios[1] < ratios[0]))
+            self.assertFalse(np.any(np.isclose(self.get_median(measured),
+                                               self.get_median(inferred), rtol=0.01)))
+
     def test_rup_file(self):
         """
         Check that the provision of an OQ rupture in XML or CSV format is

@@ -380,7 +380,7 @@ def att_curves(gmpe,
              'z2pt5': z2pt5,
              'z1pt4': z1pt4,
              'backarc': volc_back_arc,
-             'vs30measured': False,
+             'vs30measured': False, # Inferred unless given in site_params
              'region': eshm20_region, # Name of the OQ site param for the ESHM20 region
              **(site_params or {})}
 

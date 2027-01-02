@@ -405,7 +405,7 @@ Comparing GMPEs
 
    GMPEs are defined in natural log (ln) units, so each logic tree is computed as the weighted mean of the ln of the predictions of its GMPEs. The exponential of this mean is then plotted and exported. The median plus sigma and median minus sigma curves are computed in the same way if ``Nstd`` is larger than 0. A logic tree is only computed for the intensity measures supported by all of its GMPEs. Macroseismic intensities (``MMI`` and ``JMA``) are an exception to the above, because the GMPEs do not provide them in ln units. The logic trees are therefore computed from the values themselves, which are plotted on linear axes.
    
-   In the comparison module ``.toml`` file the user must specify the source parameters (here compressional thrust faulting, Mw 5 to Mw 7), site parameters (e.g. vs30), and some GMPEs to evaluate in the specified ground-shaking scenarios.
+   In the comparison module ``.toml`` file the user must specify the source parameters (here compressional thrust faulting, Mw 5 to Mw 7), site parameters (e.g. vs30), and some GMPEs to evaluate in the specified ground-shaking scenarios. All of the available options are within the example below and within the ``.toml`` file of the Comparison module demo (``openquake\smt\demos\demo_input_files\demo_comparison.toml``), in which the optional ones are set to their default values. The ``rup_file`` and ``gmc_xml`` keys are commented out within the demo because they replace ``source_properties`` and ``models``.
 
    The Comparison module leverages the OpenQuake Engine to construct a finite rupture from the provided source information in the ``.toml`` file, which ensures the distance metrics required for a given GMPE (e.g. rrup, rjb) are always available when computing the ground-motions in the given ground-shaking scenario. Some GMPEs also require site parameters which are not within the example below (e.g. ``siteclass``, ``soiltype`` or ``slope``). A warning is raised if one of them is missing, because OpenQuake then sets it to zero. If ``ztor`` is not specified and the rupture would extend above the surface for the given magnitude and depth, the rupture is moved down so that its top edge is at the surface. If a rupture is provided using the ``rup_file`` key then its magnitude and depth are used in all of the plots, including the Sammon Maps, dendrograms and matrix plots.
    
@@ -422,8 +422,10 @@ Comparing GMPEs
 
         [site_properties] # Specify site properties (vs30 must be specified - the others are proxied if key is missing)
         vs30 = 800
+        vs30measured = false # true if the vs30 is measured, or false if it is inferred (default if key is missing)
         z1pt0 = -999  # (m) - if -999 compute from each GMM's own vs30 to z1pt0 relationship
         z2pt5 = -999  # (km) - if -999 compute from each GMM's own vs30 to z2pt5 relationship
+        z1pt4 = -999  # (m) - if -999 compute from the vs30 (only used by MorikawaFujiwara2013)
         up_or_down_dip = 1 # 1 = down-dip (hanging wall), 0 = up-dip (footwall)
         volc_back_arc = false # true or false
         eshm20_region = 0 # Residual attenuation cluster to use for KothaEtAl2020ESHM20
@@ -504,7 +506,7 @@ Comparing GMPEs
         [custom_plotting]
         custom_colors_flag = false # Set to true for custom colours in plots
         custom_colors_list = ['lime', 'dodgerblue', 'gold', '0.8']
-        custom_lt_labels = "{'lt_gmc_1': 'updated LT', 'lt_gmc_2': 'original LT'}" # Dict (as a string) specifying custom label for each LT (optional)
+        custom_lt_labels = "{'lt_gmc_1': 'updated LT', 'lt_gmc_2': 'original LT'}" # Dict (as a string) of the label of each LT ("{}" = default labels)
             
 3. Trellis Plots 
 

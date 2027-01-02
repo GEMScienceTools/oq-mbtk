@@ -11,11 +11,14 @@ Nstd = 0 # Number of sigma above and below the median to also plot (0 = median o
 
 [site_properties] # Specify site properties (vs30 must be specified - the others are proxied if key is missing)
 vs30 = 800
+vs30measured = false # true if the vs30 is measured, or false if it is inferred (default if key is missing)
 z1pt0 = -999  # (m) - if -999 compute from each GMM's own vs30 to z1pt0 relationship
 z2pt5 = -999  # (km) - if -999 compute from each GMM's own vs30 to z2pt5 relationship
+z1pt4 = -999  # (m) - if -999 compute from the vs30 (only used by MorikawaFujiwara2013)
 up_or_down_dip = 1 # 1 = down-dip (hanging wall), 0 = up-dip (footwall)
 volc_back_arc = false # true or false
 eshm20_region = 0 # Residual attenuation cluster to use for KothaEtAl2020ESHM20
+# Any other OpenQuake site parameter which a GMPE requires can be added too e.g. siteclass = "C"
 
 [source_properties] # Characterise EQ as finite rupture
 lon = 0
@@ -28,6 +31,10 @@ depths = [20,25,30] # depth per magnitude of the trellis, response spectra and r
 ztor = -999 # List with one ztor (km) per magnitude, or set to -999 to NOT consider
 aratio = 2 # If set to -999 the user-provided trt string will be used to assign a trt-dependent aratio
 trt = -999 # Either -999 to use provided aratio OR specify a trt string to assign a trt-dependent proxy
+
+# Uncomment to use an OQ rupture instead of the info in "source_properties"
+# [rup_file]
+# fname = "rup.xml" # Can be an XML or CSV format OQ rupture
 
 [euclidean_analysis] # Mags/depths for Sammons maps, matrix plots and clustering (can omit if unneeded)
 mag_spacing = 0.1
@@ -80,6 +87,14 @@ lt_weight_gmc2_plot_lt_only = 0.50
 # Also specify a GMM to compute ratios of the attenuation against (GMM/baseline)
 [ratios_baseline_gmm.BooreEtAl2020]
 
+# Uncomment to use the GMMs in an XML instead of those in the "models" key
+# [gmc_xml]
+# fname = "gmc.xml" # Path to a regular OQ GMC XML which inherently has a weight per GMM
+# trt = "Active Shallow Crust" # GMC LT to use from the provided XML (or set to "all" to use all LTs)
+# plot_lt_only = false # If false plot the individual GMMs, if true then plot only the weighted mean LTs
+# other_gmpes = ["[ChiouYoungs2014]\nregion='JPN'", "KothaEtAl2020ESHM20"] # Other GMMs to plot
+
 [custom_plotting]
 custom_colors_flag = false # Set to true for custom colours in plots
 custom_colors_list = ['lime', 'dodgerblue', 'gold', '0.8']
+custom_lt_labels = "{}" # Dict (as a string) of the label of each LT e.g. "{'lt_gmc_1': 'updated LT'}" ("{}" = default labels)
