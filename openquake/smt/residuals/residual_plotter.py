@@ -166,6 +166,14 @@ class BaseResidualPlot(object):
         fig.set_layout_engine('tight')
         for tloc, res_type in enumerate(data, 1): # One row per residual type
             self._residual_plot(fig.add_subplot(len(data), 1, tloc), data[res_type], res_type)
+        self._save_figure(fig)
+
+    def _save_figure(self, fig):
+        """
+        Align the y-axis labels of the plots and save the figure.
+        """
+        fig.align_ylabels()
+        fig.draw_without_rendering() # The first layout can change the ticks
         plt.savefig(self.filename)
         plt.close()
 
@@ -886,8 +894,7 @@ class IntraEventResidualWithSite(SingleStationPlot):
         self._plot_deltaW_es(fig.add_subplot(311))
         self._plot_deltaS2S_s(fig.add_subplot(312))
         self._plot_deltaWS_es(fig.add_subplot(313))
-        plt.savefig(self.filename)
-        plt.close()
+        self._save_figure(fig)
 
     def _get_component(self, component):
         """
@@ -908,6 +915,13 @@ class IntraEventResidualWithSite(SingleStationPlot):
         """
         gmm_label = get_gmpe_label(self.residuals.gmpe_list[self.gmpe])
         return f"[{gmm_label}] - {self.imt} ({sigma})"
+
+    def _add_legend(self, ax):
+        """
+        Add the legend to the right of the axis so that it does not cover any
+        of the sites.
+        """
+        ax.legend(loc='center left', bbox_to_anchor=(1.01, 0.5), fontsize=12)
 
     def _plot_deltaW_es(self, ax):
         """
@@ -936,7 +950,7 @@ class IntraEventResidualWithSite(SingleStationPlot):
         ax.plot(xvals, np.full(len(xvals), -phi), 'k--', linewidth=2, label=r'+/- $\phi$')
         self.set_site_axis(ax, deltaW_es, self._get_label(r'$\delta W_{es}$'),
                            self._get_title("Std Dev = %8.5f" % phi))
-        ax.legend(loc='upper right', fontsize=12)
+        self._add_legend(ax)
 
     def _plot_deltaS2S_s(self, ax):
         """
@@ -957,7 +971,7 @@ class IntraEventResidualWithSite(SingleStationPlot):
                 "k-", linewidth=2, label=r'Mean $\delta S2S_S$')
         self.set_site_axis(ax, deltaS2S_s, self._get_label(r'$\delta S2S_S$'),
                            self._get_title(r'$\phi_{S2S}$ = %8.5f' % phi_S2S))
-        ax.legend(loc='upper right', fontsize=12)
+        self._add_legend(ax)
 
     def _plot_deltaWS_es(self, ax):
         """
@@ -975,4 +989,4 @@ class IntraEventResidualWithSite(SingleStationPlot):
             ax, deltaWS_es,
             self._get_label(r'$\delta WS_{es} = \delta W_{es} - \delta S2S_S$', "\n"),
             self._get_title(r'$\phi_{SS}$ = %8.5f' % phi_ss))
-        ax.legend(loc='upper right', fontsize=12)
+        self._add_legend(ax)

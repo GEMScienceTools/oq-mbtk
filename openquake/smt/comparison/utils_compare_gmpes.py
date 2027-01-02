@@ -351,6 +351,7 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
         ax.plot([], [], color='k', linewidth=1.5, label='Flatfile Spectra')
     out = os.path.join(output_directory, 'ResponseSpectra.png')
     ax.legend(loc="center left", bbox_to_anchor=bbox_coo, fontsize=fs)
+    fig.align_ylabels()
     fig.savefig(out, bbox_inches='tight', dpi=200, pad_inches=0.2)
     pyplot.close()
 
@@ -848,6 +849,7 @@ def save_curves(ax, fname):
     Add the legend to the trellis or ratio plots and save them.
     """
     ax.legend(loc="center left", bbox_to_anchor=(1.1, 1.05), fontsize='16')
+    ax.figure.align_ylabels()
     pyplot.savefig(fname, bbox_inches='tight', dpi=200, pad_inches=0.2)
     pyplot.close()
 
