@@ -1,0 +1,39 @@
+smt.tests package
+=================
+
+Subpackages
+-----------
+
+.. toctree::
+   :maxdepth: 4
+
+   smt.tests.comparison
+   smt.tests.demos
+   smt.tests.residuals
+
+Submodules
+----------
+
+smt.tests.helpers module
+------------------------
+
+.. automodule:: smt.tests.helpers
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+smt.tests.utils\_test module
+----------------------------
+
+.. automodule:: smt.tests.utils_test
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+Module contents
+---------------
+
+.. automodule:: smt.tests
+   :members:
+   :show-inheritance:
+   :undoc-members:

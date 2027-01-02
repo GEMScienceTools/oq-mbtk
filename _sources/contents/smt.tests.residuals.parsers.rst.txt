@@ -1,0 +1,21 @@
+smt.tests.residuals.parsers package
+===================================
+
+Submodules
+----------
+
+smt.tests.residuals.parsers.flatfile\_parsers\_test module
+----------------------------------------------------------
+
+.. automodule:: smt.tests.residuals.parsers.flatfile_parsers_test
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+Module contents
+---------------
+
+.. automodule:: smt.tests.residuals.parsers
+   :members:
+   :show-inheritance:
+   :undoc-members:
