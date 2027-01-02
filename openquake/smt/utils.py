@@ -20,6 +20,7 @@ Utilities used throughout the SMT (both Comparison and Residuals Module)
 """
 import os
 import re
+import toml
 import numpy as np
 from scipy.constants import g
 from shapely.geometry import box
@@ -47,13 +48,17 @@ _GMPETABLE_REGEX = re.compile(r'^GMPETable\(([^)]+?)\)$')
 # Value given instead of a missing value in some flatfiles
 MISSING = -999
 
-# GEM Global Flatfile Mappings
+# Conversion factors
 CMS2_TO_G = 1/980.665
 CMS_TO_GSEC = 1/980.665
-SA_PERIODS = [ # Periods of SA within the flatfile
+
+# Periods of SA within the GEM flatfile
+SA_PERIODS = [
     0.01, 0.025, 0.04, 0.05, 0.07, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4,
     0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0,
     2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+
+# Columns of the distances and the (RotD50) intensity measures in the GEM flatfile
 GEM_FF_MAPPINGS = {
     # Dist types: dist cols
     "repi": "epi_dist",
@@ -301,14 +306,9 @@ def full_dtype_gmm():
     for returning all distance metrics from a ctx (otherwise only
     the distance types used by the given GMM are returned).
     """
-    core_r_types = [
-        'repi', 'rrup', 'rjb', 'rhypo', 'rx', "ry0", "rvolc", "azimuth"]
     gmpe = valid.gsim("DummyGMPE")
-    orig_r_types = list(gmpe.REQUIRES_DISTANCES)
-    for core in core_r_types:
-        if core not in orig_r_types:
-            orig_r_types.append(core)
-    gmpe.REQUIRES_DISTANCES = frozenset(orig_r_types)
+    gmpe.REQUIRES_DISTANCES = frozenset(
+        ['repi', 'rrup', 'rjb', 'rhypo', 'rx', 'ry0', 'rvolc', 'azimuth'])
     return gmpe
 
 
@@ -380,7 +380,22 @@ def get_interpolated_period(target_period, periods, values):
         (np.log10(target_period) - np.log10(periods[lval])) * d_y / d_x)
 
 
-### Utils for managing GMMs in the Residuals Module ###
+### Utils for managing GMMs ###
+def get_gmm_string(key, models):
+    """
+    Return the string required to create the OpenQuake GSIM of a GMM which is
+    specified in a toml.
+
+    :param key: key of the GMM, which can start with a number if the GMM is
+        specified more than once (e.g. "1-KothaEtAl2020ESHM20")
+    :param models: dictionary of the arguments of each GMM in the toml
+    """
+    gmm = f"[{re.sub(r'^[0-9]+-', '', key)}] "
+    if models[key]:
+        gmm += '\n' + toml.dumps(models[key])
+    return gmm.strip()
+
+
 def check_gsim_list(gsim_list):
     """
     Check the GSIM models or strings in `gsim_list`, and return a dict of

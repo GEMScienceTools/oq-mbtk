@@ -26,7 +26,7 @@ INPUTS = os.path.join(BASE, 'demo_input_files', 'demo_residuals.toml')
 # Specify dataset
 FLATFILE = os.path.join(BASE, 'demo_input_files', 'demo_flatfile.csv')
 
-# Specify horizontal component definition to use for observations
+# Specify component to use for observations
 COMP = 'Geometric'
 
 # Specify output folder
@@ -39,33 +39,30 @@ def make_database(flatfile, out_dir):
     """
     # Specify new directory for the database
     database_dir = os.path.join(out_dir, 'database')
-            
+
     # Parse the flatfile
     ESMFlatfileParserURL.autobuild("000", 'db', database_dir, flatfile)
-            
-    return database_dir
+
+    # Load the database
+    with open(os.path.join(database_dir, 'database.pkl'), "rb") as f:
+        return pickle.load(f)
 
 
-def get_residuals(database_dir, gmms_imts, comp, out_dir):
+def get_residuals(database, gmms_imts, comp, out_dir):
     """
     Get the residuals for the requested GMMs and intensity
     measure types.
     """
-    # Get inputs
-    database_file = os.path.join(database_dir, 'database.pkl')
-    database = pickle.load(open(database_file,"rb")) 
-
     # Get residuals
     residuals = res.Residuals.from_toml(gmms_imts)
     residuals.compute_residuals(database, component=comp)
 
     # Export the residuals to a text file
-    exp_dir = os.path.join(out_dir, f"residuals_hrz_comp_def_of_{comp.lower()}.txt")
-    residuals.export_residuals(exp_dir)
+    fname = os.path.join(out_dir, f"residuals_hrz_comp_def_of_{comp.lower()}")
+    residuals.export_residuals(f"{fname}.txt")
 
     # Pickle the residuals too
-    exp_dir = os.path.join(out_dir, f"residuals_hrz_comp_def_of_{comp.lower()}.pkl")
-    residuals.pickle_residuals(exp_dir)
+    residuals.pickle_residuals(f"{fname}.pkl")
 
     # Export magnitude distance plot and geographical coverage of eqs/stations
     mag_dist = os.path.join(out_dir, 'mag_dist.png')
@@ -163,19 +160,16 @@ def main(flatfile=FLATFILE,
     os.makedirs(out_dir)
 
     # Parse flatfile into a database
-    database_dir = make_database(flatfile, out_dir)
-     
+    database = make_database(flatfile, out_dir)
+
     # Get the residuals
-    res = get_residuals(database_dir, gmms_imts, comp, out_dir)
+    residuals = get_residuals(database, gmms_imts, comp, out_dir)
 
     # Make the plots
-    make_residual_plots(res, out_dir)
+    make_residual_plots(residuals, out_dir)
 
     # Compute ranking metrics
-    calc_ranking_metrics(res, out_dir)
-
-    # Remove the database to save disk space
-    shutil.rmtree(database_dir)
+    calc_ranking_metrics(residuals, out_dir)
 
     # Print that workflow has finished
     print("Residual analysis workflow successfully completed.")

@@ -21,7 +21,6 @@ Module to get GMPE residuals.
 import warnings
 import pickle
 import copy
-import re
 import toml
 import numpy as np
 import pandas as pd
@@ -34,7 +33,10 @@ from openquake.baselib.node import Node as N
 from openquake.hazardlib.gsim_lt import GsimLogicTree
 
 from openquake.smt.residuals.sm_database_selector import SMRecordSelector
-from openquake.smt.utils import CMS_TO_GSEC, convert_accel_units, check_gsim_list
+from openquake.smt.utils import (CMS_TO_GSEC,
+                                 check_gsim_list,
+                                 convert_accel_units,
+                                 get_gmm_string)
 
 
 ALL_SIGMA = frozenset({'Inter event', 'Intra event', 'Total'})
@@ -83,45 +85,16 @@ EXPORT_NAMES = {"custom_site_id": "st_code",
 ### Util functions
 def get_gmm_from_toml(key, config):
     """
-    Get a GMM from a TOML file.
+    Get a GMM from the configuration loaded from a TOML file.
     """
+    gmm_string = get_gmm_string(key, config['models'])
+
     # ModifiableGMPE is not implemented for use in res module
-    if key == "ModifiableGMPE":
+    if gmm_string.startswith("[ModifiableGMPE]"):
         raise ValueError("The use of ModifiableGMPE is not "
-        "supported within the residuals module.")
+                         "supported within the residuals module.")
 
-    # If the key contains a number we take the second part
-    if re.search("^\\d+\\-", key):
-        tmp = re.sub("^\\d+\\-", "", key)
-        value = f"[{tmp}] "
-    else:
-        value = f"[{key}] "
-    if len(config['models'][key]):
-        config['models'][key].pop('style', None)
-        value += '\n' + str(toml.dumps(config['models'][key]))
-
-    # Get GMM
-    gmm = valid.gsim(value.strip())
-
-    # HACK: Also make sure still retrieving any rup, dist and site
-    # params only specified in the parent class (sometimes the use
-    # of gsim aliases means they are not added as expected)
-    parent = gmm.__class__.__bases__[0]
-    if parent.__name__ != "GMPE": # Must be a subclass
-        # Rup params
-        for par in parent.REQUIRES_RUPTURE_PARAMETERS:
-            if par not in gmm.REQUIRES_RUPTURE_PARAMETERS:
-                gmm.REQUIRES_RUPTURE_PARAMETERS |= {par}
-        # Site params
-        for par in parent.REQUIRES_SITES_PARAMETERS:
-            if par not in gmm.REQUIRES_SITES_PARAMETERS:
-                gmm.REQUIRES_SITES_PARAMETERS |= {par}
-        # Dist params
-        for par in parent.REQUIRES_DISTANCES:
-            if par not in gmm.REQUIRES_DISTANCES:
-                gmm.REQUIRES_DISTANCES |= {par}
-
-    return gmm
+    return valid.gsim(gmm_string)
 
 
 def get_gmms_and_imts_from_toml(filename):
@@ -446,18 +419,16 @@ class Residuals(object):
         cmakers = {gmpe: simple_cmaker([gsim], self.imts)
                    for gmpe, gsim in self.gmpe_list.items()}
 
-        # Contexts is in either case a list of dictionaries
+        # Each context is a dictionary with the records of an event
         self.contexts = []
         for context in contexts:
             # If units are acceleration (admitted in cm/s/s) to g
-            for a_imt in accel_imts:
-                context['Observations'][
-                    a_imt] = convert_accel_units(
-                        context['Observations'][a_imt], 'cm/s/s', 'g')
+            obs = context["Observations"]
+            for imtx in accel_imts:
+                obs[imtx] = convert_accel_units(obs[imtx], 'cm/s/s', 'g')
             # CAV is admitted in cm/s, but the GMMs give it in g-sec
             if "CAV" in self.imts:
-                context['Observations']["CAV"] = (
-                    context['Observations']["CAV"] * CMS_TO_GSEC)
+                obs["CAV"] = obs["CAV"] * CMS_TO_GSEC
             # Get the expected ground motions from GMMs
             context = self.get_exp_motions(context, cmakers)
             context = self.calculate_residuals(context, normalise, event_terms)
@@ -495,25 +466,19 @@ class Residuals(object):
         Calculate the expected ground motions from the context using the
         ContextMaker of each GMM.
         """
-        # Get expected
-        exp = {gmpe: {} for gmpe in self.gmpe_list}
-        for gmpe in self.gmpe_list:
-            exp[gmpe] = {imtx: {} for imtx in self.imts}
-            gsim = self.gmpe_list[gmpe]
+        exp = {gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
+        for gmpe, gsim in self.gmpe_list.items():
             # Get expected motions
             mean_stds = get_mean_stds(context["Ctx"], cmakers[gmpe])
             for idx_imt, imtx in enumerate(self.imts):
-                mean, *stddev = mean_stds[:, idx_imt]
                 keep = context["Retained"][imtx]
-                mean = mean[keep]
+                mean, *stddev = mean_stds[:, idx_imt, keep]
                 if np.isnan(mean).any():
                     missing = get_missing_params(gsim, context["Ctx"])
                     raise ValueError(
                         f"{get_gmpe_str(gmpe)} gives nans for {imtx} and event "
                         f"{context['EventID']} (missing parameters: "
                         f"{', '.join(missing) or 'none'})")
-                for idx_comp, comp in enumerate(stddev):
-                    stddev[idx_comp] = comp[keep]
                 # If no sigma for the GMM residuals can't be computed
                 if np.all(stddev[0] == 0.) and len(keep) > 0:
                     gs = str(gmpe).split('(')[0]
@@ -622,7 +587,7 @@ class Residuals(object):
 
     def get_residual_statistics_for(self, gmpe, imtx):
         """
-        Retreives the mean and standard deviation values of the residuals for
+        Retrieves the mean and standard deviation values of the residuals for
         a given gmpe and imtx.
         """
         residuals = self.residuals[gmpe][imtx]
@@ -745,41 +710,30 @@ class Residuals(object):
                      "equal": None}
 
         # Check weight metric is valid
-        if weight_metric not in score_map.keys():
+        if weight_metric not in score_map:
             raise ValueError(f"An invalid weight metric has been "
                              f"specified for GMC XML exporting - "
-                             f"must be in {list(score_map.keys())}")
-        
-        # Check required weights are in residuals obj
-        if weight_metric != "equal":
-            if not hasattr(self, score_map[weight_metric]):
-                raise ValueError(
-                    f"Cannot use {weight_metric} weights because "
-                    f"{score_map[weight_metric]} attribute is missing "
-                    f"from residuals obj (you must first compute the "
-                    f"{weight_metric}-based weights).")
+                             f"must be in {list(score_map)}")
 
-        # Get the weights
-        if weight_metric != "equal":
-            weights = getattr(self, score_map[weight_metric])
-        else:
+        # Get the weight of each GMM
+        if weight_metric == "equal":
             weights = {gmm: 1/len(self.gmpe_list) for gmm in self.gmpe_list}
-        
+        elif hasattr(self, score_map[weight_metric]):
+            averages = getattr(self, score_map[weight_metric]).loc['Avg over imts']
+            weights = {gmm: averages[f"{gmm} {weight_metric}-based weight"]
+                       for gmm in self.gmpe_list}
+        else:
+            raise ValueError(
+                f"Cannot use {weight_metric} weights because "
+                f"{score_map[weight_metric]} attribute is missing "
+                f"from residuals obj (you must first compute the "
+                f"{weight_metric}-based weights).")
+
         # Make a branch for each GMM
-        branches = []
-        for idx_gmm, gmm in enumerate(self.gmpe_list):
-            if weight_metric != "equal":
-                wei = weights[f"{gmm} {weight_metric}-based weight"]['Avg over imts']
-            else:
-                wei = weights[gmm]
-        
-            # Make the branch
-            branch = N('logicTreeBranch', {'branchID': f'b{idx_gmm}'}, 
-                        nodes=[N('uncertaintyModel', text=str(gmm)),
-                               N('uncertaintyWeight', text=str(wei))])
-            
-            # Store
-            branches.append(branch)
+        branches = [N('logicTreeBranch', {'branchID': f'b{idx_gmm}'},
+                      nodes=[N('uncertaintyModel', text=str(gmm)),
+                             N('uncertaintyWeight', text=str(wei))])
+                    for idx_gmm, (gmm, wei) in enumerate(weights.items())]
 
         # Make an LT
         lt = N('logicTree', {'logicTreeID': 'lt1'},
@@ -832,7 +786,8 @@ class Residuals(object):
     def _get_stacked_values(self, gmpe, imts):
         """
         Stack the observed values, the expected values (both in natural log)
-        and the total sigma of each record over the given IMTs.
+        and the total sigma over the given IMTs (only of the records which have
+        an observed value).
         """
         obs, exp, std = [], [], []
         for imtx in imts:
@@ -948,21 +903,11 @@ class Residuals(object):
         # Midpoint quantiles give deterministic model samples
         quantiles = norm.ppf((np.arange(num_samples) + 0.5) / num_samples)
 
-        # Create store of values per gmm
-        stoch_area_store = {gmpe: {} for gmpe in self.gmpe_list}
-
-        # Iterate over the GMMs
+        # Get the value per GMM and IMT
+        self.stoch_areas_wrt_imt = {gmpe: {} for gmpe in self.gmpe_list}
         for gmpe in self.gmpe_list:
-            stoch_area_wrt_imt = {}
-
-            # Iterate over the IMTs
             for imtx in self.imts:
                 obs, exp, std = self._get_stacked_values(gmpe, [imtx])
-
-                # Take only the finite obs
-                assert len(obs) == len(exp) == len(std)
-                idx_f = np.isfinite(obs)
-                obs, exp, std = obs[idx_f], exp[idx_f], std[idx_f]
 
                 # Get the model distribution including total aleatory sigma
                 model_samples = exp[:, None] + std[:, None] * quantiles
@@ -974,14 +919,8 @@ class Residuals(object):
                 stoch_area = np.mean(np.abs(
                     sorted_samples.reshape(model_samples.shape) - np.sort(obs)[:, None]))
 
-                # Store the stoch area per imt for given gmm
-                stoch_area_wrt_imt[imtx] = max(1E-09, stoch_area)
-
-            # Store for given gmm
-            stoch_area_store[gmpe] = stoch_area_wrt_imt
-
-        # Add to residuals object
-        self.stoch_areas_wrt_imt = stoch_area_store
+                # Store the stoch area (above zero because the weights are 1/value)
+                self.stoch_areas_wrt_imt[gmpe][imtx] = max(1E-09, stoch_area)
 
 
 class SingleStationAnalysis(object):
@@ -993,8 +932,7 @@ class SingleStationAnalysis(object):
         self.site_ids = site_id_list
         if len(self.site_ids) < 1:
             raise ValueError('No sites meet record threshold for analysis.')
-        # Copy the GMMs to avoid recursive issues with check_gsim_list 
-        self.frozen_gmpe_list = copy.deepcopy(gmpe_list) 
+        self.input_gmpe_list = gmpe_list # Used to make each Residuals object
         self.gmpe_list = check_gsim_list(gmpe_list)
         self.imts = imts
         self.normalise = True # Updated when computing the residuals
@@ -1015,7 +953,7 @@ class SingleStationAnalysis(object):
         Get the inter-event residuals (in natural-log units) of each event using
         the records of all of the stations in the database.
         """
-        resid = Residuals(self.frozen_gmpe_list, self.imts)
+        resid = Residuals(self.input_gmpe_list, self.imts)
         resid.compute_residuals(database,
                                 nodal_plane_index=nodal_plane_index,
                                 component=component,
@@ -1047,6 +985,8 @@ class SingleStationAnalysis(object):
         of all of the stations in the database (i.e. not only those of the
         sites considered in the single station analysis).
 
+        :param database: Database with the records of all of the stations (see
+                         Residuals.compute_residuals).
         :param component: Component of the observed values (see
                           Residuals.compute_residuals).
         :param normalise: If True, divide total, inter-event and intra-event
@@ -1075,9 +1015,7 @@ class SingleStationAnalysis(object):
             database, component, usable_periods_only, nodal_plane_index)
         for site_id in self.site_ids:
             site_db = selector.select_from_site_id(site_id, as_db=True)
-            # Use a deep copied gmpe list to avoid recursive GMM instantiation
-            # issues when using check_gsim_list within Residuals obj's init
-            resid = Residuals(self.frozen_gmpe_list, self.imts)
+            resid = Residuals(self.input_gmpe_list, self.imts)
             resid.compute_residuals(site_db,
                                     nodal_plane_index=nodal_plane_index,
                                     component=component,
@@ -1134,7 +1072,7 @@ class SingleStationAnalysis(object):
                     # Get deltaWS_es (within-site residual - eq 9)
                     deltaWS_es = deltaW_es - deltaS2S_s
                     
-                    # Get phi_ss,s for given station (i.e. std of deltaWS_es- eq 11)
+                    # Get phi_ss,s for given station (i.e. std of deltaWS_es - eq 11)
                     # NOTE: it is nan if there are less than two records
                     phi_ss_s = np.std(deltaWS_es, ddof=1) if n_events > 1 else np.nan
                     

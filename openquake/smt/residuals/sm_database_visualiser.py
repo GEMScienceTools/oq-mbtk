@@ -109,9 +109,7 @@ def get_mags_dists_vs30s(db1, dist_type):
 def db_mag_dist_vs30(db1, dist_type, filename):
     """
     Creates a plot of magnitude versus distance for a strong
-    motion database.
-
-    Each record's Vs30 is colormapped.
+    motion database. The records are coloured by their Vs30.
     """
     mags, dists, vs30s = get_mags_dists_vs30s(db1, dist_type)
     norm_vs30 = mcolors.Normalize(np.min(vs30s), np.max(vs30s))
@@ -127,8 +125,8 @@ def db_mag_dist_vs30(db1, dist_type, filename):
 
 def db_geographical_coverage(db1, filename):
     """
-    Creates a plot of the locations of event epicenters and station
-    locations for a strong motion database.
+    Creates a map of the event epicenters and the station locations
+    for a strong motion database.
     """
     fig = plt.figure(figsize=(10, 10))
     ax = fig.add_subplot(111)
@@ -161,31 +159,42 @@ def _site_selection(db1, site_class, classifier):
             if lower <= rec.site.vs30 < upper]
 
 
+def _plot_mag_dist_by_group(groups, dist_type, title, filename, ncol=1):
+    """
+    Plot magnitude versus distance with a different colour for each of the
+    given groups (pairs of the label and the database of each one).
+    """
+    plt.figure()
+    for label, group in groups:
+        mags, dists, _ = get_mags_dists_vs30s(group, dist_type)
+        plt.plot(dists, mags, "o", mec='k', mew=0.5, label=label)
+    set_mag_dist_axes(dist_type)
+    plt.legend(ncol=ncol, loc="lower right", numpoints=1)
+    plt.title(title, fontsize=18)
+    plt.savefig(filename)
+    plt.close()
+
+
 def db_mag_dist_vs30_by_site(db1,
                              dist_type,
                              filename,
                              classification="NEHRP"):
     """
-    Plot magnitude-distance comparison by site NEHRP or Eurocode 8
-    Site class.
+    Plot magnitude-distance comparison by NEHRP or Eurocode 8 (EC8)
+    site class.
     """
     if classification not in SITE_BOUNDS:
         raise ValueError("Unrecognised Site Classifier!")
     selector = SMRecordSelector(db1)
-    plt.figure()
+    groups = []
     for site_class in SITE_BOUNDS[classification]:
         site_idx = _site_selection(db1, site_class, classification)
         if site_idx:
-            site_db = selector.select_records(site_idx, as_db=True)
-            mags, dists, _ = get_mags_dists_vs30s(site_db, dist_type)
-            plt.plot(dists, mags, "o", mec='k',
-                     mew=0.5, label="Site Class %s" % site_class)
-    set_mag_dist_axes(dist_type)
-    plt.legend(ncol=2, loc="lower right", numpoints=1)
-    plt.title("Magnitude vs Distance (by %s Site Class)" % classification,
-              fontsize=18)
-    plt.savefig(filename)
-    plt.close()
+            groups.append(("Site Class %s" % site_class,
+                           selector.select_records(site_idx, as_db=True)))
+    _plot_mag_dist_by_group(
+        groups, dist_type, "Magnitude vs Distance (by %s Site Class)" % classification,
+        filename, ncol=2)
 
 
 def db_mag_dist_vs30_by_trt(db1, dist_type, filename):
@@ -193,13 +202,7 @@ def db_mag_dist_vs30_by_trt(db1, dist_type, filename):
     Plot magnitude-distance comparison by tectonic region.
     """
     selector = SMRecordSelector(db1)
-    plt.figure()
-    for trt in dict.fromkeys(rec.event.tectonic_region for rec in db1.records):
-        subdb = selector.select_trt_type(trt, as_db=True)
-        mags, dists, _ = get_mags_dists_vs30s(subdb, dist_type)
-        plt.plot(dists, mags, "o", mec='k', mew=0.5, label=trt or "Unknown")
-    set_mag_dist_axes(dist_type)
-    plt.title("Magnitude vs Distance by TRT", fontsize=18)
-    plt.legend(loc='lower right', numpoints=1)
-    plt.savefig(filename)
-    plt.close()
+    groups = [(trt or "Unknown", selector.select_trt_type(trt, as_db=True))
+              for trt in dict.fromkeys(rec.event.tectonic_region for rec in db1.records)]
+    _plot_mag_dist_by_group(
+        groups, dist_type, "Magnitude vs Distance by TRT", filename)

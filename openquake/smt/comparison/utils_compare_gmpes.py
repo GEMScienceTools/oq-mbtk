@@ -95,18 +95,18 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
 
     # Plot attenuation curves
     store_per_imt, store_per_lt = {}, {} # For exporting gmm att curves
-    fig = pyplot.figure(figsize=(len(config.mag_list)*5, len(config.imt_list)*4))
-    max_pred, min_pred, axs = [], [], []
+    _, axs = get_scenario_axes(config, config.imt_list)
+    max_pred, min_pred, log_axs = [], [], []
     for i, imt in enumerate(config.imt_list):
         unit = get_imtl_unit(imt)
         store_per_imt[imt] = {}
         for m, scenario in enumerate(scenarios):
             scenario_key = get_scenario_key(config, scenario)
 
-            # Add the axis
-            ax = fig.add_subplot(len(config.imt_list), len(config.mag_list), m+1+i*len(config.mag_list))
+            # Get the axis
+            ax = axs[i, m]
             if is_ln_imt(imt): # Macroseismic intensities have their own ylims
-                axs.append(ax)
+                log_axs.append(ax)
 
             # Per GMPE get attenuation curves
             lt_vals = {lt: [] for lt in lt_weights}
@@ -182,7 +182,7 @@ def plot_trellis_util(config, output_directory, obs_data_fname):
     if np.any(np.isfinite(max_pred)):
         maxy = np.nanmax(max_pred) # nan if a GMM does not support an IMT
         miny = np.nanmin(min_pred)
-        for log_ax in axs: log_ax.set_ylim(miny, 2*maxy) # Small buffer in log-space
+        for log_ax in log_axs: log_ax.set_ylim(miny, 2*maxy) # Small buffer in log-space
     if any_obs:
         # If any suitable data plotted add to legend
         ax.scatter([], [], color='k', marker='x', label='Flatfile Data')
@@ -231,7 +231,7 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
 
     # Get colours and make the figure
     colors = get_colors(config.custom_color_flag, config.custom_color_list)
-    fig = pyplot.figure(figsize=(len(config.mag_list)*5, len(config.dist_list)*4))
+    fig, axs = get_scenario_axes(config, config.dist_list)
 
     # Set dicts to store values
     lt_vals = {
@@ -251,8 +251,7 @@ def plot_spectra_util(config, output_directory, obs_spectra_fname, obs_data_fnam
     for d, dist in enumerate(config.dist_list):
         for m, (mag, depth_g, ztor_g) in enumerate(scenarios):
 
-            ax = fig.add_subplot(
-                len(config.dist_list), len(config.mag_list), m+1+d*len(config.mag_list))
+            ax = axs[d, m]
 
             # Scenario key
             sk = f"{config.dist_type}={dist}km, Mw={mag}, depth={depth_g}km, vs30={config.vs30}m/s"
@@ -389,12 +388,11 @@ def plot_ratios_util(config, output_directory):
 
     # Compute ratio curves
     colors = get_colors(config.custom_color_flag, config.custom_color_list)
-    fig = pyplot.figure(figsize=(len(config.mag_list)*5, len(config.imt_list)*4))
-    ratio_store, axs = [], []
+    _, axs = get_scenario_axes(config, config.imt_list)
+    ratio_store = []
     for i, imt in enumerate(config.imt_list):
         for m in range(len(scenarios)):
-            ax = fig.add_subplot(len(config.imt_list), len(config.mag_list), m+1+i*len(config.mag_list))
-            axs.append(ax)
+            ax = axs[i, m]
 
             # Plot GMM/baseline for each GMM
             b_mean = b_curves[m][1][imt][0]
@@ -413,7 +411,7 @@ def plot_ratios_util(config, output_directory):
             ax.grid(axis='both', which='both', alpha=0.5)
 
     # Finalise plots
-    for ax in axs: ax.set_ylim(1/2*np.nanmin(ratio_store), 2*np.nanmax(ratio_store)) # Small buffer in log-space
+    for ax in axs.flat: ax.set_ylim(1/2*np.nanmin(ratio_store), 2*np.nanmax(ratio_store)) # Small buffer in log-space
     save_curves(ax, os.path.join(output_directory, 'RatioPlots.png'))
 
 
@@ -559,14 +557,16 @@ def plot_sammons_util(imt_list,
     :param imt_list:
         A list e.g. ['PGA', 'SA(0.1)', 'SA(1.0)']
     :param gmpe_list:
-        A list e.g. ['BooreEtAl2014', 'CauzziEtAl2014']
+        Labels of the GMMs e.g. ['BooreEtAl2014', 'CauzziEtAl2014']
     :param mtxs:
         Matrix of predicted ground-motion (in natural log) for each gmpe per imt
     :param namefig:
         filename for outputted figure
+    :param custom_color_flag:
+        True to use the colors within custom_color_list
     :param mtxs_type:
-        type of predicted ground-motion matrix being computed in
-        compute_matrix_gmpes (either median or 84th or 16th percentile)
+        percentile of the predicted ground-motion within the matrices (a key of
+        PERCENTILES i.e. 'median', '84th_perc' or '16th_perc')
     :param lt_labels:
         Custom labels of the logic trees e.g. {'lt_gmc_1': 'Updated LT'}
     :return:
@@ -602,20 +602,7 @@ def plot_cluster_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type, lt_labels={
     """
     Plot hierarchical clusters for given run configuration. The weighted
     mean of the natural log of the GMPE predictions is plotted if GMM logic
-    tree weights are specified.
-    :param imt_list:
-        A list e.g. ['PGA', 'SA(0.1)', 'SA(1.0)']
-    :param gmpe_list:
-        A list e.g. ['BooreEtAl2014', 'CauzziEtAl2014']
-    :param mtxs:
-        Matrix of predicted ground-motion (in natural log) for each gmpe per imt
-    :param namefig:
-        filename for outputted figure
-    :param mtxs_type:
-        type of predicted ground-motion matrix being computed in
-        compute_matrix_gmpes (either median or 84th or 16th percentile)
-    :param lt_labels:
-        Custom labels of the logic trees e.g. {'lt_gmc_1': 'Updated LT'}
+    tree weights are specified. See plot_sammons_util for the arguments.
     :return:
         The linkage matrix of each IMT
     """
@@ -644,20 +631,8 @@ def plot_cluster_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type, lt_labels={
 
 def plot_matrix_util(imt_list, gmpe_list, mtxs, namefig, mtxs_type, lt_labels={}):
     """
-    Plot Euclidean distance matrices for given run configuration.
-    :param imt_list:
-        A list e.g. ['PGA', 'SA(0.1)', 'SA(1.0)']
-    :param gmpe_list:
-        A list e.g. ['BooreEtAl2014', 'CauzziEtAl2014']
-    :param mtxs:
-        Matrix of predicted ground-motion (in natural log) for each gmpe per imt
-    :param namefig:
-        filename for outputted figure.
-    :param mtxs_type:
-        type of predicted ground-motion matrix being computed in
-        compute_matrix_gmpes (either median or 84th or 16th percentile)
-    :param lt_labels:
-        Custom labels of the logic trees e.g. {'lt_gmc_1': 'Updated LT'}
+    Plot Euclidean distance matrices for given run configuration. See
+    plot_sammons_util for the arguments.
     :return:
         The matrix of Euclidean distances of each IMT
     """
@@ -692,6 +667,16 @@ def get_scenarios(config):
     """
     ztor = config.ztor if config.ztor != -999 else [None]*len(config.mag_list)
     return list(zip(config.mag_list, config.depth_list, ztor))
+
+
+def get_scenario_axes(config, rows):
+    """
+    Get the figure and the axes of the trellis, spectra or ratio plots, which
+    have a row for each of the given IMTs or distances and a column for each
+    scenario.
+    """
+    return pyplot.subplots(len(rows), len(config.mag_list), squeeze=False,
+                           figsize=(len(config.mag_list)*5, len(rows)*4))
 
 
 def get_curves(config, gmm, scenario, imts, maxR):
@@ -1062,9 +1047,8 @@ def spectra_logic_trees(config,
 
 def load_obs_spectra(obs_spectra_fname):
     """
-    If an obs spectra file has been specified get values from the csv
-    for comparison of observed spectra and spectra computed using GMPE
-    predictions.
+    Load the csv of an observed spectrum, which is plotted against the
+    spectra predicted by the GMPEs.
 
     Returns the spectra as a dataframe, the max period of the spectra,
     the earthquake ID and the station ID.
@@ -1072,7 +1056,7 @@ def load_obs_spectra(obs_spectra_fname):
     # Load the obs spectra
     obs_spectra = pd.read_csv(obs_spectra_fname)
 
-    # Get values from obs_spectra dataframe...
+    # Get the earthquake and station IDs (only needed in the first row)
     eq_id = str(obs_spectra['EQ ID'].iloc[0])
     st_id = str(obs_spectra['Station Code'].iloc[0])
 
@@ -1093,9 +1077,9 @@ def plot_obs_spectra(ax,
                      eq_id,
                      st_id):
     """
-    Check if an observed spectra must be plotted, and if so plot.
+    Plot the observed spectrum if one is provided. This is called for each
+    GMPE, but the spectrum is only plotted once (after that of the last GMPE).
     """
-    # Plot an observed spectra if inputted...
     if obs_spectra is not None and g == len(gmpe_list)-1:
 
         # Get rup params
@@ -1123,10 +1107,10 @@ def update_spectra_plots(ax, mag, depth_g, dist, vs30, d, m, dist_list, dist_typ
     Add titles and axis labels to spectra.
     """
     # Title
-    pyplot.title(
+    ax.set_title(
         f'Mw={mag}, depth={depth_g}km, {dist_type}={dist}km, vs30={vs30}m/s', fontsize=9.5)
 
-     # Bottom row only
+    # Bottom row only
     if d == len(dist_list)-1:
         ax.set_xlabel('Period (s)', fontsize=16)
 

@@ -322,11 +322,26 @@ def att_curves(gmpe,
                eshm20_region,
                site_params=None):
     """
-    Compute the ground-motion intensities for the given context created here.
+    Compute the attenuation curves of a GMM for the given scenario. The sites
+    are in a line which is perpendicular to the strike of the rupture.
 
+    :param gmpe:
+        A GSIM instance
+    :param ztor:
+        Depth to the top of the rupture in km (None if not specified)
+    :param oq_rup:
+        An OQ rupture to use instead of making one (None if not provided)
+    :param maxR:
+        Length of the line of sites in km
+    :param step:
+        Spacing of the sites in km
     :param imts:
         An IMT or a list of different IMTs. It is much faster to compute several
         IMTs in one call because they share the same rupture and sites
+    :param dist_type:
+        Type of the returned distances (repi, rrup, rjb or rhypo)
+    :param up_or_down_dip:
+        1 for sites which are down-dip (hanging wall) or 0 for up-dip (footwall)
     :param site_params:
         A dictionary of any other OQ site parameters (e.g. {'siteclass': 'C'})
     :return:
@@ -547,12 +562,12 @@ def to_linear(vals, imt):
     return np.exp(vals) if is_ln_imt(imt) else vals
 
 
-def get_imtl_unit(i):
+def get_imtl_unit(imt):
     """
     Return a string of the intensity measure type's physical units of
     measurement.
     """
-    name = str(i).split('(')[0] # Drop the period or frequency
+    name = str(imt).split('(')[0] # Drop the period or frequency
     if name in ['PGD', 'SDi']:
         unit = 'cm' # PGD, inelastic spectral displacement
     elif name in ['PGV', 'FIV3']:

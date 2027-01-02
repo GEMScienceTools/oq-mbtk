@@ -56,13 +56,14 @@ class DatabaseTestCase(unittest.TestCase):
     def test_selections(self):
         """
         Check the records returned by each of the selection methods, using four
-        records with sites and events which are spaced by 1 degree.
+        records with events which are spaced by 1 degree. Each site is 0.6
+        degrees to the east of the event.
         """
         self.database.records = self.database.records[:4]
         for i, rec in enumerate(self.database.records):
             rec.id, rec.event.id, rec.site.id = f"rec{i}", f"ev{i}", f"st{i}"
-            for loc in (rec.event, rec.site):
-                loc.longitude, loc.latitude = float(i), 0.0
+            rec.event.longitude, rec.event.latitude = float(i), 0.0
+            rec.site.longitude, rec.site.latitude = i + 0.6, 0.0
             rec.event.depth = 10.0 * (i + 1)
             rec.event.magnitude.value = 4.0 + i
             rec.event.datetime = datetime(2000 + i, 1, 1)
@@ -84,9 +85,9 @@ class DatabaseTestCase(unittest.TestCase):
             ("select_by_site_attribute", ["vs30", 400], [1]),
             ("exclude_site_attribute", ["vs30", 400], [0, 2, 3]),
             ("select_within_vs30_range", [400, 600], [1, 2]),
-            ("select_stations_within_distance", [Point(0, 0), 150], [0, 1]),
-            ("exclude_stations_within_distance", [Point(0, 0), 150], [2, 3]),
-            ("select_stations_within_region", [region], [1, 2]),
+            ("select_stations_within_distance", [Point(0, 0), 150], [0]),
+            ("exclude_stations_within_distance", [Point(0, 0), 150], [1, 2, 3]),
+            ("select_stations_within_region", [region], [0, 1]),
             ("select_within_distance_range", ["rjb", 0, 10], [0]),
             ("select_within_distance_range", ["rx", -10, 10], [0, 1]),
             ("select_within_distance_range", ["rx", None, -10], [2]),
@@ -96,7 +97,7 @@ class DatabaseTestCase(unittest.TestCase):
             ("select_within_depths", [None, 20], [0, 1]),
             ("select_within_magnitude", [5], [1, 2, 3]),
             ("select_mechanism_type", ["TF"], [0]),
-            ("select_epicentre_within_distance_from_point", [Point(3, 0), 150], [2, 3]),
+            ("select_epicentre_within_distance_from_point", [Point(0, 0), 150], [0, 1]),
             ("select_epicentre_within_region", [region], [1, 2]),
             ("select_backarc_forearc", [False], [3]),
             ("select_event_within_fault_distance", [[fault], 50], [0]),
@@ -121,14 +122,17 @@ class DatabaseTestCase(unittest.TestCase):
     def test_missing_site_params(self):
         # The defaults are used only for the records without a value
         records = self.database.records[:4]
-        for rec, region, backarc in zip(
-                records, [None, 4, None, 2], [None, True, False, None]):
-            rec.site.region, rec.site.backarc = region, backarc
+        for rec, region, backarc, z1pt0 in zip(
+                records, [None, 4, None, 2], [None, True, False, None], [None, 0., 50., None]):
+            rec.site.region, rec.site.backarc, rec.site.z1pt0 = region, backarc, z1pt0
+            rec.site.altitude = 500.0
         del records[2].site.region # Column is optional in the GEM flatfile
         ctx = self.database.create_context("event")["Ctx"]
         self.database._update_sites_context(ctx, records)
         np.testing.assert_array_equal(ctx.region, [0, 4, 0, 2])
         np.testing.assert_array_equal(ctx.backarc, [False, True, False, False])
+        np.testing.assert_array_equal(ctx.z1pt0, [-999, 0, 50, -999])
+        np.testing.assert_allclose(ctx.depths, -0.5) # Negative above sea level
 
     def test_plots(self):
         # Include a record above the rupture

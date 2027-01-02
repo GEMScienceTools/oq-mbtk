@@ -63,7 +63,8 @@ def get_record_residuals(residuals):
 
 def compare_residuals(observed, expected):
     """
-    Compare lists of triple dictionaries gsim -> imt -> key -> values.
+    Compare lists of triple dictionaries gsim -> imt -> key -> values. The
+    observed values are saved to a folder, which is kept if they differ.
     """
     tmpdir = tempfile.mkdtemp()
     Result(tmpdir).save(observed)
@@ -80,8 +81,7 @@ def compare_residuals(observed, expected):
                             assert_allclose(
                                 got[i], exp[i], atol=1e-7,
                                 err_msg=f'in {gsim}-{idx}-{imt}-{key}-{i}')
-    else:
-        shutil.rmtree(tmpdir)
+    shutil.rmtree(tmpdir)
 
 
 class Result:
@@ -225,6 +225,11 @@ class ResidualsTestCase(unittest.TestCase):
                 for imt in imts:
                     assert_allclose(residuals.residuals[key][imt]["Total"],
                                     expected.residuals[exp_key][imt]["Total"])
+
+        # Check an error is raised for a ModifiableGMPE (including if numbered)
+        for key in ("ModifiableGMPE", "1-ModifiableGMPE"):
+            with self.assertRaisesRegex(ValueError, "ModifiableGMPE is not supported"):
+                res.get_gmm_from_toml(key, {"models": {key: {"gmpe": "BooreEtAl2014"}}})
 
     def test_llh_ln_units(self):
         """

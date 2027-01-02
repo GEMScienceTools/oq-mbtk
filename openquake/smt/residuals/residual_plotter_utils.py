@@ -76,7 +76,7 @@ def _get_residuals_density_distribution(residuals, gmpe, imt, bin_width=0.5):
 
 def _get_histogram_data(data, bin_width=0.5):
     """
-    Retreives the histogram of the residuals.
+    Returns the histogram (density of each bin) and the edges of the bins.
     """
     # Ignore nans otherwise max and min can raise
     bins = np.arange(
@@ -191,7 +191,7 @@ def get_bin_edges(vals, bin_width):
 
 def get_res_df(residuals, gmpe, imt, param):
     """
-    Return a dataframe with the total, inter-event and intra event
+    Return a dataframe with the total, inter-event and intra-event
     residuals w.r.t. the parameter of interest for plotting. There is
     one row per record, but the inter-event residual of each event is
     only given once (NaN for the other records of the event).
@@ -215,6 +215,7 @@ def bin_res_wrt_var(residuals, gmpe, imt, param, bin_width):
     for a given explanatory variable. These binned residuals are plotted
     within the scatter plots of residuals (y-axis) w.r.t. the given
     explanatory var (x-axis). They are nan for a bin without residuals.
+
     :param param: Parameter of the contexts which residuals are plotted against
     :param bin_width: Width of each bin
     """

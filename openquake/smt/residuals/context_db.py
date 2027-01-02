@@ -57,18 +57,6 @@ class ContextDB:
        (which is called only if `imts` is given in :meth:`self.get_contexts`, and
        returns a dict with the array of the values of the records for each IMT)
     """
-    sites_context_attrs = ('custom_site_id',
-                           'vs30',
-                           'lons',
-                           'lats',
-                           'depths',
-                           'vs30measured',
-                           'z1pt0',
-                           'z2pt5',
-                           'backarc',
-                           'region',
-                           'slope')
-
     def get_contexts(self, nodal_plane_index=1, imts=None,
                      component="Geometric"):
         """

@@ -47,8 +47,8 @@ conditional_gmpe = "{'IA': '[MacedoEtAl2019SInter]\nregion=Japan\nrho_pga_sa1=0.
 
 [ratios_baseline_gmm.ModifiableGMPE] # This one is a bit complex: it is using the IA predicted by the MacedoEtAl2019SInter
                                      # GMPE with KuehnEtAl2020SInter as the underlying GMM, and then computing ratios against
-                                     # against the IA predicted by the two conditional GMPEs specified above.
-gmpe = '[KuehnEtAl2020SInter]\region=JPN\nsigma_mu_epsilon=1.35563' 
+                                     # the IA predicted by the two conditional GMPEs specified above.
+gmpe = '[KuehnEtAl2020SInter]\nregion=JPN\nsigma_mu_epsilon=1.35563' 
 conditional_gmpe = "{'IA': '[MacedoEtAl2019SInter]\nregion=Japan'}"
 
 [custom_plotting]

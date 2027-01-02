@@ -121,13 +121,13 @@ class GCMTNodalPlanes(object):
     Class to represent the nodal plane distribution of the tensor
     Each nodal plane is represented as a dictionary of the form:
     {'strike':, 'dip':, 'rake':}
-    
+
     :param Union[dict, None] nodal_plane_1: First nodal plane
     :param Union[dict, None] nodal_plane_2: Second nodal plane
     """
-    def __init__(self):
-        self.nodal_plane_1 = None
-        self.nodal_plane_2 = None
+    def __init__(self, nodal_plane_1=None, nodal_plane_2=None):
+        self.nodal_plane_1 = nodal_plane_1
+        self.nodal_plane_2 = nodal_plane_2
 
 
 class FocalMechanism(object):
@@ -455,8 +455,7 @@ class GroundMotionDatabase(ContextDB):
         Make this object iterable, i.e.
         `for rec in self` is equal to `for rec in self.records`
         """
-        for record in self.records:
-            yield record
+        return iter(self.records)
 
     ############################################
     # Implementing ContextDB ABSTRACT METHODS: #
@@ -639,8 +638,7 @@ class GroundMotionDatabase(ContextDB):
         plane = self._get_nodal_plane(record.event, nodal_plane_index)
         ctx.strike, ctx.dip, ctx.rake = plane["strike"], plane["dip"], plane["rake"]
 
-        # Hypocentre info (needed for ztor fallback)
-        ctx.hypo_loc = (0.5, 0.5)
+        # Hypocentre info
         ctx.hypo_depth = record.event.depth
         ctx.hypo_lat = record.event.latitude
         ctx.hypo_lon = record.event.longitude
@@ -677,38 +675,22 @@ class GroundMotionDatabase(ContextDB):
         """
         Called by self.update_context.
         """
-        for attname in self.sites_context_attrs:
-            setattr(ctx, attname, [])
+        def get_values(attname, default=np.nan, dtype=float):
+            # Use the default if missing so there is one value per record
+            vals = [getattr(record.site, attname, None) for record in records]
+            return np.array([default if val is None else val for val in vals], dtype)
 
-        for record in records:
-            ctx.lons.append(record.site.longitude)
-            ctx.lats.append(record.site.latitude)
-            altitude = record.site.altitude
-            ctx.depths.append(0.0 if altitude is None else altitude * -1.0E-3)
-            ctx.vs30.append(record.site.vs30)
-            ctx.vs30measured.append(record.site.vs30_measured)
-            # Use the defaults if missing so there is one value per record
-            # NOTE: 0 is the default region of the ESHM20 version of K20
-            for attname, default in (("z1pt0", -999), ("z2pt5", -999),
-                                     ("backarc", False), ("region", 0)):
-                attval = getattr(record.site, attname, None)
-                getattr(ctx, attname).append(
-                    default if attval is None else attval)
-            # Slope is stored in degrees but the GMMs use m/m
-            slope = record.site.slope
-            ctx.slope.append(None if slope is None else np.tan(np.radians(slope)))
-
-        for attname in self.sites_context_attrs:
-            attval = getattr(ctx, attname)
-            # Remove attribute if its value is empty-like
-            if attval is None or not len(attval):  
-                delattr(ctx, attname)
-            # Ensure some params are stored as bools
-            elif attname in ('vs30measured', 'backarc'):
-                setattr(ctx, attname, np.asarray(attval, dtype=bool))
-            else:
-                # dtype=float safely converts Nones to nans
-                setattr(ctx, attname, np.asarray(attval, dtype=float))
+        ctx.lons, ctx.lats = get_values("longitude"), get_values("latitude")
+        ctx.depths = -1.0E-3 * get_values("altitude", 0.0) # Elevation in m to depth in km
+        ctx.vs30 = get_values("vs30")
+        ctx.vs30measured = get_values("vs30_measured", False, bool)
+        ctx.z1pt0 = get_values("z1pt0", -999)
+        ctx.z2pt5 = get_values("z2pt5", -999)
+        ctx.backarc = get_values("backarc", False, bool)
+        # NOTE: 0 is the default region of the ESHM20 version of K20
+        ctx.region = get_values("region", 0)
+        # Slope is stored in degrees but the GMMs use m/m
+        ctx.slope = np.tan(np.radians(get_values("slope")))
 
         # Names used by the GMMs which require the site coordinates
         ctx.lon, ctx.lat = ctx.lons, ctx.lats
@@ -756,12 +738,6 @@ class GroundMotionDatabase(ContextDB):
         """
         return "{:s} - ID({:s}) - Name ({:s})".format(
             self.__class__.__name__, self.id, self.name)
-
-    def _get_event_id_list(self):
-        """
-        Returns the list of unique event keys from the database
-        """
-        return list(dict.fromkeys(record.event.id for record in self.records))
 
     def rank_sites_by_record_count(self, threshold=0):
         """

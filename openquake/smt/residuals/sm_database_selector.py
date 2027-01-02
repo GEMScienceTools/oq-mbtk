@@ -35,7 +35,8 @@ class SMRecordSelector(object):
     def __init__(self, database):
         self.database = database
         self.record_ids = [record.id for record in self.database.records]
-        self.event_ids = self.database._get_event_id_list()
+        self.event_ids = list(dict.fromkeys(
+            record.event.id for record in self.database.records))
         self.site_ids = [record.site.id for record in self.database.records]
 
     def _select(self, condition, as_db):
@@ -50,11 +51,18 @@ class SMRecordSelector(object):
         Selects the records for which the value returned by the given function
         is within the range (a limit of None is not applied).
         """
+        assert lower is None or upper is None or upper >= lower
+        return self._select(
+            lambda record: self._is_in_range(get_value(record), lower, upper), as_db)
+
+    @staticmethod
+    def _is_in_range(value, lower, upper):
+        """
+        Returns if the value is within the range (a limit of None is not applied).
+        """
         lower = -np.inf if lower is None else lower
         upper = np.inf if upper is None else upper
-        assert upper >= lower
-        return self._select(
-            lambda record: lower <= get_value(record) <= upper, as_db)
+        return lower <= value <= upper
 
     def _get_mesh(self, attribute, depths=False):
         """
@@ -66,31 +74,42 @@ class SMRecordSelector(object):
                     np.array([loc.latitude for loc in locs]),
                     np.array([loc.depth for loc in locs]) if depths else None)
 
+    def _is_close(self, attribute, location, distance):
+        """
+        Returns if the site or event of each record is within the given distance
+        (km) of a point.
+        """
+        assert isinstance(location, Point)
+        return location.closer_than(self._get_mesh(attribute), distance)
+
+    def _is_inside(self, attribute, region):
+        """
+        Returns if the site or event of each record is within a polygon.
+        """
+        assert isinstance(region, Polygon)
+        return region.intersects(self._get_mesh(attribute))
+
     def select_records(self, idx, as_db=False):
         """
-        Selects records from a list of pointers.
+        Selects records from a list of indices.
         :param list idx:
-            List of pointers to selected records
+            List of the indices of the selected records
         :param bool as_db:
             Returns the selection as an instance of :class:
-            GroundMotionDatabase (True) or as a list of selected records
-            (False)
+            GroundMotionDatabase (True), which is None if there are no selected
+            records, or as a list of selected records (False)
         """
         selected_records = [self.database.records[iloc] for iloc in idx]
-        if as_db:
-            # Returns the selection as a new instance of the database class
-            if len(selected_records) == 0:
-                return None
-            else:
-                return GroundMotionDatabase(self.database.id,
-                                            self.database.name,
-                                            selected_records)
-        else:
-            return selected_records 
+        if not as_db:
+            return selected_records
+        if not selected_records:
+            return None
+        return GroundMotionDatabase(
+            self.database.id, self.database.name, selected_records)
 
     def select_from_record_id(self, record_id):
         """
-        Selects a record according to its waveform id.
+        Selects a record according to its ID.
         """
         if record_id in self.record_ids:
             return self.database.records[self.record_ids.index(record_id)]
@@ -165,8 +184,7 @@ class SMRecordSelector(object):
         :param float distance:
             Distance (km)
         """
-        assert isinstance(location, Point)
-        is_close = location.closer_than(self._get_mesh("site"), distance)
+        is_close = self._is_close("site", location, distance)
         return self.select_records(np.flatnonzero(is_close), as_db)
 
     def exclude_stations_within_distance(self, location, distance, as_db=False):
@@ -178,20 +196,18 @@ class SMRecordSelector(object):
         :param float distance:
             Distance (km)
         """
-        assert isinstance(location, Point)
-        is_close = location.closer_than(self._get_mesh("site"), distance)
+        is_close = self._is_close("site", location, distance)
         return self.select_records(np.flatnonzero(~is_close), as_db)
 
     def select_stations_within_region(self, region, as_db=False):
         """
-        Selects station inside of a specified region.
+        Selects stations inside of a specified region.
         :param region:
              Region as instance of :class:
              openquake.hazardlib.geo.polygon.Polygon
         """
-        assert isinstance(region, Polygon)
-        is_inside = region.intersects(self._get_mesh("site"))
-        return self.select_records(np.flatnonzero(is_inside), as_db)
+        return self.select_records(
+            np.flatnonzero(self._is_inside("site", region)), as_db)
 
     def select_longest_usable_period(self, lup, as_db=False):
         """
@@ -204,7 +220,7 @@ class SMRecordSelector(object):
                                      distance_type,
                                      shortest=None,
                                      furthest=None,
-                                     alternative=False,
+                                     alternative=None,
                                      as_db=False):
         """
         Select records based on a distance range.
@@ -220,32 +236,21 @@ class SMRecordSelector(object):
             to specify an alternative distance metric and corresponding limits
             as a tuple of (distance_type, shortest, furthest)
         """
-        def get_distance(record, dist_type):
-            return getattr(
-                record.distance, "r_x" if dist_type == "rx" else dist_type)
+        options = [(distance_type, shortest, furthest)]
+        if alternative:
+            options.append(alternative)
 
-        idx = []
-        if shortest is None:
-            shortest = -np.inf
-        if furthest is None:
-            furthest = np.inf
+        def is_selected(record):
+            # Use the first of the distance metrics which has a value
+            for dist_type, lower, upper in options:
+                value = getattr(
+                    record.distance, "r_x" if dist_type == "rx" else dist_type)
+                if value is not None:
+                    return self._is_in_range(value, lower, upper)
+            print("Record {:s} is missing selected distance metric".format(record.id))
+            return False
 
-        for iloc, record in enumerate(self.database.records):
-            value = get_distance(record, distance_type)
-            if value is not None:
-                if (value >= shortest) and (value <= furthest):
-                    idx.append(iloc)
-                else:
-                    continue
-            elif alternative and isinstance(alternative, tuple):
-                alt_value = get_distance(record, alternative[0])
-                if (alt_value is not None and alt_value >= alternative[1]
-                    and alt_value <= alternative[2]):
-                    idx.append(iloc)
-            else:
-                print("Record {:s} is missing selected distance metric".format(
-                      record.id))
-        return self.select_records(idx, as_db)
+        return self._select(is_selected, as_db)
 
     # Event-based selection
     def select_from_event_id(self, event_id, as_db=False):
@@ -327,23 +332,26 @@ class SMRecordSelector(object):
     
     def select_epicentre_within_distance_from_point(self, location, distance, as_db=False):
         """
-        Selects the records whose epicentres are a given distance from
-        a point location.
+        Selects the records whose epicentres are within a given distance
+        of a point location.
 
         :param location:
             Location as instance of :class: openquake.hazardlib.geo.point.Point
+        :param float distance:
+            Distance (km)
         """
-        assert isinstance(location, Point)
-        is_close = location.closer_than(self._get_mesh("event"), distance)
+        is_close = self._is_close("event", location, distance)
         return self.select_records(np.flatnonzero(is_close), as_db)
 
     def select_epicentre_within_region(self, region, as_db=False):
         """
-        Selects records from event inside the specified region.
+        Selects the records whose epicentres are inside the specified region.
+        :param region:
+             Region as instance of :class:
+             openquake.hazardlib.geo.polygon.Polygon
         """
-        assert isinstance(region, Polygon)
-        is_inside = region.intersects(self._get_mesh("event"))
-        return self.select_records(np.flatnonzero(is_inside), as_db)
+        return self.select_records(
+            np.flatnonzero(self._is_inside("event", region)), as_db)
     
     def select_backarc_forearc(self, forearc=True, as_db=False):
         """
@@ -370,7 +378,7 @@ class SMRecordSelector(object):
         """
         # Render record event locations to openquake.hazardlib.geo.Mesh
         db_mesh = self._get_mesh("event", depths=True)
-        # Initially no event is allocated to any faults
+        # Initially no events are selected
         idx = np.zeros(len(self.database), dtype=bool)
         for fault in faults:
             # Within distance of any fault - no record of which fault is kept
@@ -385,22 +393,20 @@ class SMRecordSelector(object):
                                           as_db=True):
         """
         Selects records whose events are within a distance of a set of
-        interfaces. A two-stage selection process is applied here. First
-        the records within a distance of the surface projection of the
-        interface are selected. From those then events within the proposed
-        crustal thickness are discarded. In the second step those within
-        the specified distance of the interface of are selected providing they
-        are within the crust.
+        interfaces. The events below the crust are selected if they are within
+        a distance of the surface projection of an interface. The events within
+        the crust are selected if they are within a distance of the interface
+        itself.
 
         :param list surfaces:
             Subduction interfaces as list of instances of SimpleFaultSurface
-            or ComplexFautSurface
+            or ComplexFaultSurface
         :param float sp_distance:
             Distance from surface projection (km) for selection
         :param float sf_distance:
             Distance from interface (km) for selection
         :param float crustal_thickness:
-            Thickness of crust
+            Thickness of crust (km)
         """
         db_mesh = self._get_mesh("event", depths=True)
         idx = np.zeros(len(self.database), dtype=bool)

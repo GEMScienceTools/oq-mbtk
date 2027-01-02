@@ -161,16 +161,16 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
     mag_columns = ["Mw", "Ms", "ML"]
     ia_factor = 1.0
 
-    def __init__(self, db_id, db_name, input_files):
+    def __init__(self, db_id, db_name, flatfile):
         """
         :param str db_id: database identifier
         :param str db_name: database name
-        :param str input_files: path to the flatfile
+        :param str flatfile: path to the flatfile
         """
         self.id = db_id
         self.name = db_name
         self.database = None
-        self.input_files = input_files
+        self.flatfile = flatfile
 
     @classmethod
     def autobuild(cls, dbid, dbname, output_location, flatfile_location):
@@ -207,7 +207,7 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         """
         Parse the flatfile.
         """
-        with open(self.input_files, "r", encoding="utf-8", newline="") as f:
+        with open(self.flatfile, "r", encoding="utf-8", newline="") as f:
             reader = csv.DictReader(f)
             for hdr in self.headers:
                 if hdr not in reader.fieldnames:
@@ -343,9 +343,7 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         rupture = Rupture(eq_id, eq_id, mag, length, width, ztor)
 
         # Mechanism
-        nodal_planes = GCMTNodalPlanes()
-        nodal_planes.nodal_plane_1, nodal_planes.nodal_plane_2 = \
-            self._get_nodal_planes(metadata, sof)
+        nodal_planes = GCMTNodalPlanes(*self._get_nodal_planes(metadata, sof))
         mechanism = FocalMechanism(
             eq_id, eq_id, nodal_planes, mechanism_type=sof)
 

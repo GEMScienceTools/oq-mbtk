@@ -32,10 +32,10 @@ from openquake.smt.residuals.gmpe_residuals import (Residuals,
                                                     SingleStationAnalysis,
                                                     get_residual_units)
 from openquake.smt.residuals.residual_plotter_utils import (
-                                                    _get_residual_label,
-                                                    _get_residuals_density_distribution,
-                                                    get_scatter_data,
-                                                    _get_residual_means_and_stds)
+    _get_residual_label,
+    _get_residual_means_and_stds,
+    _get_residuals_density_distribution,
+    get_scatter_data)
 
 
 # Distance types which can be negative
@@ -279,7 +279,7 @@ class ResidualHistogramPlot(BaseResidualPlot):
 
 class ResidualPlot(ResidualHistogramPlot):
     """
-    Class to create a simple histrogram of strong ground motion residuals.
+    Class to create a simple histogram of strong ground motion residuals.
     """
     def get_plot_data(self):
         return _get_residuals_density_distribution(
@@ -541,8 +541,8 @@ def plot_edr_with_period(residuals, filename):
 
 def plot_sto_with_period(residuals, filename):
     """
-    Definition to create plot of the stochastic area metric
-    computed using Sunny et al. (2021) versus period (x-axis).
+    Create a simple plot of the stochastic area values of Sunny et al.
+    (2021) (y-axis) versus period (x-axis).
     """
     _check_computed(residuals, "stoch_areas_wrt_imt", "Stochastic Area")
     _plot_metric_with_period(
@@ -572,7 +572,7 @@ def llh_weights(residuals, filename=None):
 
 def edr_table(residuals, filename):
     """
-    Create a table of MDE Norm, sqrt(kappa) and EDR gmpe per
+    Create a table of MDE Norm, sqrt(kappa) and EDR per gmpe per
     imt (Kale and Akkar, 2013).
     """
     _check_computed(residuals, "edr_values_wrt_imt", "EDR")
@@ -592,8 +592,8 @@ def edr_table(residuals, filename):
 
 def edr_weights(residuals, filename=None):
     """
-    Create a table of model weights per imt based on Euclidean
-    distance based ranking (Kale and Akkar, 2013).
+    Create a table of model weights per gmpe per imt based on
+    Euclidean distance based ranking (Kale and Akkar, 2013).
     """
     _check_computed(residuals, "edr_values_wrt_imt", "EDR")
     edr_per_gmpe = pd.DataFrame({
@@ -615,7 +615,7 @@ def sto_table(residuals, filename):
 
 def sto_weights(residuals, filename=None):
     """
-    Create a table of model weights per imt based on sample
+    Create a table of model weights per gmpe per imt based on
     stochastic area (Sunny et al. 2021).
     """
     _check_computed(residuals, "stoch_areas_wrt_imt", "Stochastic Area")
@@ -669,34 +669,24 @@ def _set_residuals_means_and_stds_plots(
 
 
 def plot_residual_means_and_stds(
-        ax,
-        res_dists,
-        mean_or_std,
-        gmpe,
-        imts_to_plot,
-        marker_inp,
-        color_inp):
+        ax, res_dists, gmpe, imts_to_plot, marker, color):
     """
-    Plot means and standard deviation of residual distributions
+    Plot means and standard deviations of residual distributions
     for given GMPE.
     """
-    # Get column of the axes
-    col = ['Mean', 'Std Dev'].index(mean_or_std)
-
     # Plot each residual type (only total sigma for some GMMs)
     for row, res_type in enumerate(['Total', 'Inter event', 'Intra event']):
-        values = res_dists[res_type][gmpe].loc[mean_or_std]
-        if not values.isna().all():
-            ax[row, col].scatter(imts_to_plot.imt_float,
-                                 values,
-                                 label=get_gmpe_label(gmpe),
-                                 color=color_inp,
-                                 marker=marker_inp)
+        for col, statistic in enumerate(['Mean', 'Std Dev']):
+            values = res_dists[res_type][gmpe].loc[statistic]
+            if not values.isna().all():
+                ax[row, col].scatter(imts_to_plot.imt_float,
+                                     values,
+                                     label=get_gmpe_label(gmpe),
+                                     color=color,
+                                     marker=marker)
 
-    return ax
 
-
-def plot_expected_stds(ax, exp_stds, imts_to_plot, color_inp):
+def plot_expected_stds(ax, exp_stds, imts_to_plot, color):
     """
     Plot the inter-event and intra-event standard deviations expected for
     the normalised residuals of a GMPE which exactly represents the data.
@@ -705,10 +695,8 @@ def plot_expected_stds(ax, exp_stds, imts_to_plot, color_inp):
         if res_type in exp_stds: # Only total sigma for some GMMs
             ax[row, 1].plot(imts_to_plot.imt_float,
                             exp_stds[res_type],
-                            color=color_inp,
+                            color=color,
                             linestyle='--')
-
-    return ax
 
 
 def plot_residual_means_and_stds_with_period(residuals, filename):
@@ -736,33 +724,24 @@ def plot_residual_means_and_stds_with_period(residuals, filename):
     fig, ax = _set_residuals_means_and_stds_plots(
         residuals, res_dists, exp_stds, imts_to_plot)
 
-    # Define colours and markers for GMPEs
-    gmpe_colors = {gmpe: COLORS[i % len(COLORS)] for i, gmpe in enumerate(residuals.gmpe_list)}
-    gmpe_markers = {gmpe: MARKERS[i % len(MARKERS)] for i, gmpe in enumerate(residuals.gmpe_list)}
-
     # Plot data
-    for gmpe in residuals.gmpe_list.keys():
+    for i, gmpe in enumerate(residuals.gmpe_list):
 
         # Assign colour and marker to each gmpe
-        color_inp = gmpe_colors[gmpe]
-        marker_inp = gmpe_markers[gmpe]
-                
-        # Plot means
-        ax = plot_residual_means_and_stds(
-            ax, res_dists, "Mean", gmpe, imts_to_plot, marker_inp, color_inp)
-       
-        # Plot sigma
-        ax = plot_residual_means_and_stds(
-            ax, res_dists, "Std Dev", gmpe, imts_to_plot, marker_inp, color_inp)
+        color = COLORS[i % len(COLORS)]
+        marker = MARKERS[i % len(MARKERS)]
+
+        # Plot means and sigma
+        plot_residual_means_and_stds(
+            ax, res_dists, gmpe, imts_to_plot, marker, color)
 
         # Plot expected sigma
         if residuals.normalise:
-            ax = plot_expected_stds(ax, exp_stds[gmpe], imts_to_plot, color_inp)
+            plot_expected_stds(ax, exp_stds[gmpe], imts_to_plot, color)
 
     # Add grid to each axis
-    for i in range(ax.shape[0]):
-        for j in range(ax.shape[1]):
-            ax[i, j].grid()
+    for axis in ax.flat:
+        axis.grid()
 
     # Add legend outside the figure, vertically centred against the grid
     handles, labels = ax[0, 0].get_legend_handles_labels()

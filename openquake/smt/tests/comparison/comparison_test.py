@@ -271,6 +271,25 @@ class ComparisonTestCase(unittest.TestCase):
         for fname in ['TrellisPlots.png', 'ResponseSpectra.png']:
             self.assertTrue(os.path.exists(os.path.join(self.outdir, fname)))
 
+    def test_scenario_axes(self):
+        """
+        Check the predictions are plotted on the axis of the corresponding IMT
+        (or distance) and scenario, and that the attenuation curves have the
+        same limits.
+        """
+        pth = self.get_config({'ChiouYoungs2014': {}},
+                              {'imt_list': ['PGA', 'SA(1.0)'], 'dist_list': [10, 40]},
+                              source={'mags': [6, 7], 'depths': [20, 20]})
+        axs = get_axes(comp.plot_trellis, pth, self.outdir)
+        curves = self.get_medians(self.get_curves(pth))
+        spectra, = comp.plot_spectra(pth, self.outdir)['med'].values()
+        for axes, expected in [(axs, [curves[col] for col in curves]),
+                               (get_axes(comp.plot_spectra, pth, self.outdir), spectra.values())]:
+            self.assertEqual((len(axes), len(expected)), (4, 4))
+            for ax, vals in zip(axes, expected):
+                np.testing.assert_allclose(ax.lines[0].get_ydata(), vals)
+        self.assertEqual(len({ax.get_ylim() for ax in axs}), 1)
+
     def test_plot_ratios(self):
         """
         Check the plotted ratios are those of the median of each GMPE to the

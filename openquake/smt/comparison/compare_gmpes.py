@@ -31,6 +31,7 @@ from openquake.hazardlib.source.rupture import get_ruptures
 from openquake.hazardlib.gsim_lt import GsimLogicTree
 from openquake.hazardlib.site import site_param_dt
 
+from openquake.smt.utils import get_gmm_string
 from openquake.smt.comparison.utils_gmpes import gmpe_check
 from openquake.smt.comparison.utils_compare_gmpes import (
     plot_trellis_util,
@@ -90,7 +91,7 @@ class Configurations(object):
         else:
             # Get GMMs
             models = config_file['models']
-            self.gmpes_list = [self.get_gmm(key, models) for key in models]
+            self.gmpes_list = [get_gmm_string(key, models) for key in models]
 
             # Get lt weights
             self.get_lt_weights()
@@ -219,18 +220,7 @@ class Configurations(object):
             raise ValueError('Only one baseline GMPE should be specified.')
         self.baseline_gmm = None
         for key in models:
-            self.baseline_gmm = self.get_gmm(key, models)
-
-    def get_gmm(self, key, models):
-        """
-        Get the model from the toml in the string format required to create an
-        OpenQuake gsim object from within gmpe_check (in utils_gmpes.py)
-        """
-        # If the key starts with a number we take the second part
-        value = f"[{re.sub(r'^[0-9]+-', '', key)}] "
-        if len(models[key]):
-            value += '\n' + toml.dumps(models[key])
-        return value.strip()
+            self.baseline_gmm = get_gmm_string(key, models)
 
     def get_gsim(self, gmpe):
         """

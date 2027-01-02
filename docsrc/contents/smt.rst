@@ -15,7 +15,7 @@ The inputted dataset usually comprises of a ground-motion record flatfile. Many 
 
 Within a residual analysis, the information provided in each ground-motion record is used to evaluate how closely a selection of GMPEs predict the observed ground-motion. The ground-motion records within a flatfile considered in a residual analysis will usually consist of earthquakes from the same region and of the same tectonic region type. 
 
-When computing the expected ground-motions by each GMPE, the SMT leverages the OpenQuake Engine's capabilities to construct a finite rupture for each event from the available information for each earthquake, from which the distance types required for each GMPE (e.g. rjb, rrup) can be computed relative to each site (i.e. station) in the flatfile if missing for the given record. NOTE: The distance metrics in the flatfile will inherently be the result of a different finite rupture from that modelled within OpenQuake Engine for distance metric computation - if the user requires complete consistency between the considered distance metrics, the user can just remove all distance metrics provided apriori within the inputted flatfile to ensure all of the metrics are computed using OpenQuake Engine instead.
+When computing the expected ground-motions by each GMPE, the SMT leverages the OpenQuake Engine's capabilities to construct a finite rupture for each event from the available information for each earthquake, from which the distance types required for each GMPE (e.g. rjb, rrup) can be computed relative to each site (i.e. station) in the flatfile if missing for the given record. NOTE: The distance metrics in the flatfile will inherently be the result of a different finite rupture from that modelled within OpenQuake Engine for distance metric computation - if the user requires complete consistency between the considered distance metrics, the user can just remove all distance metrics provided within the inputted flatfile to ensure all of the metrics are computed using OpenQuake Engine instead.
 
 Parsers are provided in the smt for the flatfiles of the ESM web service (``ESMFlatfileParserURL``), the ESM 2018 flatfile (``ESMFlatfileParser``), the NGA-West2 flatfiles (``NGAWest2FlatfileParser``) and the GEM flatfile (``GEMFlatfileParser``). The parsers can be found in ``oq-mbtk\openquake\smt\residuals\parsers``. The smt does not process time histories, and therefore the flatfile must contain the intensity measure values.
 
@@ -76,7 +76,7 @@ Computing the Ground-Motion Residuals
 
 Following the parsing of a flatfile into a pickled ground-motion database object, we can now specify the inputs for the performing of a residual analysis. Residual analysis compares the observed and expected (i.e. predicted) ground-motion for a combination of source, site and path parameters to evaluate the performance of GMPEs. Residuals are computed using the mixed effects methodology of Abrahamson and Youngs (1992), in which the total residual is split into an inter-event component and an intra-event component. Abrahamson and Youngs (1992) should be consulted for a detailed overview of ground-motion residuals.
 
-We can specify the inputs to perform a residual analysis with as follows:
+We can specify the inputs to perform a residual analysis as follows:
 
 1. We can specify the GMPEs we want to evaluate, and the intensity measures we want to evaluate each GMPE for as a ``gmpe_list`` and an ``imt_list`` within lists:
 
@@ -91,7 +91,7 @@ We can specify the inputs to perform a residual analysis with as follows:
         
 2. We can also specify the GMPEs and intensity measures within a ``.toml`` file. The ``.toml`` file method permits easier specification of additional parameters accepted by some GMMs compared to when specifying them in lists of strings as demonstrated above.
 
-   The additional input parameters which are specifiable for certain GMPEs are available within their corresponding GMPE modules (the ``.py`` GMM files found in ``oq-engine\openquake\hazardlib\gsim``). The capabilities of ModifiableGMPE are primarily contained within ``oq-engine\openquake\hazardlib\gsim\mgmpe\modifiable_gmpe.py``.
+   The additional input parameters which are specifiable for certain GMPEs are available within their corresponding GMPE modules (the ``.py`` GMM files found in ``oq-engine\openquake\hazardlib\gsim``). Note that ModifiableGMPE cannot be specified within the ``.toml`` file of a residual analysis (an error is raised), but it can be specified within that of the Comparison module.
    
    The ``.toml`` file for specifying GMPEs and intensity measures to consider within a residual analysis should be specified as follows:
    
@@ -106,7 +106,7 @@ We can specify the inputs to perform a residual analysis with as follows:
        [models.LanzanoEtAl2019_RJB_OMO]
     
        # Examples below of how some GMPEs not considered in this residual analysis
-       # with additional parameters can be specified within the SMT Comparison toml
+       # with additional parameters can be specified within the toml
     
        [models.AbrahamsonGulerce2020SInter]
        region = "CAS" # String representation in a list of GMMs would be "[AbrahamsonGulerce2020SInter]\nregion='CAS'"     
@@ -142,7 +142,7 @@ We can specify the inputs to perform a residual analysis with as follows:
 
 4. Now we compute the residuals using the specified GMPEs (normalising by each GMPE's sigma) and intensity measures for the database we have parsed from the flatfile:
 
-   Note that here ``resid`` is the residuals object which stores (1) the observed ground-motions and associated metadata from the parsed flatfile, (2) the corresponding predicted ground-motion per GMPE and (3) the computed residual components per GMPE per intensity measure. The residuals object also stores the gmpe_list (e.g. resid.gmpe_list) and the imt_list (resid.imts) if these inputs are specified within a ``.toml`` file. 
+   Note that here ``resid`` is the residuals object which stores (1) the observed ground-motions and associated metadata from the parsed flatfile, (2) the corresponding predicted ground-motion per GMPE and (3) the computed residual components per GMPE per intensity measure. The residuals object also stores the GMPEs (``resid.gmpe_list``) and the intensity measures (``resid.imts``), including if these inputs are specified within a ``.toml`` file.
 
     .. code-block:: ini
        
@@ -214,7 +214,7 @@ Residual distribution plot for Boore et al. 2020 and PGA:
 Plot of residual distributions versus spectral acceleration: 
     .. image:: /contents/smt_images/means_and_stds_vs_period.png
 
-3. Plots for residual trends (again for total, inter-event and intra-event components) with respect explanatory variables (magnitude, focal depth, distance and vs30) can also be generated in a similar manner (the residuals are labelled in the same way). Here we will demonstrate for distance and magnitude:
+3. Plots for residual trends (again for total, inter-event and intra-event components) with respect to explanatory variables (magnitude, focal depth, distance and vs30) can also be generated in a similar manner (the residuals are labelled in the same way). Here we will demonstrate for distance and magnitude:
    
     .. code-block:: ini
        
@@ -393,7 +393,7 @@ Single Station Residual Analysis
 Comparing GMPEs
 ***************
 
-1. Alongside the smt's capabilities for evaluating GMPEs in terms of residuals, we can also compare the behaviours of GMPEs for a given set of highly customisable earthquake scenarios using the tools within the Comparison module. The tools within the Comparison module includes plotting capabilities for response spectra and attenuation curves (trellis plots), as well as methods for considering the similarities of GMPE predictions in Euclidean space (i.e. distances) such as Sammon Maps and hierarchical clustering dendrogram plots. These tools are highly useful for better understanding the behaviours of GMMs in ground-shaking scenarios of interest to a specific region and tectonic region type, These scenarios could potentially be identified from a disaggregation analysis for some sites of interest within a PSHA. Therefore, such tools can be used to help further inform the construction of a GMC logic tree using some GMPEs identified as being potentially suitable for application to a given region and tectonic region type from a residual analysis.
+1. Alongside the smt's capabilities for evaluating GMPEs in terms of residuals, we can also compare the behaviours of GMPEs for a given set of highly customisable earthquake scenarios using the tools within the Comparison module. The tools within the Comparison module includes plotting capabilities for response spectra and attenuation curves (trellis plots), as well as methods for considering the similarities of GMPE predictions in Euclidean space (i.e. distances) such as Sammon Maps and hierarchical clustering dendrogram plots. These tools are highly useful for better understanding the behaviours of GMMs in ground-shaking scenarios of interest to a specific region and tectonic region type. These scenarios could potentially be identified from a disaggregation analysis for some sites of interest within a PSHA. Therefore, such tools can be used to help further inform the construction of a GMC logic tree using some GMPEs identified as being potentially suitable for application to a given region and tectonic region type from a residual analysis.
     
     .. code-block:: ini
     
@@ -773,5 +773,7 @@ Sammon, J. W. (1969). "A Nonlinear Mapping for Data Structure Analysis." In: IEE
 Scherbaum, F., E. Delavaud, and C. Riggelsen (2009). “Model Selection in Seismic Hazard Analysis: An Information-Theoretic Perspective”. In: Bulletin of the Seismological Society of America 99(6), pages 3234 – 3247.
 
 Scherbaum, F., N. M., Kuehn, M. Ohrnberger and A. Koehler (2010). "Exploring the proximity of ground-motion models using high-dimensional visualization techniques." In: Earthquake Spectra 26(4), pages 1117 – 1138.
+
+Sunny, J., M. DeAngelis, and B. Edwards (2021). "Ranking and Selection of Earthquake Ground Motion Models Using the Stochastic Area Metric." In: Seismological Research Letters 93, pages 787 – 797.
 
 Weatherill G., S. -R. Kotha and F. Cotton. (2020). "A Regionally Adaptable  “Scaled Backbone” Ground Motion Logic Tree for Shallow Seismicity in  Europe: Application to the 2020 European Seismic Hazard Model." In: Bulletin of Earthquake Engineering 18, pages 5087 – 5117.
