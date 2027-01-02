@@ -385,7 +385,7 @@ class ResidualsTestCase(unittest.TestCase):
         within the exported residuals.
         """
         self.residuals.export_residuals(self.tab)
-        with open(self.tab) as f:
+        with open(self.tab, encoding="utf-8") as f:
             event = f.read().split("\n\n")[0].split("\n")[1:]
         table = pd.read_csv(io.StringIO("\n".join(event)), sep=r"\s+")
         ctx = self.residuals.contexts[0]
@@ -402,6 +402,45 @@ class ResidualsTestCase(unittest.TestCase):
             obs = ctx["Observations"]["PGA"][keep]
             assert_allclose(table[f"{key}_Total_Residuals"],
                             (np.log(obs) - exp["Mean"]) / exp["Total"], rtol=1e-6)
+
+    def test_export_encoding(self):
+        """
+        Check the exported files keep the characters of the event and site IDs.
+        """
+        database = copy.deepcopy(self.database)
+        event, site = "Mu\u015f_2003", "TK_I\u011fd\u0131r"
+        old_site = self.sites[0]
+        old_event = next(rec.event.id for rec in database if rec.site.id == old_site)
+        for rec in database:
+            rec.event.id = event if rec.event.id == old_event else rec.event.id
+            rec.site.id = site if rec.site.id == old_site else rec.site.id
+        residuals = res.Residuals(GSIMS[:1], ["PGA"])
+        residuals.compute_residuals(database)
+        ssa = res.SingleStationAnalysis([site], GSIMS[:1], ["PGA"])
+        ssa.get_site_residuals(database)
+        for export, names in [(residuals.export_residuals, [event, site]),
+                              (ssa.station_residual_statistics, [site])]:
+            export(self.tab)
+            with open(self.tab, encoding="utf-8") as f:
+                text = f.read()
+            for name in names:
+                self.assertIn(name, text)
+
+    def test_repeated_imts(self):
+        """
+        Check an IMT which is given more than once is only used once.
+        """
+        gmpe, repeated = GSIMS[0], ["PGA", "SA(1.0)", "PGA"]
+        residuals = res.Residuals([gmpe], repeated)
+        residuals.compute_residuals(self.database)
+        self.assertEqual(residuals.imts, ["PGA", "SA(1.0)"])
+        for imt in residuals.imts:
+            for res_type, exp in self.residuals.residuals[gmpe][imt].items():
+                assert_allclose(residuals.residuals[gmpe][imt][res_type], exp)
+        ssa = res.SingleStationAnalysis(self.sites, [gmpe], repeated)
+        ssa.get_site_residuals(self.database)
+        self.assertEqual(ssa.imts, residuals.imts)
+        self.check_site_residuals(ssa, residuals)
 
     def test_cav_and_arias_units(self):
         """
@@ -774,6 +813,18 @@ class ResidualsTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not within the database: XX_ABC"):
             ssa.get_site_residuals(self.database)
 
+        # The error provides the station without a required parameter, including if
+        # it is not selected because the event terms use all of the stations
+        database = copy.deepcopy(self.database)
+        record = next(rec for rec in database if rec.site.id != site)
+        for rec in database:
+            rec.site.slope = None if rec is record else 5.0
+        ssa = res.SingleStationAnalysis([site], ["KothaEtAl2020Slope"], ["PGA"])
+        with self.assertRaisesRegex(ValueError, (
+                "including those which are not selected: .* "
+                rf"{record.event.id} at {record.site.id} \(missing parameters: slope")):
+            ssa.get_site_residuals(database)
+
     def test_usable_periods(self):
         """
         Check the SA values beyond the longest usable period of their record are
@@ -803,6 +854,18 @@ class ResidualsTestCase(unittest.TestCase):
         for usable, obj in ((True, resid), (False, every)):
             ssa.get_site_residuals(database, usable_periods_only=usable)
             self.check_site_residuals(ssa, obj)
+
+        # The residuals of the vertical component use its own limit
+        for horizontal, vertical, component in [(0.5, 5.0, "W"), (5.0, 0.5, "Geometric")]:
+            for rec in database.records:
+                rec.average_lup, rec.vertical_lup = horizontal, vertical
+            resid.compute_residuals(database, component=component)
+            every.compute_residuals(
+                database, component=component, usable_periods_only=False)
+            assert_allclose(resid.residuals[gmpe]["SA(1.0)"]["Total"],
+                            every.residuals[gmpe]["SA(1.0)"]["Total"])
+        with self.assertRaisesRegex(ValueError, "beyond the usable periods"):
+            resid.compute_residuals(database, component="W")
 
         # An error is raised if none of the values can be used
         for rec in database.records:

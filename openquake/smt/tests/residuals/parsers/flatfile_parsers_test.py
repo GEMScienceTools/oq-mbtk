@@ -241,6 +241,18 @@ class FlatfileRowsTestCase(unittest.TestCase):
         flatfile["location_code"] = ["00", "10"]
         self.assertEqual(len(self._build("ESM18", flatfile)), 2)
 
+    def test_non_ascii_ids(self):
+        """
+        Check the IDs can have any character, including if the printed output is in
+        an encoding which does not have it (e.g. a log file on Windows).
+        """
+        flatfile, = self._read("GEM")
+        flatfile.loc[0, "event_id"] = "Mu\u015f"
+        out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with contextlib.redirect_stdout(out):
+            database = self._build("GEM", flatfile)
+        self.assertEqual(database.records[0].event.id, "Mu\u015f")
+
     def test_gem_invalid_values(self):
         """
         Check the rows without a magnitude or with an invalid backarc flag are
@@ -401,6 +413,31 @@ class FlatfileRowsTestCase(unittest.TestCase):
             self.assertEqual(len(selector.select_longest_usable_period(5.0)),
                              len(database) - 1)
             self.assertEqual(len(selector.select_longest_usable_period(6.0)), 1)
+
+    def test_vertical_usable_period(self):
+        """
+        Check the longest usable periods of the vertical component, for which the
+        one of the horizontals is used if it is missing.
+        """
+        horz, vert = self._read("NGAWest2")
+        horz["Lowest Usable Freq - Ave. Component (Hz)"] = "0.2"
+        vert["Lowest Usable Freq - V (Hz)"] = "0.5"
+        vert.loc[0, "Lowest Usable Freq - V (Hz)"] = "-999"
+        databases = [self._build("NGAWest2", horz, vert)]
+        for name, lup_cols, lup, vert_col in [
+            ("ESM URL", ["u_hp", "v_hp"], "0.2", "w_hp"),
+            ("ESM18", ["U_hp", "V_hp"], "0.2", "W_hp"),
+            ("GEM", ["longest_usable_period"], "5.0", "W_hp"),
+        ]:
+            flatfile, = self._read(name)
+            flatfile[lup_cols] = lup
+            flatfile[vert_col] = "0.5"
+            flatfile.loc[0, vert_col] = ""
+            databases.append(self._build(name, flatfile))
+        for database in databases:
+            for comp, first, others in [("Geometric", 5.0, 5.0), ("W", 5.0, 2.0)]:
+                self.assertEqual([rec.get_longest_period(comp) for rec in database],
+                                 [first] + [others] * (len(database) - 1))
 
     def test_ngawest2_vs30_measured(self):
         """

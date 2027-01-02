@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParser
-from openquake.smt.utils import MISSING, SA_PERIODS
+from openquake.smt.utils import MISSING, SA_PERIODS, vfloat
 
 
 CONV_TO_CMS2 = 980.665
@@ -162,6 +162,7 @@ def _parse_ngawest2(ngawest2, ngawest2_vert):
         "W_hp": ngawest2_vert["HP-V (Hz)"],
         "W_lp": ngawest2_vert["LP-V (Hz)"],
         "longest_usable_period": 1 / ngawest2["Lowest Usable Freq - Ave. Component (Hz)"],
+        "W_longest_usable_period": 1 / ngawest2_vert["Lowest Usable Freq - V (Hz)"],
         # Not provided
         **dict.fromkeys(["ML", "Ms", "st_elevation", "Ry0_dist", "shortest_usable_period"]),
         "st_backarc": "no info provided",
@@ -192,3 +193,12 @@ class NGAWest2FlatfileParser(GEMFlatfileParser):
             reformatted = os.path.join(tmp, "tmp.csv")
             _parse_ngawest2(ngawest2, ngawest2_vert).to_csv(reformatted, index=False)
             return super().autobuild(dbid, dbname, output_location, reformatted)
+
+    def _get_vertical_usable_period(self, metadata, vertical):
+        """
+        Returns the longest usable period of the vertical component, which is
+        provided in the flatfile.
+        """
+        key = "W_longest_usable_period"
+
+        return vfloat(metadata[key], key)

@@ -159,7 +159,8 @@ We can specify the inputs to perform a residual analysis as follows:
        > resid.compute_residuals(sm_database, nodal_plane_index=0, component=comp)
        >
        > # SA values beyond the longest usable period of their record are left out by default (with a warning stating how
-       > # many per intensity measure). Records without a longest usable period are kept. All of the values can be used with
+       > # many per intensity measure). Records without a longest usable period are kept. The longest usable period of the
+       > # vertical component is used for 'W' (or that of the horizontals if missing). All of the values can be used with
        > resid.compute_residuals(sm_database, component=comp, usable_periods_only=False)
        >
        > # OR compute residuals using GMPEs and intensity measures specified in .toml file
@@ -345,7 +346,7 @@ Single Station Residual Analysis
        
 2. Following selection of sites using a threshold value, we can perform the SSA. For more details on the components of intra-event residuals considered in single-station residual analysis please consult Rodriguez-Marek et al. (2011), which is referenced repeatedly throughout the following section.
 
-   We can compute the intra-event residual per record associated with the selected sites :math:`\delta W_{es}`, the average intra-event residual per site :math:`\delta S2S_S` and a residual variability :math:`\delta WS_{es}` (which is computed per record by subtracting the site-average intra-event residual from the intra-event residual of each recording at the station). The inter-event residuals are computed using the records of all of the stations in the database, and not only those of the selected sites.
+   We can compute the intra-event residual per record associated with the selected sites :math:`\delta W_{es}`, the average intra-event residual per site :math:`\delta S2S_S` and a residual variability :math:`\delta WS_{es}` (which is computed per record by subtracting the site-average intra-event residual from the intra-event residual of each recording at the station). The inter-event residuals are computed using the records of all of the stations in the database, and not only those of the selected sites. An error is therefore also raised if a parameter required by a GMPE is missing for a station which is not selected (the error provides the station).
    The :math:`\delta S2S_S` term is characteristic of each site, and should (assuming the GMM perfectly predicts) equal 0 with a standard deviation of :math:`\phi_{S2S}`. A non-zero value for :math:`\delta S2S_S` is indicative of a bias in the prediction of the observed ground-motions at the considered site.
    
    NB: The standard deviation of the :math:`\delta WS_{es}` term (:math:`\phi_{SS}`) is the event-corrected single-station standard deviation of the GMPE. The single-station standard deviation also includes the inter-event standard deviation (:math:`\tau`), and is computed as :math:`\sigma_{SS} = \sqrt{\phi_{SS}^2 + \tau^2}` (equation 12 of Rodriguez-Marek et al., 2011). It can be used as a lower bound for the standard deviation in a PSHA which removes the ergodic assumption on site response.

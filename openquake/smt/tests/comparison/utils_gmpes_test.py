@@ -146,6 +146,18 @@ class AttenuationCurvesTestCase(unittest.TestCase):
                 for vals in [mean, std]:
                     self.assertEqual(np.all(np.isnan(vals[0][i])), imt in missing)
 
+    def test_invalid_argument(self):
+        """
+        Check the error of a GMM with an unsupported argument is raised, and that
+        nans are still given for a period which it does not support.
+        """
+        gmm = '[YenierAtkinson2015BSSA]\nregion = "{}"'
+        with self.assertRaisesRegex(ValueError, 'CA is a region not supported'):
+            get_curves(valid.gsim(gmm.format('CA')), ['PGA', 'SA(1.0)'])
+        for imt, missing in [('SA(1.0)', False), ('SA(20.0)', True)]:
+            mean, _, _ = get_curves(valid.gsim(gmm.format('CENA')), imt)
+            self.assertEqual(np.isnan(mean).all(), missing)
+
     def test_undefined_imt(self):
         """
         Check a warning is raised if a GMM provides values for an IMT which it

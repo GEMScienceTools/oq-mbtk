@@ -392,6 +392,8 @@ class GroundMotionRecord(object):
         Longest usable period of record-pair
     :param float shortest_period:
         Shortest usable period of record-pair
+    :param float vertical_longest_period:
+        Longest usable period of the vertical component
     """
     def __init__(self,
                  gm_id,
@@ -404,7 +406,8 @@ class GroundMotionRecord(object):
                  scalars,
                  spectra,
                  longest_period=None,
-                 shortest_period=None):
+                 shortest_period=None,
+                 vertical_longest_period=None):
         self.id = gm_id
         assert isinstance(event, Earthquake)
         self.event = event
@@ -421,6 +424,17 @@ class GroundMotionRecord(object):
         self.spectra = spectra
         self.average_lup = longest_period
         self.average_sup = shortest_period
+        self.vertical_lup = vertical_longest_period
+
+    def get_longest_period(self, component):
+        """
+        Return the longest usable period (s) of the given component, or inf if it
+        is not available. The one of the horizontals is used for the vertical (W)
+        if this is missing.
+        """
+        lup = self.vertical_lup if component == "W" else None
+
+        return lup or self.average_lup or np.inf
 
 
 class _FixedArea:

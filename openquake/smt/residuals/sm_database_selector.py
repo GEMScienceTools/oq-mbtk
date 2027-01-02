@@ -211,7 +211,7 @@ class SMRecordSelector(object):
 
     def select_longest_usable_period(self, lup, as_db=False):
         """
-        Selects records with a longest usable period >= lup.
+        Selects records with a longest usable period of the horizontals >= lup.
         """
         return self._select(
             lambda record: record.average_lup and record.average_lup >= lup, as_db)

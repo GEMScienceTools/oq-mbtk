@@ -53,9 +53,12 @@ TRTS = {
     }
 
 # Errors raised by the GMMs if they do not support the period of an IMT
-UNSUPPORTED_IMT = re.compile('PGA-anchored fallback|[Uu]nsupported|not supported|'
-                             'outside of valid range|not in list|'
-                             "'SA_(RotD|geomean)|Invalid output name")
+UNSUPPORTED_IMT = re.compile('PGA-anchored fallback|outside of valid range|'
+                             "not in list|'SA_(RotD|geomean)|Invalid output name")
+
+# Errors which are also raised for other reasons (e.g. an unsupported region), so
+# they must refer to the IMT
+UNSUPPORTED = re.compile('[Uu]nsupported|not supported')
 
 # ModifiableGMPE modification and option set by each key in the toml
 MGMPE_OPTIONS = {
@@ -242,6 +245,22 @@ def is_defined(gmpe, imt):
     return not names or from_string(str(imt)).name in names
 
 
+def is_imt_error(exc, imt):
+    """
+    Return True if the error of a GMM is because it does not support the IMT, and
+    not for another reason (e.g. an invalid argument of the GMM).
+    """
+    # KeyError is raised if the IMT is not in a CoeffsTable, and the other
+    # errors if the GMM checks the IMT or interpolates between the periods
+    if isinstance(exc, KeyError) and exc.args and str(exc.args[0]) == str(imt):
+        return True
+    msg = str(exc)
+    if UNSUPPORTED_IMT.search(msg):
+        return True
+    return bool(UNSUPPORTED.search(msg)
+                and (str(imt) in msg or re.search('IMT|[Pp]eriod', msg)))
+
+
 def get_mean_stds(gmpe, imts, mag, trt, ctx):
     """
     Get the mean, total sigma, tau and phi of a GMM for the given context as an
@@ -255,12 +274,7 @@ def get_mean_stds(gmpe, imts, mag, trt, ctx):
         if len(imts) > 1:
             return np.concatenate(
                 [get_mean_stds(gmpe, [imt], mag, trt, ctx) for imt in imts], axis=2)
-        # KeyError is raised if the IMT is not in a CoeffsTable, and the other
-        # errors if the GMM checks the IMT or interpolates between the periods
-        key_miss = (isinstance(exc, KeyError) and exc.args
-                    and str(exc.args[0]) == str(imts[0]))
-        if (is_defined(gmpe, imts[0]) and not key_miss
-            and not UNSUPPORTED_IMT.search(str(exc))):
+        if is_defined(gmpe, imts[0]) and not is_imt_error(exc, imts[0]):
             raise
         # Provide nans as not plotted and skipped in interp for spectra
         preds = np.full((4, 1, 1, len(ctx)), np.nan)

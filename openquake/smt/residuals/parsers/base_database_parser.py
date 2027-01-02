@@ -64,14 +64,13 @@ def get_event_time(text):
     return pd.to_datetime(text)
 
 
-def get_longest_usable_period(xcomp, ycomp):
+def get_longest_usable_period(*comps):
     """
-    Returns the longest usable period (s) of the horizontal components, taken
-    as 1 / the highest of their high-pass filter frequencies (as done for the
-    GEM flatfile). Returns None if the filter frequencies are not available.
+    Returns the longest usable period (s) of the given components, taken as 1 /
+    the highest of their high-pass filter frequencies (as done for the GEM
+    flatfile). Returns None if the filter frequencies are not available.
     """
-    freqs = [comp.filter["Low-Cut"] for comp in (xcomp, ycomp)
-             if comp.filter.get("Low-Cut")]
+    freqs = [comp.filter["Low-Cut"] for comp in comps if comp.filter.get("Low-Cut")]
 
     return 1.0 / max(freqs) if freqs else None
 
@@ -245,7 +244,8 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
             record_ids.add(record.id)
             self.database.records.append(record)
             if ((num_rows - 1) % 100) == 0:
-                print(f"Processed record {num_rows - 1} - {record.id}")
+                # ASCII because the output can be written to a file in cp1252 (Windows)
+                print(f"Processed record {num_rows - 1} - {record.id!a}")
 
         if skipped:
             msg = (f"{len(skipped)} of the {num_rows} rows in the flatfile were "
@@ -276,7 +276,9 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
                                   xcomp, ycomp, vertical,
                                   scalars, spectra,
                                   longest_period=longest,
-                                  shortest_period=shortest)
+                                  shortest_period=shortest,
+                                  vertical_longest_period=(
+                                      self._get_vertical_usable_period(row, vertical)))
 
     def _parse_event_data(self, metadata):
         """
@@ -423,5 +425,13 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def _get_usable_periods(self, metadata, xcomp, ycomp):
         """
-        Returns the shortest and longest usable periods (each None if missing).
+        Returns the shortest and longest usable periods of the horizontal
+        components (each None if missing).
         """
+
+    def _get_vertical_usable_period(self, metadata, vertical):
+        """
+        Returns the longest usable period of the vertical component (None if
+        missing).
+        """
+        return get_longest_usable_period(vertical)

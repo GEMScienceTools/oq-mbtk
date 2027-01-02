@@ -83,7 +83,7 @@ class ContextDB:
                     dic["Retained"][imtx] = np.flatnonzero(values > 0)
                 dic["Num. Sites"] = len(records)
                 dic["Longest Period"] = np.array(
-                    [rec.average_lup or np.inf for rec in records])
+                    [rec.get_longest_period(component) for rec in records])
             ctx.sids = np.arange(len(records), dtype=np.uint32)
             ctx.custom_site_id = [rec.site.id for rec in records]
             ctxs.append(dic)
@@ -109,8 +109,9 @@ class ContextDB:
             'Retained': dict[str, None] # (indices of the records with a value
                                         # above zero, set in `get_contexts`)
             'Num. Sites': 0,
-            'Longest Period': [] # (longest usable period of each record in s, inf
-                                 # if not available, set in `get_contexts`)
+            'Longest Period': [] # (longest usable period of the component of each
+                                 # record in s, inf if not available, set in
+                                 # `get_contexts`)
             }
             ```
             NOTE: Remember 'Observations', 'Retained', 'Num. Sites' and 'Longest

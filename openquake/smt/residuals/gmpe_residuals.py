@@ -233,7 +233,7 @@ class Residuals(object):
         self.gmpe_list = check_gsim_list(gmpe_list)
         self.types = {gmpe: {} for gmpe in self.gmpe_list}
         self.normalise = True # Updated when computing the residuals
-        self.imts = imts
+        self.imts = list(dict.fromkeys(imts)) # Each IMT is only used once
 
         sa = any("SA(" in imtx for imtx in self.imts)
         for gmpe in self.gmpe_list:
@@ -348,8 +348,9 @@ class Residuals(object):
                             at the station (forbidden in a regular analysis).
         :param usable_periods_only: If True, leave out the SA values beyond the
                                     longest usable period of their record (records
-                                    without this information are kept). If False,
-                                    use all of the SA values.
+                                    without this information are kept). The one of
+                                    the vertical component is used for "W". If
+                                    False, use all of the SA values.
         """
         # Empty the stores and store if residuals are normalised or in ln units
         self._reset_stores()
@@ -461,10 +462,13 @@ class Residuals(object):
                 mean, *stddev = mean_stds[:, idx_imt, keep]
                 if np.isnan(mean).any():
                     missing = get_missing_params(gsim, context["Ctx"])
+                    sites = [context["Ctx"].custom_site_id[idx]
+                             for idx in keep[np.isnan(mean)]]
+                    others = f" and {len(sites) - 5} more" if len(sites) > 5 else ""
                     raise ValueError(
                         f"{get_gmpe_str(gmpe)} gives nans for {imtx} and event "
-                        f"{context['EventID']} (missing parameters: "
-                        f"{', '.join(missing) or 'none'})")
+                        f"{context['EventID']} at {', '.join(sites[:5])}{others} "
+                        f"(missing parameters: {', '.join(missing) or 'none'})")
                 # If no sigma for the GMM residuals can't be computed
                 if np.all(stddev[0] == 0.) and len(keep) > 0:
                     gs = str(gmpe).split('(')[0]
@@ -664,7 +668,7 @@ class Residuals(object):
                 store[ctx["EventID"], imtx] = ctx_and_imt
 
         # Now write results for the event to a text file
-        with open(out_fname, 'w') as f:
+        with open(out_fname, 'w', encoding='utf-8') as f:
             for (ev, imtx), columns in store.items():
                 f.write(f"Event:{ev} IMT: {imtx} Residuals: {units}\n")
                 f.write(get_text_table(columns))
@@ -920,7 +924,7 @@ class SingleStationAnalysis(object):
             raise ValueError('No sites meet record threshold for analysis.')
         self.input_gmpe_list = gmpe_list # Used to make each Residuals object
         self.gmpe_list = check_gsim_list(gmpe_list)
-        self.imts = imts
+        self.imts = list(dict.fromkeys(imts)) # Each IMT is only used once
         self.normalise = True # Updated when computing the residuals
         self.site_residuals = []
         self.types = {gmpe: {imtx: get_residual_types(gmm) for imtx in self.imts}
@@ -940,11 +944,17 @@ class SingleStationAnalysis(object):
         the records of all of the stations in the database.
         """
         resid = Residuals(self.input_gmpe_list, self.imts)
-        resid.compute_residuals(database,
-                                nodal_plane_index=nodal_plane_index,
-                                component=component,
-                                normalise=False,
-                                usable_periods_only=usable_periods_only)
+        try:
+            resid.compute_residuals(database,
+                                    nodal_plane_index=nodal_plane_index,
+                                    component=component,
+                                    normalise=False,
+                                    usable_periods_only=usable_periods_only)
+        except ValueError as exc:
+            raise ValueError(f"The inter-event residuals cannot be computed. They "
+                             f"require the records of all of the stations in the "
+                             f"database, including those which are not selected: "
+                             f"{exc}") from exc
         event_terms = {}
         for ctx in resid.contexts:
             event_terms[ctx["EventID"]] = terms = {gmpe: {} for gmpe in self.gmpe_list}
@@ -1182,5 +1192,5 @@ class SingleStationAnalysis(object):
                              f"mean deltaS2S_s, {deltaS2S}, "
                              f"phi_S2S, {phi_S2S}")
 
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
