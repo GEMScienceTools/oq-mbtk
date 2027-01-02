@@ -44,6 +44,9 @@ AVAILABLE_GSIMS = get_available_gsims()
 # Regular expression to get a GMPETable from string:
 _GMPETABLE_REGEX = re.compile(r'^GMPETable\(([^)]+?)\)$')
 
+# Value given instead of a missing value in some flatfiles
+MISSING = -999
+
 # GEM Global Flatfile Mappings
 CMS2_TO_G = 1/980.665
 CMS_TO_GSEC = 1/980.665
@@ -170,13 +173,14 @@ def positive_float(value, key, verbose=False):
 
 def vfloat(value, key):
     """
-    Returns the float value, or None if it is missing (including nan) or invalid
+    Returns the float value, or None if it is missing (blank, nan or -999) or
+    invalid
     """
     value = remove_note(value)
     if value:
         try:
             number = float(value)
-            return None if np.isnan(number) else number
+            return None if np.isnan(number) or number == MISSING else number
         except ValueError:
             print("Invalid float value %s for %s" % (value, key))
     return None
@@ -219,15 +223,16 @@ def latitude(value):
 
 def strike(value):
     """
-    Returns a float value in range 0 - 360.0
+    Returns a float value in range 0 - 360.0 (a strike in range -180 - 0 is
+    converted e.g. -30 to 330)
     """
     strike = remove_note(value)
     if not strike:
         return None
     strike = float(strike)
-    if (strike >= 0.0) and (strike <= 360.0):
-        return strike
-    print("Strike %s is not in range 0 - 360" % value)
+    if (strike >= -180.0) and (strike <= 360.0):
+        return strike + 360.0 if strike < 0.0 else strike
+    print("Strike %s is not in range -180 - 360" % value)
     return None
 
 
@@ -247,15 +252,16 @@ def dip(value):
 
 def rake(value):
     """
-    Returns a float value in range -180 - 180
+    Returns a float value in range -180 - 180 (a rake in range 180 - 360 is
+    converted e.g. 270 to -90)
     """
     rake = remove_note(value)
     if not rake:
         return None
     rake = float(rake)
-    if (rake >= -180.0) and (rake <= 180.0):
-        return rake
-    print("Rake %s is not in range -180 - 180" % value)
+    if (rake >= -180.0) and (rake <= 360.0):
+        return rake - 360.0 if rake > 180.0 else rake
+    print("Rake %s is not in range -180 - 360" % value)
     return None
 
 

@@ -20,8 +20,7 @@
 Parse the ESM18 flatfile into SMT metadata.
 """
 from openquake.smt.residuals.parsers.base_database_parser import (
-    SMDatabaseReader, get_default_nodal_plane, get_longest_usable_period,
-    get_nodal_plane)
+    SMDatabaseReader, get_longest_usable_period, get_nodal_plane)
 from openquake.smt import utils
 
 
@@ -114,23 +113,19 @@ class ESMFlatfileParser(SMDatabaseReader):
         if metadata["event_source_id"].strip():
             # If there is an "event_source_id" in ESM18 flatfile, there is also
             # full finite rupture info
-            plane = {"strike": utils.strike(metadata["es_strike"]),
-                     "dip": utils.dip(metadata["es_dip"]),
-                     "rake": utils.rake(metadata["es_rake"])}
-            if None in plane.values():
-                default = get_default_nodal_plane(sof)
-                plane = {key: default[key] if val is None else val
-                         for key, val in plane.items()}
-            return plane, None
+            return get_nodal_plane(
+                metadata, ["es_strike", "es_dip", "es_rake"], sof), None
 
         # No rupture model available so see if focal mechanism exists
-        plane_1, plane_2 = [
-            get_nodal_plane(metadata, [f"strike_{i}", f"dip_{i}", f"rake_{i}"])
-            for i in (1, 2)]
+        keys_1, keys_2 = [[f"strike_{i}", f"dip_{i}", f"rake_{i}"] for i in (1, 2)]
+        plane_2 = get_nodal_plane(metadata, keys_2)
 
         # If only have the second nodal plane use it as the first, and if there
-        # is absolutely no information base on style-of-faulting
-        return plane_1 or plane_2 or get_default_nodal_plane(sof), plane_2
+        # is missing information base it on style-of-faulting
+        plane_1 = (get_nodal_plane(metadata, keys_1) or plane_2
+                   or get_nodal_plane(metadata, keys_1, sof))
+
+        return plane_1, plane_2
 
     def _get_vs30(self, metadata):
         """

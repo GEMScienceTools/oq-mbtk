@@ -19,7 +19,7 @@
 Parse the GEM globally homogenised flatfile into SMT metadata.
 """
 from openquake.smt.residuals.parsers.base_database_parser import (
-    SMDatabaseReader, get_default_nodal_plane, get_nodal_plane)
+    SMDatabaseReader, get_nodal_plane)
 from openquake.smt import utils
 
 
@@ -93,12 +93,11 @@ class GEMFlatfileParser(SMDatabaseReader):
 
     def _get_nodal_planes(self, metadata, sof):
         """
-        Returns the preferred nodal plane (the only one provided), which is based
-        on the style of faulting if absolutely no information.
+        Returns the preferred nodal plane (the only one provided). Any missing
+        information is based on the style of faulting.
         """
-        plane = get_nodal_plane(metadata, ["es_strike", "es_dip", "es_rake"])
-
-        return plane or get_default_nodal_plane(sof), None
+        return get_nodal_plane(
+            metadata, ["es_strike", "es_dip", "es_rake"], sof), None
 
     def _get_vs30(self, metadata):
         """

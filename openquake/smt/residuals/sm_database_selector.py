@@ -283,12 +283,13 @@ class SMRecordSelector(object):
         """
         Selects records corresponding to events within a specific depth range.
         :param float upper_depth:
-            Upper event depth (km)    
+            Upper event depth (km, default to -inf if None because the depth
+            is negative above sea level)
         :param float lower_depth:
             Lower event depth (km)
         """
         if upper_depth is None:
-            upper_depth = 0.0
+            upper_depth = -np.inf
         if lower_depth is None:
             lower_depth = np.inf
         assert (lower_depth >= upper_depth)

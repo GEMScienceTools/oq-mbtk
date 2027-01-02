@@ -24,12 +24,10 @@ import numpy as np
 import pandas as pd
 
 from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParser
-from openquake.smt.utils import SA_PERIODS
+from openquake.smt.utils import MISSING, SA_PERIODS
 
 
 CONV_TO_CMS2 = 980.665
-
-MISSING = -999
 
 # Columns of the metadata within the GEM flatfile and the NGAWest2 flatfile
 METADATA_COLUMNS = {
@@ -114,15 +112,10 @@ def _parse_ngawest2(ngawest2, ngawest2_vert):
     Convert NGAWest2 flatfiles (RotD50 and vertical) into a GEM format flatfile
     which can be readily parsed into SMT metadata.
     """
-    # Drop records with missing metadata or a non-valid rake
+    # Drop records with missing metadata or a non-valid rake (some of the valid
+    # ones are in the range of 180 to 360 degrees)
     valid = ((ngawest2[REQUIRED_COLUMNS] != MISSING).all(axis=1)
-             & ~(ngawest2["Rake Angle (deg)"].abs() > 180.0))
-
-    # Remove the potential duplicate records (after the above so that a valid
-    # record is not replaced by one with missing values)
-    duplicated = ngawest2[valid].duplicated(
-        subset=["Earthquake Name", "Station Name"], keep="last")
-    valid &= ~duplicated.reindex(valid.index, fill_value=False)
+             & ngawest2["Rake Angle (deg)"].between(-180.0, 360.0))
 
     # Inform user of number of discarded records (insufficient for SMT residual analysis)
     print((~valid).sum(),

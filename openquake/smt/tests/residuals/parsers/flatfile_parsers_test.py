@@ -27,7 +27,6 @@ import pickle
 import shutil
 import tempfile
 import unittest
-import warnings
 import numpy as np
 import pandas as pd
 
@@ -233,6 +232,19 @@ class FlatfileRowsTestCase(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "vs30 value"):
                 self._build(parser, flatfile)
 
+    def test_duplicates(self):
+        """
+        Check all of the parsers raise an error if a record is repeated (e.g. once
+        for each fault segment in ESM), but not if the location codes differ.
+        """
+        for parser, fnames, _, _ in PARSERS.values():
+            flatfiles = [pd.concat([self._read(fname)] * 2) for fname in fnames]
+            with self.assertRaisesRegex(ValueError, "Duplicate record in flatfile"):
+                self._build(parser, *flatfiles)
+        flatfile = self._read("esm18_test_file.csv").iloc[[0, 0]]
+        flatfile["location_code"] = ["00", "10"]
+        self.assertEqual(len(self._build(ESMFlatfileParser, flatfile)), 2)
+
     def test_gem_invalid_values(self):
         """
         Check the rows without a magnitude or with an invalid backarc flag are
@@ -295,18 +307,45 @@ class FlatfileRowsTestCase(unittest.TestCase):
 
     def test_gem_nodal_planes(self):
         """
-        Check the default nodal plane is used if the given one is out of range,
-        and that the notes which follow the values are not read.
+        Check only the missing values of a nodal plane are based on the style of
+        faulting, that the angles are converted to the ranges used in OQ, and that
+        the notes which follow the values are not read.
         """
-        flatfile = self._read("gem_flatfile_test_file.csv").iloc[:2]
+        flatfile = self._read("gem_flatfile_test_file.csv")
         flatfile["fm_type_code"] = "R"
-        flatfile["es_strike"] = ["-999", "10 (note)"]
-        flatfile[["es_dip", "es_rake"]] = ["45", "80"]
+        planes = [(("-999", "45", "80"), (0., 45., 80.)),
+                  (("314", "14", ""), (314., 14., 90.)),
+                  (("", "", ""), (0., 35., 90.)),
+                  (("-30", "60", "270"), (330., 60., -90.)),
+                  (("10 (note)", "45", "-180"), (10., 45., -180.))]
+        flatfile[["es_strike", "es_dip", "es_rake"]] = [given for given, _ in planes]
+        database = self._build(GEMFlatfileParser, flatfile)
+        for rec, (_, expected) in zip(database, planes):
+            self.assertEqual(
+                tuple(rec.event.mechanism.nodal_planes.nodal_plane_1.values()), expected)
+
+    def test_gem_signed_values(self):
+        """
+        Check the negative depths and ry0 values are used, and that the values of
+        -999 (or 9999 for the elevation) are missing.
+        """
+        flatfile = self._read("gem_flatfile_test_file.csv")
+        flatfile.loc[0, ["ev_depth_km", "Ry0_dist"]] = ["-0.3", "-12.5"]
+        flatfile.loc[1, ["st_elevation", "Ry0_dist", "rotD50_pga"]] = [
+            "9999", "-999", "-999"]
+        flatfile.loc[2, "st_elevation"] = "-2000"
+        flatfile.loc[3, ["Mw", "Ms", "ML"]] = "-999"
+        with self.assertWarnsRegex(UserWarning, "Magnitude missing"):
+            database = self._build(GEMFlatfileParser, flatfile)
+        self.assertEqual(len(database), 4)
+        self.assertEqual(database.records[0].event.depth, -0.3)
         self.assertEqual(
-            [rec.event.mechanism.nodal_planes.nodal_plane_1
-             for rec in self._build(GEMFlatfileParser, flatfile)],
-            [{"strike": 0., "dip": 35., "rake": 90.},
-             {"strike": 10., "dip": 45., "rake": 80.}])
+            [rec.distance.ry0 for rec in database.records[:2]], [12.5, None])
+        self.assertEqual(
+            [rec.site.altitude for rec in database.records[1:3]], [None, -2000.])
+        contexts = database.get_contexts(imts=["PGA"], component="rotD50")
+        self.assertEqual(
+            [len(ctx["Retained"]["PGA"]) for ctx in contexts], [1, 0, 1, 1])
 
     def test_gem_vs30_measured(self):
         """
@@ -397,12 +436,18 @@ class FlatfileRowsTestCase(unittest.TestCase):
 
     def test_ngawest2_missing_values(self):
         """
-        Check the missing intensity measures (-999) are not used.
+        Check the missing intensity measures (-999) are not used, and that a
+        record with a rake above 180 degrees is used.
         """
         horz, vert = self._read_ngawest2()
+        num_records = len(self._build(NGAWest2FlatfileParser, horz, vert))
+        horz["Rake Angle (deg)"] = "355"
         horz.loc[horz.index[horz["PGA (g)"].astype(float) > 0][0],
                  ["PGV (cm/sec)", "T1.000S"]] = "-999"
         database = self._build(NGAWest2FlatfileParser, horz, vert)
+        self.assertEqual(
+            [rec.event.mechanism.nodal_planes.nodal_plane_1["rake"] for rec in database],
+            [-5.0] * num_records)
         values = database.get_observations(
             ["PGA", "PGV", "SA(1.0)"], database.records, "rotD50")
         for imt, num_missing in [("PGA", 0), ("PGV", 1), ("SA(1.0)", 1)]:
@@ -411,8 +456,8 @@ class FlatfileRowsTestCase(unittest.TestCase):
 
     def test_ngawest2_duplicates(self):
         """
-        Check a valid record is kept if its duplicate has missing values, and
-        that the number of removed records is given.
+        Check a record is used if its duplicate has missing values, and that the
+        number of removed records is given.
         """
         horz, vert = self._read_ngawest2()
         expected = [rec.id for rec in self._build(NGAWest2FlatfileParser, horz, vert)]
@@ -425,26 +470,3 @@ class FlatfileRowsTestCase(unittest.TestCase):
             database = self._build(NGAWest2FlatfileParser, horz, vert)
         self.assertEqual([rec.id for rec in database], expected)
         self.assertRegex(out.getvalue(), "^1 records removed")
-
-        # Last one is used if both are valid
-        horz.loc[len(horz) - 1, ["PGA (g)", "Vs30 (m/s) selected for analysis"]] = [
-            "0.1", "432"]
-        database = self._build(NGAWest2FlatfileParser, horz, vert)
-        self.assertEqual(len(database), len(expected))
-        self.assertIn(432, [rec.site.vs30 for rec in database])
-
-    def test_ngawest2_event_names(self):
-        """
-        Check a duplicate is found if the event names are both integers and text
-        (pandas reads large files in parts with a different type for each).
-        """
-        horz, vert = self._read_ngawest2()
-        first = horz.index[horz["PGA (g)"].astype(float) > 0][0]
-        idx = [first] * 5000
-        horz, vert = horz.loc[idx].reset_index(drop=True), vert.loc[idx]
-        horz["Earthquake Name"] = ["1234"] * 2500 + ["Name"] * 2499 + ["1234"]
-        horz.loc[1:4998, "PGA (g)"] = "-999"
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", pd.errors.DtypeWarning)
-            database = self._build(NGAWest2FlatfileParser, horz, vert)
-        self.assertEqual([rec.event.id for rec in database], ["Earthquake-1234"])

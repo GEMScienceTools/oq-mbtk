@@ -30,6 +30,7 @@ import h5py
 import numpy as np
 import pandas as pd
 
+from openquake.hazardlib.geo.geodetic import EARTH_ELEVATION
 from openquake.smt import utils
 from openquake.smt.residuals.sm_database import (GroundMotionDatabase,
                                                  GroundMotionRecord,
@@ -65,24 +66,21 @@ def get_longest_usable_period(xcomp, ycomp):
     return 1.0 / max(freqs) if freqs else None
 
 
-def get_nodal_plane(metadata, keys):
+def get_nodal_plane(metadata, keys, sof=None):
     """
-    Returns the nodal plane from the columns of the strike, dip and rake, or
-    None if any of these are missing or out of range.
+    Returns the nodal plane from the columns of the strike, dip and rake. If any
+    of these are missing or out of range they are the values assumed for the given
+    style of faulting, or None is returned if this is not given.
     """
     vals = [func(metadata.get(key, "")) for func, key in zip(
         (utils.strike, utils.dip, utils.rake), keys)]
     if None in vals:
-        return None
+        if sof is None:
+            return None
+        defaults = (0.0, DIP_TYPE[sof], MECHANISM_TYPE[sof])
+        vals = [default if val is None else val for val, default in zip(vals, defaults)]
 
     return dict(zip(("strike", "dip", "rake"), vals))
-
-
-def get_default_nodal_plane(sof):
-    """
-    Returns the nodal plane assumed for the given style of faulting.
-    """
-    return {"strike": 0.0, "dip": DIP_TYPE[sof], "rake": MECHANISM_TYPE[sof]}
 
 
 def get_im_columns(headers):
@@ -115,8 +113,9 @@ def get_intensity_measures(row, im_columns, ia_factor=1.0):
     :param float ia_factor: factor to convert the Arias intensity to m/s
     """
     def get_value(column):
-        value = utils.remove_note(row[column])
-        return np.fabs(float(value)) if value else np.nan
+        # NOTE: The peak values of the as-recorded components are signed in ESM
+        value = float(utils.remove_note(row[column]) or np.nan)
+        return np.nan if value == utils.MISSING else np.fabs(value)
 
     scalars, spectra = {}, {}
     for comp, (scalar_columns, periods, columns) in im_columns.items():
@@ -320,9 +319,9 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         # ID and Name (name not in file so use ID again)
         eq_id = metadata["event_id"]
 
-        # Depth
-        eq_depth = utils.positive_float(metadata["ev_depth_km"], "ev_depth_km")
-        if eq_depth is None:
+        # Depth (negative if above sea level e.g. within a volcano)
+        eq_depth = utils.vfloat(metadata["ev_depth_km"], "ev_depth_km")
+        if eq_depth is None or eq_depth <= EARTH_ELEVATION:
             raise ValueError(f"Depth missing for {eq_id} in admitted flatfile")
 
         # Magnitudes (the preferred one is first)
@@ -397,7 +396,9 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         rjb = utils.positive_float(metadata["JB_dist"], "JB_dist")
         rrup = utils.positive_float(metadata["rup_dist"], "rup_dist")
         r_x = utils.vfloat(metadata["Rx_dist"], "Rx_dist")
-        ry0 = utils.positive_float(metadata["Ry0_dist"], "Ry0_dist")
+        ry0 = utils.vfloat(metadata["Ry0_dist"], "Ry0_dist")
+        if ry0 is not None:
+            ry0 = abs(ry0)  # Negative at one end of the rupture in NGA-Sub
         azimuth = utils.positive_float(metadata.get("epi_az", ""), "epi_az")
 
         return RecordDistance(repi, rhypo, rjb, rrup, r_x, ry0, azimuth=azimuth)
@@ -415,13 +416,16 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
             # some GMMs lack site terms, but good way to prevent confusing
             # nans in the expected values which appear when computing stats)
             raise ValueError(f"A vs30 value is missing for {site_id}")
+        altitude = utils.vfloat(metadata["st_elevation"], "st_elevation")
+        if altitude is not None and altitude >= -1000 * EARTH_ELEVATION:
+            altitude = None # Missing values are given as 9999 in ESM
 
         return RecordSite(site_id,
                           station_code,
                           station_code,
                           utils.longitude(metadata["st_longitude"]),
                           utils.latitude(metadata["st_latitude"]),
-                          utils.vfloat(metadata["st_elevation"], "st_elevation"),
+                          altitude,
                           vs30,
                           vs30_measured,
                           network_code=network_code)
