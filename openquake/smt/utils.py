@@ -170,12 +170,13 @@ def positive_float(value, key, verbose=False):
 
 def vfloat(value, key):
     """
-    Returns value or None if not possible to calculate
+    Returns the float value, or None if it is missing (including nan) or invalid
     """
     value = remove_note(value)
     if value:
         try:
-            return float(value)
+            number = float(value)
+            return None if np.isnan(number) else number
         except ValueError:
             print("Invalid float value %s for %s" % (value, key))
     return None

@@ -205,7 +205,8 @@ class SMRecordSelector(object):
         :param str distance_type:
             Distance type (repi, rhypo, rjb, rrup, rx or ry0)
         :param float shortest:
-            Shortest distance limit (default to 0.0 if None)
+            Shortest distance limit (default to -inf if None because rx is
+            negative on the footwall)
         :param float furthest:
             Furthest distance limit (default to inf if None)
         :param tuple alternative:
@@ -219,7 +220,7 @@ class SMRecordSelector(object):
 
         idx = []
         if shortest is None:
-            shortest = 0.0
+            shortest = -np.inf
         if furthest is None:
             furthest = np.inf
 

@@ -272,6 +272,27 @@ class FlatfileRowsTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CAVdp component is not available"):
             db.get_observations(["PGA"], db.records, "CAVdp")
 
+    def test_gem_rx(self):
+        """
+        Check the rx values in the flatfile (negative on the footwall) are those
+        used in the contexts and by the selector, and that the missing ones (blank
+        or nan) are taken from the finite rupture in the contexts.
+        """
+        expected = [-5.0, 0.0, 12.0, None, None]
+        flatfile = self._read("gem_flatfile_test_file.csv")
+        flatfile["Rx_dist"] = ["-5.0", "0.0", "12.0", "", "nan"]
+        database = self._build(GEMFlatfileParser, flatfile)
+        self.assertEqual([rec.distance.r_x for rec in database], expected)
+        for context, r_x in zip(database.get_contexts(), expected): # One record each
+            ctx = context["Ctx"]
+            if r_x is None:
+                r_x = database.get_rup(ctx).surface.get_rx_distance(
+                    Mesh(ctx.lons, ctx.lats, ctx.depths))
+            np.testing.assert_allclose(ctx.rx, r_x, atol=1e-3)
+        selected = SMRecordSelector(database).select_within_distance_range(
+            "rx", furthest=10.0)
+        self.assertEqual(selected, database.records[:2])
+
     def test_gem_nodal_planes(self):
         """
         Check the default nodal plane is used if the given one is out of range,
