@@ -2,18 +2,18 @@
 
 [general]
 imt_list = ['PGA', 'SA(0.3)', 'SA(1.0)', 'SA(2.0)'] # IMTs to compute attenuation curves for
-max_period = 2 # Max period for response spectra (can't exceed maximum period in a specified GMPE)
-minR = 0 # Min dist. used in trellis, Sammon's, clusters and matrix plots
-maxR = 300 # Max dist. used in trellis, Sammon's, clusters and matrix plots
-dist_type = 'rrup' # Specify distance metric for trellis/spectra
+max_period = 2 # Max period for response spectra (a GMPE is only plotted up to its own max period)
+minR = 0 # Min dist. (of dist_type) used in trellis, ratio, Sammon's, clusters and matrix plots
+maxR = 300 # Max dist. of the sites from the rupture, and max dist. of the trellis and ratio plots
+dist_type = 'rrup' # Distance metric of all of the plots ('repi', 'rrup', 'rjb' or 'rhypo')
 dist_list = [26.7] # Distance intervals for use in spectra plots
-Nstd = 0 # Truncation for GMM sigma distribution
+Nstd = 0 # Number of sigma above and below the median to also plot (0 = median only)
 
 [site_properties] # Specify site properties (vs30 must be specified - the others are proxied if key is missing)
 vs30 = 800
 z1pt0 = 30.0  # (m) - if -999 compute from each GMM's own vs30 to z1pt0 relationship
 z2pt5 = 0.57  # (km) - if -999 compute from each GMM's own vs30 to z2pt5 relationship
-up_or_down_dip = 0 # 1 = up-dip, 0 = down-dip
+up_or_down_dip = 0 # 1 = down-dip (hanging wall), 0 = up-dip (footwall)
 volc_back_arc = false # true or false
 eshm20_region = 0 # Residual attenuation cluster to use for KothaEtAl2020ESHM20
 
@@ -23,7 +23,7 @@ lat = 30.511
 strike = 0
 dip = 5
 rake = 90 # Must be provided. Strike and dip can be approximated if set to -999
-mags = [6.6] # mags used only for trellis
+mags = [6.6] # mags of the trellis, response spectra and ratio plots
 depths = [21] # depth per magnitude
 ztor = -999 # Set to -999 to NOT consider
 aratio = -999 # If set to -999 the user-provided trt string will be used to assign a trt-dependent aratio

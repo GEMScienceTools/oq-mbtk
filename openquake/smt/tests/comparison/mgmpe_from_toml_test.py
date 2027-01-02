@@ -18,16 +18,16 @@
 # along with OpenQuake. If not, see <http://www.gnu.org/licenses/>.
 """
 Tests for execution and expected values from ModifiableGMPEs
-specified in an SMT Comparison toml.
+(including conditional GMPEs) specified in an SMT Comparison toml.
 """
 import os
 import pandas as pd
 import shutil
+import tempfile
 import unittest
 
 from openquake.smt.comparison import compare_gmpes as comp
 from openquake.smt.comparison.utils_compare_gmpes import compute_matrix_gmpes
-from openquake.smt.comparison.utils_gmpes import matrix_to_df
 
 
 # Base path
@@ -41,40 +41,53 @@ class ModifyGroundMotionsTestCase(unittest.TestCase):
     """
     @classmethod 
     def setUpClass(self):
-        self.input_file = os.path.join(BASE, "inputs", "mgmpe_test.toml")
-        self.output_directory = os.path.join(BASE, "expected", 'mgmpe_test')
-        self.exp_mgmpe = os.path.join(BASE, "expected", "exp_mgmpe.csv")
-        if not os.path.exists(self.output_directory):
-            os.makedirs(self.output_directory)
-    
-    def test_mgmpe_from_toml(self):
+        self.output_directory = tempfile.mkdtemp()
+
+    def check_toml(self, name):
         """
-        Check ModifiableGMPEs specified within an SMT Comparison
-        toml are executed correctly and that the expected values
-        are returned.
+        Check the GMPEs specified within the given toml are executed
+        correctly and that the expected values are returned.
         """
-        # Check each parameter matches target
-        config = comp.Configurations(self.input_file)
+        input_file = os.path.join(BASE, "inputs", f"{name}_test.toml")
+        exp_file = os.path.join(BASE, "expected", f"exp_{name}.csv")
+        config = comp.Configurations(input_file)
         
         # Get matrices of predicted ground-motions per GMM
-        obs_matrix = compute_matrix_gmpes(config, mtxs_type='median')
-        del obs_matrix['gmpe_list']
-        
-        # Load the matrices of expected ground-motions per GMM         
-        if not os.path.exists(self.exp_mgmpe):
-            # Write if doesn't exist
-            df = matrix_to_df(obs_matrix, len(config.gmpes_list))
-            df.to_csv(self.exp_mgmpe)
-        exp_df = pd.read_csv(self.exp_mgmpe, index_col=0)
+        obs_matrix = compute_matrix_gmpes(config, ['median'])['median']
+        self.assertTrue(all(len(obs_matrix[imt]) == len(config.gmpes_list)
+                            for imt in config.imt_list))
+        obs_df = pd.DataFrame(
+            {imt: obs_matrix[imt].flatten() for imt in config.imt_list})
 
-        # Load obs into dataframe
-        obs_df = matrix_to_df(obs_matrix, len(config.gmpes_list))
+        # Load the matrices of expected ground-motions per GMM         
+        if not os.path.exists(exp_file):
+            # Write if doesn't exist
+            obs_df.to_csv(exp_file)
+        exp_df = pd.read_csv(exp_file, index_col=0)
 
         # Now check matrix dfs
         pd.testing.assert_frame_equal(obs_df, exp_df, atol=1e-06)
 
         # Also, check the baseline ratio with mgmpe plotting works
-        comp.plot_ratios(self.input_file, self.output_directory)
+        comp.plot_ratios(input_file, self.output_directory)
+
+    def test_mgmpe_from_toml(self):
+        """
+        Check ModifiableGMPEs specified within an SMT Comparison toml.
+        """
+        self.check_toml("mgmpe")
+
+        # The percentiles can't be computed without a sigma model
+        config = comp.Configurations(os.path.join(BASE, "inputs", "mgmpe_test.toml"))
+        with self.assertRaisesRegex(ValueError, "lacks a sigma model"):
+            compute_matrix_gmpes(config)
+
+    def test_cgmpe_from_toml(self):
+        """
+        Check conditional GMPEs specified within an SMT Comparison
+        toml using ModifiableGMPE.
+        """
+        self.check_toml("cgmpe")
 
     @classmethod
     def tearDownClass(self):

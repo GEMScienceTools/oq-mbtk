@@ -22,8 +22,6 @@ data capable of yielding Contexts and Observations suitable for Residual analysi
 from types import SimpleNamespace
 
 import numpy as np
-import pandas as pd
-
 
 
 class _RecordContext(SimpleNamespace):
@@ -51,45 +49,25 @@ class ContextDB:
     are computed by OQ using the constructed finite rupture (i.e. the distances
     in the admitted flatfile/ground-motion database are used by default).
 
-    Concrete subclasses of `ContextDB` must implement three abstract methods
-    (e.g. :class:`openquake.smt.sm_database.GroundMotionDatabase`):
+    Concrete subclasses of `ContextDB` must implement three methods (e.g.
+    :class:`openquake.smt.residuals.sm_database.GroundMotionDatabase`):
      - get_event_and_records(self)
      - update_context(self, ctx, records, nodal_plane_index=1)
-     - get_observations(self, imtx, records, component="Geometric")
-       (which is called only if `imts` is given in :meth:`self.get_contexts`)
+     - get_observations(self, imts, records, component="Geometric")
+       (which is called only if `imts` is given in :meth:`self.get_contexts`, and
+       returns a dict with the array of the values of the records for each IMT)
     """
-    distances_context_attrs = ('rrup',
-                               'rx',
-                               'rjb',
-                               'rhypo',
-                               'repi',
-                               'ry0',
-                               'rcdpp',
-                               'azimuth',
-                               'hanging_wall',
-                               'rvolc')
-    sites_context_attrs = ('custom_site_id',
-                           'vs30',
-                           'lons',
-                           'lats',
-                           'depths',
-                           'vs30measured',
-                           'z1pt0',
-                           'z2pt5',
-                           'backarc',
-                           'region')
-
     def get_contexts(self, nodal_plane_index=1, imts=None,
                      component="Geometric"):
         """
-        Return an iterable of Contexts. Each Context is a `dict` with
+        Return a list of Contexts. Each Context is a `dict` with
         earthquake, sites and distances information (`dict["Ctx"]`)
         and optionally arrays of observed IMT values (`dict["Observations"]`).
         See `create_context` for details.
 
         This is the only method required by
         :meth:`gmpe_residuals.Residuals.compute_residuals`
-        and should not be overwritten only in very specific circumstances.
+        and should only be overridden in very specific circumstances.
         """
         compute_observations = imts is not None and len(imts)
         ctxs = []
@@ -98,42 +76,51 @@ class ContextDB:
             ctx = dic['Ctx']
             self.update_context(ctx, records, nodal_plane_index)
             if compute_observations:
-                for imtx, values in dic["Observations"].items():
-                    values = self.get_observations(imtx, records, component)
-                    check = pd.notnull(values)
-                    dic["Observations"][imtx] = np.asarray(values, dtype=float)
-                    dic["Retained"][imtx] = np.argwhere(check).flatten()
+                observations = self.get_observations(imts, records, component)
+                for imtx, values in observations.items():
+                    dic["Observations"][imtx] = values
+                    # Values must be above 0 because the residuals use ln units
+                    dic["Retained"][imtx] = np.flatnonzero(values > 0)
                 dic["Num. Sites"] = len(records)
-            dic['Ctx'].sids = np.arange(len(records), dtype=np.uint32)
-            dic['Ctx'].custom_site_id = [sid.site.id for sid in records]
+                dic["Longest Period"] = np.array(
+                    [rec.get_longest_period(component) for rec in records])
+            ctx.sids = np.arange(len(records), dtype=np.uint32)
+            ctx.custom_site_id = [rec.site.id for rec in records]
             ctxs.append(dic)
         return ctxs
 
     def create_context(self, evt_id, imts=None):
         """
         Create a new Context `dict`. Objects of this type will be yielded
-        by `get_context`.
+        by `get_contexts`.
 
         :param evt_id: the earthquake id (e.g. int, or str)
         :param imts: a list of strings denoting the IMTs to be included in the
             context. If missing or None, the returned dict **will NOT** have
-            the keys "Observations" and "Num. Sites"
+            the keys "Observations", "Retained", "Num. Sites" and "Longest Period"
 
         :return: the dict with keys:
             ```
             {
             'EventID': evt_id,
             'Ctx': a new context for this event
-            'Observations": dict[str, list] # (each imt in imts mapped to `[]`)
-            'Num. Sites': 0
+            'Observations': dict[str, None] # (array of the observed values of the
+                                            # records, set in `get_contexts`)
+            'Retained': dict[str, None] # (indices of the records with a value
+                                        # above zero, set in `get_contexts`)
+            'Num. Sites': 0,
+            'Longest Period': [] # (longest usable period of the component of each
+                                 # record in s, inf if not available, set in
+                                 # `get_contexts`)
             }
             ```
-            NOTE: Remember 'Observations' and 'Num. Sites' are missing if `imts`
-            is missing, None or an empty sequence.
+            NOTE: Remember 'Observations', 'Retained', 'Num. Sites' and 'Longest
+            Period' are missing if `imts` is missing, None or an empty sequence.
         """
         dic = {'EventID': evt_id, 'Ctx': _RecordContext()}
         if imts is not None and len(imts):
-            dic["Observations"] = {imt: [] for imt in imts}
+            dic["Observations"] = {imt: None for imt in imts}
             dic["Retained"] = {imt: None for imt in imts}
             dic["Num. Sites"] = 0
+            dic["Longest Period"] = []
         return dic

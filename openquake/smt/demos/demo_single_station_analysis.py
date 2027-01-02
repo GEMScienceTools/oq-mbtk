@@ -6,15 +6,15 @@ import os
 import pickle
 import shutil
 
+from openquake.smt.residuals import gmpe_residuals as res
+from openquake.smt.residuals import residual_plotter as rspl
 from openquake.smt.residuals.parsers.esm_url_flatfile_parser import ESMFlatfileParserURL
-import openquake.smt.residuals.gmpe_residuals as res
-import openquake.smt.residuals.residual_plotter as rspl
 
 import warnings
 warnings.filterwarnings("ignore")
 
 
-BASE = os.path.abspath('')
+BASE = os.path.dirname(os.path.abspath(__file__))
 
 
 """USER INPUTS"""
@@ -34,40 +34,37 @@ THRESHOLD = 20
 
 def make_database(flatfile, out_dir):
     """
-    Compute the residuals from the example flatfile, GMMs and imts.
+    Parse the flatfile into an SMT ground-motion database.
     """
-    # Create metadata directory
-    metadata_dir = os.path.join(out_dir, 'metadata')
-            
-    # Parse the metadata
-    ESMFlatfileParserURL.autobuild("000", 'db', metadata_dir, flatfile)
-    
-    # Get inputs
-    metadata = os.path.join(metadata_dir, 'metadatafile.pkl')
-    sm_database = pickle.load(open(metadata,"rb")) 
+    # Specify new directory for the database
+    database_dir = os.path.join(out_dir, 'database')
 
-    return sm_database
+    # Parse the flatfile
+    ESMFlatfileParserURL.autobuild("000", 'db', database_dir, flatfile)
+
+    # Load the database
+    with open(os.path.join(database_dir, 'database.pkl'), "rb") as f:
+        return pickle.load(f)
 
 
 def single_station_analysis(sm_database, gmms_imts, out_dir, threshold):
     """
-    Perform the analysis using the demo files.
+    Perform the analysis for the sites with the required number of records.
     """
-    # Print that workflow has begund
+    # Print that workflow has begun
     print("Single station residual analysis workflow has begun...")
 
     # Find sites with threshold minimum for number of records
     top_sites = sm_database.rank_sites_by_record_count(threshold)
     
     # For each station print some info
-    msg = 'Sites with required threshold of at least %s records:' %(threshold)
-    print(msg)
-    for _, site_id in enumerate(list(top_sites.keys())):
-        print(" Site ID: %s Name: %s, Number of Records: %s" %(
-            site_id, top_sites[site_id]["Name"], top_sites[site_id]["Count"]))
+    print("Sites with required threshold of at least %s records:" % threshold)
+    for site_id, site in top_sites.items():
+        print(" Site ID: %s Name: %s, Number of Records: %s" % (
+            site_id, site["Name"], site["Count"]))
 
     # Create SingleStationAnalysis object
-    ssa = res.SingleStationAnalysis.from_toml(list(top_sites.keys()), gmms_imts)
+    ssa = res.SingleStationAnalysis.from_toml(list(top_sites), gmms_imts)
     
     # Compute the total, inter-event and intra-event residuals for each site
     ssa.get_site_residuals(sm_database)
@@ -80,30 +77,20 @@ def single_station_analysis(sm_database, gmms_imts, out_dir, threshold):
     
     # Output plots
     for gmpe in ssa.gmpe_list:
+
+        # Create folder for the GMM
+        gmpe_folder_name = str(ssa.gmpe_list[gmpe]).split(
+            '(')[0].replace('\n','_').replace(' ','').replace('"','')
+        gmpe_folder = os.path.join(out_dir, gmpe_folder_name)
+        os.makedirs(gmpe_folder, exist_ok=True)
+
+        # Create the plots and save
         for imt in ssa.imts:
-            
-            # Create folder for the GMM
-            gmpe_folder_name = str(ssa.gmpe_list[gmpe]).split(
-                '(')[0].replace('\n','_').replace(' ','').replace('"','')
-        
-            gmpe_folder = os.path.join(out_dir, gmpe_folder_name)
-            
-            if not os.path.exists(gmpe_folder):
-                os.mkdir(gmpe_folder)
-                    
-            # Filenames
-            output_all_res_with_site = os.path.join(
-                gmpe_folder, gmpe_folder_name + '_' + imt + '_' +
-                'AllResPerSite.png') 
-            output_intra_res_comps_with_site = os.path.join(
-                gmpe_folder, gmpe_folder_name + '_' + imt + '_' +
-                'IntraResCompPerSite.png') 
-            
-            # Create the plots and save
+            fname = os.path.join(gmpe_folder, f'{gmpe_folder_name}_{imt}')
             rspl.ResidualWithSite(
-                ssa, gmpe, imt, output_all_res_with_site)
+                ssa, gmpe, imt, f'{fname}_AllResPerSite.png')
             rspl.IntraEventResidualWithSite(
-                ssa, gmpe, imt, output_intra_res_comps_with_site)
+                ssa, gmpe, imt, f'{fname}_IntraResCompPerSite.png')
 
     # Print that workflow has finished
     print("Single station residual analysis workflow successfully completed.")
@@ -121,7 +108,7 @@ def main(flatfile=FLATFILE,
         shutil.rmtree(out_dir)
     os.makedirs(out_dir)
 
-    # Get residuals
+    # Parse flatfile into a database
     sm_database = make_database(flatfile, out_dir)
     
     # Run the single station analysis

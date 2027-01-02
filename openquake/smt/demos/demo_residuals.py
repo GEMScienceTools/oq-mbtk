@@ -15,7 +15,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 
-BASE = os.path.abspath('')
+BASE = os.path.dirname(os.path.abspath(__file__))
 
 
 """USER INPUTS"""
@@ -26,46 +26,43 @@ INPUTS = os.path.join(BASE, 'demo_input_files', 'demo_residuals.toml')
 # Specify dataset
 FLATFILE = os.path.join(BASE, 'demo_input_files', 'demo_flatfile.csv')
 
-# Specify horizontal component definition to use for observations
+# Specify component to use for observations
 COMP = 'Geometric'
 
 # Specify output folder
 OUT = os.path.join(BASE, 'outputs_demo_residual_analysis')
 
 
-def parse_into_metadata(flatfile, out_dir):
+def make_database(flatfile, out_dir):
     """
     Parse the flatfile into an SMT ground-motion database.
     """
-    # Create new metadata directory
-    metadata_dir = os.path.join(out_dir, 'metadata')
-            
-    # Parse the metadata
-    ESMFlatfileParserURL.autobuild("000", 'db', metadata_dir, flatfile)
-            
-    return metadata_dir
+    # Specify new directory for the database
+    database_dir = os.path.join(out_dir, 'database')
+
+    # Parse the flatfile
+    ESMFlatfileParserURL.autobuild("000", 'db', database_dir, flatfile)
+
+    # Load the database
+    with open(os.path.join(database_dir, 'database.pkl'), "rb") as f:
+        return pickle.load(f)
 
 
-def get_residual_metadata(metadata_dir, gmms_imts, comp, out_dir):
+def get_residuals(database, gmms_imts, comp, out_dir):
     """
     Get the residuals for the requested GMMs and intensity
     measure types.
     """
-    # Get inputs
-    metadata = os.path.join(metadata_dir, 'metadatafile.pkl')
-    database = pickle.load(open(metadata,"rb")) 
-
     # Get residuals
     residuals = res.Residuals.from_toml(gmms_imts)
     residuals.compute_residuals(database, component=comp)
 
     # Export the residuals to a text file
-    exp_dir = os.path.join(out_dir, f"residuals_hrz_comp_def_of_{comp.lower()}.txt")
-    residuals.export_residuals(exp_dir)
+    fname = os.path.join(out_dir, f"residuals_hrz_comp_def_of_{comp.lower()}")
+    residuals.export_residuals(f"{fname}.txt")
 
     # Pickle the residuals too
-    exp_dir = os.path.join(out_dir, f"residuals_hrz_comp_def_of_{comp.lower()}.pkl")
-    residuals.pickle_residuals(exp_dir)
+    residuals.pickle_residuals(f"{fname}.pkl")
 
     # Export magnitude distance plot and geographical coverage of eqs/stations
     mag_dist = os.path.join(out_dir, 'mag_dist.png')
@@ -162,20 +159,17 @@ def main(flatfile=FLATFILE,
         shutil.rmtree(out_dir)
     os.makedirs(out_dir)
 
-    # Parse flatfile into metadata
-    metadata_dir = parse_into_metadata(flatfile, out_dir)
-     
+    # Parse flatfile into a database
+    database = make_database(flatfile, out_dir)
+
     # Get the residuals
-    res = get_residual_metadata(metadata_dir, gmms_imts, comp, out_dir)
+    residuals = get_residuals(database, gmms_imts, comp, out_dir)
 
     # Make the plots
-    make_residual_plots(res, out_dir)
+    make_residual_plots(residuals, out_dir)
 
     # Compute ranking metrics
-    calc_ranking_metrics(res, out_dir)
-
-    # Remove the metadata to save disk space
-    shutil.rmtree(metadata_dir)
+    calc_ranking_metrics(residuals, out_dir)
 
     # Print that workflow has finished
     print("Residual analysis workflow successfully completed.")

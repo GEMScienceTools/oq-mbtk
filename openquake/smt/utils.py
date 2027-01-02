@@ -20,11 +20,13 @@ Utilities used throughout the SMT (both Comparison and Residuals Module)
 """
 import os
 import re
+import toml
 import numpy as np
 from scipy.constants import g
-from scipy.integrate import cumulative_trapezoid
-from shapely.geometry import MultiPolygon
+from shapely.geometry import box
 
+from openquake.hazardlib.calc.filters import MAXMAG, magdepdist
+from openquake.hazardlib.contexts import ContextMaker
 from openquake.hazardlib.geo import PlanarSurface, Point
 from openquake.hazardlib.source.rupture import BaseRupture
 from openquake.hazardlib.gsim import get_available_gsims
@@ -45,9 +47,20 @@ AVAILABLE_GSIMS = get_available_gsims()
 # Regular expression to get a GMPETable from string:
 _GMPETABLE_REGEX = re.compile(r'^GMPETable\(([^)]+?)\)$')
 
-# GEM Global Flatfile Mappings
+# Value given instead of a missing value in some flatfiles
+MISSING = -999
+
+# Conversion factors
 CMS2_TO_G = 1/980.665
 CMS_TO_GSEC = 1/980.665
+
+# Periods of SA within the GEM flatfile
+SA_PERIODS = [
+    0.01, 0.025, 0.04, 0.05, 0.07, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4,
+    0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0,
+    2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+
+# Columns of the distances and the (RotD50) intensity measures in the GEM flatfile
 GEM_FF_MAPPINGS = {
     # Dist types: dist cols
     "repi": "epi_dist",
@@ -56,46 +69,13 @@ GEM_FF_MAPPINGS = {
     "rhypo": "rhypo_dist",
     # IMT strings: {col, units in flatfile, conversion to OQ gsim units --> found in oq-engine.openquake.hazardlib.imt}
     "CAV": {"col": "rotD50_CAV", "unit": "cm/s", "conv_factor": CMS_TO_GSEC},
-    "IA": {"col": "rotD50_IA", "unit": "m/s", "conv_factor": 1},
+    "IA": {"col": "rotD50_ia", "unit": "m/s", "conv_factor": 1},
     "PGD": {"col": "rotD50_pgd", "unit": "cm", "conv_factor": 1},
     "PGV": {"col": "rotD50_pgv", "unit": "cm/s", "conv_factor": 1},
-    "PGA": {"col": "rotD50_pga", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.01)": {"col": "rotD50_T0_010", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.025)": {"col": "rotD50_T0_025", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.04)": {"col": "rotD50_T0_040", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.05)": {"col": "rotD50_T0_050", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.07)": {"col": "rotD50_T0_070", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.1)": {"col": "rotD50_T0_100", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.15)": {"col": "rotD50_T0_150", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.2)": {"col": "rotD50_T0_200", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.25)": {"col": "rotD50_T0_250", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.3)": {"col": "rotD50_T0_300", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.35)": {"col": "rotD50_T0_350", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.4)": {"col": "rotD50_T0_400", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.45)": {"col": "rotD50_T0_450", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.5)": {"col": "rotD50_T0_500", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.6)": {"col": "rotD50_T0_600", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.7)": {"col": "rotD50_T0_700", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.75)": {"col": "rotD50_T0_750", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.8)": {"col": "rotD50_T0_800", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(0.9)": {"col": "rotD50_T0_900", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.0)": {"col": "rotD50_T1_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.2)": {"col": "rotD50_T1_200", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.4)": {"col": "rotD50_T1_400", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.6)": {"col": "rotD50_T1_600", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(1.8)": {"col": "rotD50_T1_800", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(2.0)": {"col": "rotD50_T2_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(2.5)": {"col": "rotD50_T2_500", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(3.0)": {"col": "rotD50_T3_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(3.5)": {"col": "rotD50_T3_500", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(4.0)": {"col": "rotD50_T4_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(4.5)": {"col": "rotD50_T4_500", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(5.0)": {"col": "rotD50_T5_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(6.0)": {"col": "rotD50_T6_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(7.0)": {"col": "rotD50_T7_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(8.0)": {"col": "rotD50_T8_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(9.0)": {"col": "rotD50_T9_000", "unit": "g", "conv_factor": CMS2_TO_G},
-    "SA(10.0)": {"col": "rotD50_T10_000", "unit": "g", "conv_factor": CMS2_TO_G}
+    "PGA": {"col": "rotD50_pga", "unit": "cm/s^2", "conv_factor": CMS2_TO_G},
+    **{f"SA({period})": {"col": f"rotD50_T{period:.3f}".replace(".", "_"),
+                       "unit": "cm/s^2", "conv_factor": CMS2_TO_G}
+       for period in SA_PERIODS}
     }
 
 
@@ -122,7 +102,7 @@ COLORS = [
         '#9ACD32',  # yellow green
         '#3CB371',  # medium sea green
         '#4B7082',  # dark grey
-        '#FFFF00',  # yellow
+        '#808000',  # olive
         '#1E90FF',  # dodger blue
         '#FFB6C1',  # light pink
         '#4682B4',  # steel blue
@@ -165,123 +145,95 @@ MARKERS = [
 ### Plotting utils
 def add_borders(ax):
     """
-    Plot the borders of the countries.
+    Plot the borders of the countries within the limits of the axes.
     """
-    polys = read_geometries(GEOPACKAGE, 'shapeGroup')['geom']
-    for poly in polys:
-        if isinstance(poly, MultiPolygon):
-            for onepoly in poly.geoms:
-                ax.add_patch(PolygonPatch(onepoly, fc="tab:grey", alpha=0.2))
-        else:
-            ax.add_patch(PolygonPatch(poly, fc="tab:grey", alpha=0.2))
+    (xmin, xmax), (ymin, ymax) = ax.get_xlim(), ax.get_ylim()
+    polys = read_geometries(GEOPACKAGE, 'shapeGroup')['geom'].explode()
+    for poly in polys[polys.intersects(box(xmin, ymin, xmax, ymax))]:
+        ax.add_patch(PolygonPatch(poly, fc="tab:grey", alpha=0.2))
 
 
 ### Utils for value validation ###
-def get_float(xval):
+def remove_note(value):
     """
-    Returns a float value, or none
+    Returns the value without the note which can follow it in the GEM flatfile
+    e.g. "10.4 (from GEESE-matched rupture used to recompute distances)"
     """
-    if xval.strip():
-        try:
-            return float(xval)
-        except:
-            return None
-    else:
-        return None
+    return value.split("(")[0].strip()
 
 
-def get_int(xval):
-    """
-    Returns an int value or none
-    """
-    if xval.strip():
-        try:
-            return int(xval)
-        except:
-            return None
-    else:
-        return None
-
-
-def positive_float(value, key, verbose=False):
+def positive_float(value):
     """
     Returns the float value if it is positive or zero, None otherwise.
     """
-    value = value.strip()
+    value = remove_note(value)
     if value and float(value) >= 0.0:
         return float(value)
-    if verbose:
-        print("Positive float value (or 0.0) is needed for %s - %s is given"
-              % (key, str(value)))
     return None
 
 
 def vfloat(value, key):
     """
-    Returns value or None if not possible to calculate
+    Returns the float value, or None if it is missing (blank, nan or -999) or
+    invalid
     """
-    value = value.strip()
+    value = remove_note(value)
     if value:
         try:
-            return float(value)
-        except:
+            number = float(value)
+            return None if np.isnan(number) or number == MISSING else number
+        except ValueError:
             print("Invalid float value %s for %s" % (value, key))
     return None
 
 
 def vint(value, key):
     """
-    Returns value or None if not possible to calculate
+    Returns the integer value, or None if it is missing (blank or -999) or
+    invalid
     """
-    value = value.strip()
-    if "." in value:
-        value = value.split(".")[0]
+    value = remove_note(value).split(".")[0]
     if value:
         try:
-            return int(value)
-        except:
+            number = int(value)
+            return None if number == MISSING else number
+        except ValueError:
             print("Invalid int value %s for %s" % (value, key))
     return None
 
 
 def longitude(value):
     """
-    Returns True if the longitude is valid, False otherwise
+    Returns the longitude as a float if valid, raises an error otherwise
     """
     lon = float(value.strip())
-    if not lon:
-        return False
     if (lon >= -180.0) and (lon <= 180.0):
         return lon
-    print("Longitude %s is outside of range -180 <= lon <= 180" % str(lon))
-    return False
+    raise ValueError("Longitude %s is outside of range -180 <= lon <= 180" % lon)
 
 
 def latitude(value):
     """
-    Returns True if the latitude is valid, False otherwise
+    Returns the latitude as a float if valid, raises an error otherwise
     """
     lat = float(value.strip())
-    if not lat:
-        print("Latitude is missing")
-        return False
     if (lat >= -90.0) and (lat <= 90.0):
-        return lat 
-    print("Latitude %s is outside of range -90 <= lat <= 90" % str(lat))
-    return False
+        return lat
+    raise ValueError("Latitude %s is outside of range -90 <= lat <= 90" % lat)
 
 
 def strike(value):
     """
-    Returns a float value in range 0 - 360.0
+    Returns a float value in range 0 - 360.0 (a strike in range -180 - 0 is
+    converted e.g. -30 to 330)
     """
-    strike = value.strip()
+    strike = remove_note(value)
     if not strike:
         return None
     strike = float(strike)
-    if strike and (strike >= 0.0) and (strike <= 360.0):
-        return strike
-    print("Strike %s is not in range 0 - 360" % value)
+    if (strike >= -180.0) and (strike <= 360.0):
+        return strike + 360.0 if strike < 0.0 else strike
+    print("Strike %s is not in range -180 - 360" % value)
     return None
 
 
@@ -289,11 +241,11 @@ def dip(value):
     """
     Returns a float value in range 0 - 90.
     """
-    dip = value.strip()
+    dip = remove_note(value)
     if not dip:
         return None
     dip = float(dip)
-    if dip and (dip > 0.0) and (dip <= 90.0):
+    if (dip > 0.0) and (dip <= 90.0):
         return dip
     print("Dip %s is not in range 0 - 90" % value)
     return None
@@ -301,15 +253,16 @@ def dip(value):
 
 def rake(value):
     """
-    Returns a float value in range -180 - 180
+    Returns a float value in range -180 - 180 (a rake in range 180 - 360 is
+    converted e.g. 270 to -90)
     """
-    rake = value.strip()
+    rake = remove_note(value)
     if not rake:
         return None
     rake = float(rake)
-    if rake and (rake >= -180.0) and (rake <= 180.0):
-        return rake
-    print("Rake %s is not in range -180 - 180" % value)
+    if (rake >= -180.0) and (rake <= 360.0):
+        return rake - 360.0 if rake > 180.0 else rake
+    print("Rake %s is not in range -180 - 360" % value)
     return None
 
 
@@ -326,9 +279,16 @@ def make_rup(lon,
              trt,
              ztor=None):
     """
-    Creates an OQ planar rupture given the hypocenter position
+    Creates an OQ planar rupture given the hypocenter position. If ztor is
+    not provided and the rupture would extend above the surface, the top of
+    the rupture is placed at the surface (the hypocenter is not modified).
     """
     hypoc = Point(lon, lat, dep)
+    if ztor is None:
+        # Width as computed within PlanarSurface.from_hypocenter
+        width = (msr.get_median_area(mag, rake) / aratio) ** 0.5
+        if dep < width * np.sin(np.radians(dip)) / 2:
+            ztor = 0.
     srf = PlanarSurface.from_hypocenter(hypoc,
                                         msr,
                                         mag,
@@ -337,9 +297,7 @@ def make_rup(lon,
                                         dip,
                                         rake,
                                         ztor)
-    rup = BaseRupture(mag, rake, trt, hypoc, srf)
-    rup.hypocenter.depth = dep
-    return rup
+    return BaseRupture(mag, rake, trt, hypoc, srf)
 
 
 def full_dtype_gmm():
@@ -348,18 +306,23 @@ def full_dtype_gmm():
     for returning all distance metrics from a ctx (otherwise only
     the distance types used by the given GMM are returned).
     """
-    core_r_types = [
-        'repi', 'rrup', 'rjb', 'rhypo', 'rx', "ry0", "rvolc"]
     gmpe = valid.gsim("DummyGMPE")
-    orig_r_types = list(gmpe.REQUIRES_DISTANCES)
-    for core in core_r_types:
-        if core not in orig_r_types:
-            orig_r_types.append(core)
-    gmpe.REQUIRES_DISTANCES = frozenset(orig_r_types)
+    gmpe.REQUIRES_DISTANCES = frozenset(
+        ['repi', 'rrup', 'rjb', 'rhypo', 'rx', 'ry0', 'rvolc', 'azimuth'])
     return gmpe
 
 
-### General utils for time series ###
+def make_cmaker(gmpe, imts, mag, trt):
+    """
+    Make the ContextMaker of a GMM for the given IMTs, magnitude and TRT. None
+    of the sites are dropped because of their distance from the rupture.
+    """
+    oqp = {'imtls': {str(imt): [] for imt in imts}, 'mags': [f'{mag:.2f}'],
+           'maximum_distance': magdepdist([(0., 20000.), (MAXMAG, 20000.)])}
+    return ContextMaker(trt, [gmpe], oqp)
+
+
+### Utils for the observed ground motions ###
 def convert_accel_units(acceleration, from_, to_='cm/s/s'):  # noqa
     """
     Converts acceleration from/to different units
@@ -398,86 +361,81 @@ def convert_accel_units(acceleration, from_, to_='cm/s/s'):  # noqa
         if to_ in cm_sec_square:
             return acceleration
 
-    raise ValueError("Unrecognised time history units. "
+    raise ValueError("Unrecognised acceleration units. "
                      "Should take either ''g'', ''m/s/s'' or ''cm/s/s''")
 
 
-def get_time_vector(time_step, number_steps):
+def get_interpolated_period(target_period, periods, values):
     """
-    Returns a time vector
+    Returns the spectra interpolated in loglog space
+
+    :param float target_period: Period required for interpolation
+    :param np.ndarray periods: Spectral Periods
+    :param np.ndarray values: Ground motion values (with a column per record if
+        there are several)
     """
-    return np.cumsum(time_step * np.ones(number_steps, dtype=float)) - time_step
+    if (target_period < np.min(periods)) or (target_period > np.max(periods)):
+        raise ValueError("Period not within calculated range: %s" %
+                         str(target_period))
+    lval = np.where(periods <= target_period)[0][-1]
+    uval = np.where(periods >= target_period)[0][0]
+
+    if (uval - lval) == 0:
+        return values[lval]
+
+    d_y = np.log10(values[uval]) - np.log10(values[lval])
+    d_x = np.log10(periods[uval]) - np.log10(periods[lval])
+    return 10.0 ** (
+        np.log10(values[lval]) +
+        (np.log10(target_period) - np.log10(periods[lval])) * d_y / d_x)
 
 
-def get_velocity_displacement(time_step, acceleration, units="cm/s/s",
-                              velocity=None, displacement=None):
+### Utils for managing GMMs ###
+def get_gmm_string(key, models):
     """
-    Returns the velocity and displacement time series using simple integration
-    :param float time_step:
-        Time-series time-step (s)
-    :param numpy.ndarray acceleration:
-        Acceleration time-history
-    :returns:
-        velocity - Velocity Time series (cm/s)
-        displacement - Displacement Time series (cm)
+    Return the string required to create the OpenQuake GSIM of a GMM which is
+    specified in a toml.
+
+    :param key: key of the GMM, which can start with a number if the GMM is
+        specified more than once (e.g. "1-KothaEtAl2020ESHM20")
+    :param models: dictionary of the arguments of each GMM in the toml
     """
-    acceleration = convert_accel_units(acceleration, units)
-    if velocity is None:
-        velocity = time_step * cumulative_trapezoid(acceleration, initial=0.)
-    if displacement is None:
-        displacement = time_step * cumulative_trapezoid(velocity, initial=0.)
-    return velocity, displacement
+    gmm = f"[{re.sub(r'^[0-9]+-', '', key)}] "
+    if models[key]:
+        gmm += '\n' + toml.dumps(models[key])
+    return gmm.strip()
 
 
-def equalise_series(series_x, series_y):
-    """
-    For two time series from the same record but of different length
-    cuts both records down to the length of the shortest record
-    N.B. This assumes that the start times and the time-steps of the record
-    are the same - if not then this may introduce biases into the record
-    :param numpy.ndarray series_x:
-         X Time series
-    :param numpy.ndarray series_y:
-         Y Time series
-    """
-    n_x = len(series_x)
-    n_y = len(series_y)
-    if n_x > n_y:
-        return series_x[:n_y], series_y
-    elif n_y > n_x:
-        return series_x, series_y[:n_x]
-    else:
-        return series_x, series_y
-
-
-def nextpow2(nval):
-    m_f = np.log2(nval)
-    m_i = np.ceil(m_f)
-    return int(2.0 ** m_i)
-
-
-### Utils for managing GMMs in the Residuals Module ###
 def check_gsim_list(gsim_list):
     """
     Check the GSIM models or strings in `gsim_list`, and return a dict of
     gsim names (str) mapped to their :class:`openquake.hazardlib.Gsim`.
-    Raises error if any Gsim in the list is supported in OpenQuake.
+    Raises error if any Gsim in the list is not supported in OpenQuake, or is
+    a ModifiableGMPE (not supported within the residuals module).
 
     If a Gsim is passed as instance, its string representation is inferred
     from the class name and optional arguments. If a Gsim is passed as string,
-    the associated class name is fetched from the OpenQuake available Gsims.
+    the associated class name is fetched from the OpenQuake available Gsims
+    (the optional arguments can be given after the class name as in a toml).
 
     :param gsim_list: list of GSIM names (str) or OpenQuake Gsims
     :return: a dict of GSIM names (str) mapped to the associated GSIM
     """
     output_gsims = {}
     for gs in gsim_list:
+        if str(gs).strip().startswith("[ModifiableGMPE"):
+            raise ValueError("The use of ModifiableGMPE is not "
+                             "supported within the residuals module.")
         if isinstance(gs, GMPE):
             # str(gs) is the toml block '[Name]\nkw = \"v\"' which already
             # carries the kwargs that distinguish GSIMs sharing a base class
             output_gsims[str(gs)] = gs
         elif gs in AVAILABLE_GSIMS:
             output_gsims[gs] = AVAILABLE_GSIMS[gs]()
+        elif gs.strip().startswith("["):
+            # Gsim with arguments e.g. "[AbrahamsonGulerce2020SInter]\nregion='CAS'"
+            gsim = valid.gsim(gs)
+            output_gsims[str(gsim)] = gsim
         else:
             match = _GMPETABLE_REGEX.match(gs) # GMPETable ?
             if match:
@@ -517,84 +475,3 @@ def clean_gmm_label(gmpe, drop_weight_info=False):
         gmm_label = ', '.join(parts)
 
     return gmm_label
-
-
-### Vs30 to z1pt0 and z2pt5 relationships from GMMs ###
-def vs30_to_z1pt0_as08(vs30):
-    """
-    Extracts a depth to 1.0 km/s velocity layer using the relationship
-    proposed in Abrahamson & Silva 2008
-    :param float vs30:
-        Input Vs30 (m/s)
-    """
-    if vs30 < 180.:
-        return np.exp(6.745)
-    elif vs30 > 500.:
-        return np.exp(5.394 - 4.48 * np.log(vs30 / 500.))
-    else:
-        return np.exp(6.745 - 1.35 * np.log(vs30 / 180.))
-
-
-def vs30_to_z1pt0_cy08(vs30):
-    """
-    Extracts a depth to 1.0 km/s velocity layer using the relationship
-    proposed in Chiou & Youngs 2008
-    :param float vs30:
-        Input Vs30 (m/s)
-    """
-    return np.exp(28.5 - (3.82 / 8.) * np.log((vs30 ** 8.) + (378.7 ** 8.)))
-
-
-def z1pt0_to_z2pt5_cb07(z1pt0):
-    """
-    Calculates the depth to 2.5 km/s layer (km /s) using the model presented
-    in Campbell & Bozorgnia (2007)
-    :param float z1pt0:
-        Depth (m) to the 1.0 km/s layer
-    :returns:
-        Depth (km) to 2.5 km/s layer
-    """
-    return 0.519 + 3.595 * (z1pt0 / 1000.)
-
-
-def vs30_to_z1pt0_cy14(vs30, japan=False):
-    """
-    Returns the estimate depth to the 1.0 km/s velocity layer based on Vs30
-    from Chiou & Youngs (2014) California model
-
-    :param numpy.ndarray vs30:
-        Input Vs30 values in m/s
-    :param bool japan:
-        If true returns the Japan model, otherwise the California model
-    :returns:
-        Z1.0 in m
-    """
-    if japan:
-        c1 = 412. ** 2.
-        c2 = 1360.0 ** 2.
-        return np.exp((-5.23 / 2.0) * np.log((np.power(vs30, 2.) + c1) / (
-            c2 + c1)))
-    else:
-        c1 = 571 ** 4.
-        c2 = 1360.0 ** 4.
-        return np.exp((-7.15 / 4.0) * np.log((vs30 ** 4. + c1) / (c2 + c1)))
-
-
-def vs30_to_z2pt5_cb14(vs30, japan=False):
-    """
-    Converts vs30 to depth to 2.5 km/s interface using model proposed by
-    Campbell & Bozorgnia (2014)
-
-    :param vs30:
-        Vs30 values (numpy array or float)
-
-    :param bool japan:
-        Use Japan formula (True) or California formula (False)
-
-    :returns:
-        Z2.5 in km
-    """
-    if japan:
-        return np.exp(5.359 - 1.102 * np.log(vs30))
-    else:
-        return np.exp(7.089 - 1.144 * np.log(vs30))

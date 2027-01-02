@@ -2,18 +2,18 @@
 
 [general]
 imt_list = ['PGA','SA(0.1)','SA(0.5)'] # IMTs to compute attenuation curves for
-max_period = 0.5 # Max period for response spectra (can't exceed maximum period in a specified GMPE)
-minR = 0 # Min dist. used in trellis, Sammon's, clusters and matrix plots
-maxR = 300 # Max dist. used in trellis, Sammon's, clusters and matrix plots
-dist_type = 'rrup' # Specify distance metric for trellis/spectra
+max_period = 0.5 # Max period for response spectra (a GMPE is only plotted up to its own max period)
+minR = 0 # Min dist. (of dist_type) used in trellis, ratio, Sammon's, clusters and matrix plots
+maxR = 300 # Max dist. of the sites from the rupture, and max dist. of the trellis and ratio plots
+dist_type = 'rrup' # Distance metric of all of the plots ('repi', 'rrup', 'rjb' or 'rhypo')
 dist_list = [] # Distances for use in response spectra
-Nstd = 2 # Truncation for GMM sigma distribution
+Nstd = 2 # Number of sigma above and below the median to also plot (0 = median only)
 
 [site_properties] # Specify site properties (vs30 must be specified - the others are proxied if key is missing)
 vs30 = 800
 z1pt0 = 30.0  # (m) - if -999 compute from each GMM's own vs30 to z1pt0 relationship
 z2pt5 = 0.57  # (km) - if -999 compute from each GMM's own vs30 to z2pt5 relationship
-up_or_down_dip = 1 # 1 = up-dip, 0 = down-dip
+up_or_down_dip = 1 # 1 = down-dip (hanging wall), 0 = up-dip (footwall)
 volc_back_arc = false # true or false
 eshm20_region = 0 # Residual attenuation cluster to use for KothaEtAl2020ESHM20
 
@@ -23,8 +23,8 @@ lat = 0
 strike = 0
 dip = 45
 rake = 60 # Must be provided. Strike and dip can be approximated if set to -999
-mags = [5, 6, 7] # mags used only for trellis and response spectra
-depths = [20, 25, 30] # depth per magnitude for trellis and response spectra
+mags = [5, 6, 7] # mags of the trellis, response spectra and ratio plots
+depths = [20, 25, 30] # depth per magnitude of the trellis, response spectra and ratio plots
 ztor = [1.0, 2.5, 3.0] # Set to -999 to NOT consider
 aratio = 3 # If set to -999 the user-provided trt string will be used to assign a trt-dependent aratio
 trt = -999 # Either -999 to use provided aratio OR specify a trt string to assign a trt-dependent proxy

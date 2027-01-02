@@ -34,43 +34,82 @@ class SMRecordSelector(object):
     """
     def __init__(self, database):
         self.database = database
-        self.record_ids = self._get_record_ids()
-        self.event_ids = self.database._get_event_id_list()
-        self.event_ids = self.event_ids.tolist()
+        self.record_ids = [record.id for record in self.database.records]
+        self.event_ids = list(dict.fromkeys(
+            record.event.id for record in self.database.records))
         self.site_ids = [record.site.id for record in self.database.records]
 
-    def _get_record_ids(self):
+    def _select(self, condition, as_db):
         """
-        Returns a list of record IDs.
+        Selects the records for which the given function returns True.
         """
-        return [record.id for record in self.database.records]
-   
+        return self.select_records([iloc for iloc, record in enumerate(
+            self.database.records) if condition(record)], as_db)
+
+    def _select_range(self, get_value, lower, upper, as_db):
+        """
+        Selects the records for which the value returned by the given function
+        is within the range (a limit of None is not applied).
+        """
+        assert lower is None or upper is None or upper >= lower
+        return self._select(
+            lambda record: self._is_in_range(get_value(record), lower, upper), as_db)
+
+    @staticmethod
+    def _is_in_range(value, lower, upper):
+        """
+        Returns if the value is within the range (a limit of None is not applied).
+        """
+        lower = -np.inf if lower is None else lower
+        upper = np.inf if upper is None else upper
+        return lower <= value <= upper
+
+    def _get_mesh(self, attribute, depths=False):
+        """
+        Returns a mesh of the location of the site or event of each record.
+        """
+        locs = [getattr(record, attribute) for record in self.database.records]
+
+        return Mesh(np.array([loc.longitude for loc in locs]),
+                    np.array([loc.latitude for loc in locs]),
+                    np.array([loc.depth for loc in locs]) if depths else None)
+
+    def _is_close(self, attribute, location, distance):
+        """
+        Returns if the site or event of each record is within the given distance
+        (km) of a point.
+        """
+        assert isinstance(location, Point)
+        return location.closer_than(self._get_mesh(attribute), distance)
+
+    def _is_inside(self, attribute, region):
+        """
+        Returns if the site or event of each record is within a polygon.
+        """
+        assert isinstance(region, Polygon)
+        return region.intersects(self._get_mesh(attribute))
+
     def select_records(self, idx, as_db=False):
         """
-        Selects records from a list of pointers.
+        Selects records from a list of indices.
         :param list idx:
-            List of pointers to selected records
+            List of the indices of the selected records
         :param bool as_db:
             Returns the selection as an instance of :class:
-            GroundMotionDatabase (True) or as a list of selected records
-            (False)
+            GroundMotionDatabase (True), which is None if there are no selected
+            records, or as a list of selected records (False)
         """
         selected_records = [self.database.records[iloc] for iloc in idx]
-        if as_db:
-            # Returns the selection as a new instance of the database class
-            if len(selected_records) == 0:
-                return None
-            else:
-                return GroundMotionDatabase(self.database.id,
-                                            self.database.name,
-                                            self.database.directory,
-                                            selected_records)
-        else:
-            return selected_records 
+        if not as_db:
+            return selected_records
+        if not selected_records:
+            return None
+        return GroundMotionDatabase(
+            self.database.id, self.database.name, selected_records)
 
     def select_from_record_id(self, record_id):
         """
-        Selects a record according to its waveform id.
+        Selects a record according to its ID.
         """
         if record_id in self.record_ids:
             return self.database.records[self.record_ids.index(record_id)]
@@ -82,25 +121,17 @@ class SMRecordSelector(object):
         """
         Selects records from a list of IDs.
         """
-        idx = []
         for record_id in record_ids:
-            if not record_id in self.record_ids:
+            if record_id not in self.record_ids:
                 print("Record {:s} is not in database".format(record_id))
-        for iloc, record in enumerate(self.database.records):
-            if record.id in record_ids:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(lambda record: record.id in record_ids, as_db)
 
     # Station based selections 
     def select_from_site_id(self, site_id, as_db=False):
         """
         Select records corresponding to a particular site ID.
         """
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if record.site.id == site_id:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(lambda record: record.site.id == site_id, as_db)
 
     def select_from_site_ids(self, site_ids, as_db=False):
         """
@@ -108,12 +139,8 @@ class SMRecordSelector(object):
         """
         for site_id in site_ids:
             if not site_id in self.site_ids:
-                print("Site {:w is not in database" % site_id)
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if record.site.id in site_ids:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+                print("Site {:s} is not in database".format(site_id))
+        return self._select(lambda record: record.site.id in site_ids, as_db)
 
     def select_by_site_attribute(self, attribute, value, as_db=False):
         """
@@ -123,47 +150,31 @@ class SMRecordSelector(object):
         :param value:
             Value of the specific attribute
         """
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if getattr(record.site, attribute) == value:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(
+            lambda record: getattr(record.site, attribute) == value, as_db)
 
     def exclude_site_attribute(self, attribute, value, as_db=False):
         """
-        Remove records that do not correspond to a particular site attribute.
+        Remove records that correspond to a particular site attribute.
         An example would be excluding sites with non-measured Vs30.
         :param str attribute:
             Attribute name
         :param value:
             Value of the specific attribute
         """
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if getattr(record.site, attribute) != value:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(
+            lambda record: getattr(record.site, attribute) != value, as_db)
 
     def select_within_vs30_range(self, lower_vs30=None, upper_vs30=None, as_db=False):
         """
         Select records within a given Vs30 range.
         :param float lower_vs30:
             Lowest Vs30 (m/s)
-        :param float uper_vs30:
+        :param float upper_vs30:
             Upper Vs30 (m/s)
         """
-        if lower_vs30 is None:
-            lower_vs30 = -np.inf
-        if upper_vs30 is None:
-            upper_vs30 = np.inf
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if record.site.vs30 is None:
-                continue
-            if (record.site.vs30 >= lower_vs30) and\
-                (record.site.vs30 <= upper_vs30):
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select_range(
+            lambda record: record.site.vs30, lower_vs30, upper_vs30, as_db)
 
     def select_stations_within_distance(self, location, distance, as_db=False):
         """
@@ -173,17 +184,8 @@ class SMRecordSelector(object):
         :param float distance:
             Distance (km)
         """
-        assert isinstance(location, Point)
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            is_close = location.closer_than(
-                Mesh(np.array([record.site.longitude]),
-                     np.array([record.site.latitude]),
-                     None),
-                distance)
-            if is_close[0]:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        is_close = self._is_close("site", location, distance)
+        return self.select_records(np.flatnonzero(is_close), as_db)
 
     def exclude_stations_within_distance(self, location, distance, as_db=False):
         """
@@ -194,58 +196,39 @@ class SMRecordSelector(object):
         :param float distance:
             Distance (km)
         """
-        assert isinstance(location, Point)
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            is_close = location.closer_than(
-                Mesh(np.array([record.site.longitude]),
-                     np.array([record.site.latitude]),
-                     None),
-                distance)
-            if not is_close[0]:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        is_close = self._is_close("site", location, distance)
+        return self.select_records(np.flatnonzero(~is_close), as_db)
 
     def select_stations_within_region(self, region, as_db=False):
         """
-        Selects station inside of a specified region.
+        Selects stations inside of a specified region.
         :param region:
              Region as instance of :class:
              openquake.hazardlib.geo.polygon.Polygon
         """
-        assert isinstance(region, Polygon)
-        idx = []
-        
-        for iloc, record in enumerate(self.database.records):
-            site_loc = Mesh(np.array([record.site.longitude]),
-                            np.array([record.site.latitude]),
-                            None)
-            if region.intersects(site_loc)[0]:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self.select_records(
+            np.flatnonzero(self._is_inside("site", region)), as_db)
 
     def select_longest_usable_period(self, lup, as_db=False):
         """
-        Selects records with a longest usable period > lup.
+        Selects records with a longest usable period of the horizontals >= lup.
         """
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if record.average_lup and (record.average_lup >= lup):
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(
+            lambda record: record.average_lup and record.average_lup >= lup, as_db)
 
     def select_within_distance_range(self,
                                      distance_type,
                                      shortest=None,
                                      furthest=None,
-                                     alternative=False,
+                                     alternative=None,
                                      as_db=False):
         """
         Select records based on a distance range.
         :param str distance_type:
-            Distance type
+            Distance type (repi, rhypo, rjb, rrup, rx or ry0)
         :param float shortest:
-            Shortest distance limit (default to 0.0 if None)
+            Shortest distance limit (default to -inf if None because rx is
+            negative on the footwall)
         :param float furthest:
             Furthest distance limit (default to inf if None)
         :param tuple alternative:
@@ -253,28 +236,21 @@ class SMRecordSelector(object):
             to specify an alternative distance metric and corresponding limits
             as a tuple of (distance_type, shortest, furthest)
         """
-        idx = []
-        if shortest is None:
-            shortest = 0.0
-        if furthest is None:
-            furthest = np.inf
+        options = [(distance_type, shortest, furthest)]
+        if alternative:
+            options.append(alternative)
 
-        for iloc, record in enumerate(self.database.records):
-            value = getattr(record.distance, distance_type)
-            if value:
-                if (value >= shortest) and (value <= furthest):
-                    idx.append(iloc)
-                else:
-                    continue
-            elif alternative and isinstance(alternative, tuple):
-                alt_value = getattr(record.distance, alternative[0])
-                if alt_value and (alt_value >= alternative[1]) and\
-                    (alt_value <= alternative[2]):
-                    idx.append(iloc)
-            else:
-                print("Record {:s} is missing selected distance metric".format(
-                      record.id))
-        return self.select_records(idx, as_db)
+        def is_selected(record):
+            # Use the first of the distance metrics which has a value
+            for dist_type, lower, upper in options:
+                value = getattr(
+                    record.distance, "r_x" if dist_type == "rx" else dist_type)
+                if value is not None:
+                    return self._is_in_range(value, lower, upper)
+            print("Record {:s} is missing selected distance metric".format(record.id))
+            return False
+
+        return self._select(is_selected, as_db)
 
     # Event-based selection
     def select_from_event_id(self, event_id, as_db=False):
@@ -283,11 +259,7 @@ class SMRecordSelector(object):
         """
         if not event_id in self.event_ids:
             raise ValueError("Event %s not found in database" % event_id)
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if record.event.id == event_id:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(lambda record: record.event.id == event_id, as_db)
 
     def select_from_event_ids(self, event_ids, as_db=False):
         """
@@ -296,11 +268,7 @@ class SMRecordSelector(object):
         for event_id in event_ids:
             if not event_id in self.event_ids:
                 print("Event {:s} not found in database".format(event_id))
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if record.event.id in event_ids:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(lambda record: record.event.id in event_ids, as_db)
 
     def select_within_time(self, start_time=None, end_time=None, as_db=False):
         """
@@ -319,32 +287,20 @@ class SMRecordSelector(object):
             assert isinstance(end_time, datetime)
         else:
             end_time = datetime.now()
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if (record.event.datetime >= start_time) and\
-                (record.event.datetime <= end_time):
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(
+            lambda record: start_time <= record.event.datetime <= end_time, as_db)
 
     def select_within_depths(self, upper_depth=None, lower_depth=None, as_db=False):
         """
         Selects records corresponding to events within a specific depth range.
         :param float upper_depth:
-            Upper event depth (km)    
+            Upper event depth (km, default to -inf if None because the depth
+            is negative above sea level)
         :param float lower_depth:
             Lower event depth (km)
         """
-        if upper_depth is None:
-            upper_depth = 0.0
-        if lower_depth is None:
-            lower_depth = np.inf
-        assert (lower_depth >= upper_depth)
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if (record.event.depth >= upper_depth) and\
-                (record.event.depth <= lower_depth):
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select_range(
+            lambda record: record.event.depth, upper_depth, lower_depth, as_db)
 
     def select_within_magnitude(self, lower=None, upper=None, as_db=False):
         """
@@ -354,17 +310,8 @@ class SMRecordSelector(object):
         :param float upper:
             Upper bound magnitude
         """
-        if lower is None:
-            lower = -np.inf
-        if upper is None:
-            upper = np.inf
-        assert (upper >= lower)
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if (record.event.magnitude.value >= lower) and\
-                (record.event.magnitude.value <= upper):
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select_range(
+            lambda record: record.event.magnitude.value, lower, upper, as_db)
 
     def select_mechanism_type(self, mechanism_type, as_db=False):
         """
@@ -372,11 +319,8 @@ class SMRecordSelector(object):
         :param str mechanism_type:
             Mechanism type
         """
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if record.event.mechanism.mechanism_type == mechanism_type:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(
+            lambda record: record.event.mechanism.mechanism_type == mechanism_type, as_db)
 
     def select_trt_type(self, trt_type, as_db=False):
         """
@@ -384,71 +328,45 @@ class SMRecordSelector(object):
         :param str trt_type:
             Tectonic Region
         """
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if record.event.tectonic_region == trt_type:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self._select(lambda record: record.event.tectonic_region == trt_type, as_db)
     
     def select_epicentre_within_distance_from_point(self, location, distance, as_db=False):
         """
-        Selects the records whose epicentres are a given distance from
-        a point location.
+        Selects the records whose epicentres are within a given distance
+        of a point location.
 
         :param location:
             Location as instance of :class: openquake.hazardlib.geo.point.Point
+        :param float distance:
+            Distance (km)
         """
-        assert isinstance(location, Point)
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            is_close = location.closer_than(
-                Mesh(np.array([record.event.longitude]),
-                     np.array([record.event.latitude]),
-                     None),
-                distance)
-            if is_close[0]:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        is_close = self._is_close("event", location, distance)
+        return self.select_records(np.flatnonzero(is_close), as_db)
 
     def select_epicentre_within_region(self, region, as_db=False):
         """
-        Selects records from event inside the specified region.
+        Selects the records whose epicentres are inside the specified region.
+        :param region:
+             Region as instance of :class:
+             openquake.hazardlib.geo.polygon.Polygon
         """
-        assert isinstance(region, Polygon)
-        idx = []
-        
-        for iloc, record in enumerate(self.database.records):
-            epi_loc = Mesh(np.array([record.event.longitude]),
-                           np.array([record.event.latitude]),
-                           None)
-            if region.intersects(epi_loc)[0]:
-                idx.append(iloc)
-        return self.select_records(idx, as_db)
+        return self.select_records(
+            np.flatnonzero(self._is_inside("event", region)), as_db)
     
     def select_backarc_forearc(self, forearc=True, as_db=False):
         """
         Select sites depending on whether they are backarc or forearc.
         """
-        idx = []
-        for iloc, record in enumerate(self.database.records):
-            if forearc:
-                if not record.site.backarc:
-                    idx.append(iloc)
-            else:
-                if record.site.backarc:
-                    idx.append(iloc)
-        if len(idx):
-            return self.select_records(idx, as_db)
-        else:
-            if forearc:
-                print("No forearc sites found in database")
-            else:
-                print("No backarc sites found in database")
+        selected = self._select(
+            lambda record: bool(record.site.backarc) != forearc, as_db)
+        if not selected:
+            print("No %s sites found in database" % ("forearc" if forearc else "backarc"))
             return None
+        return selected
 
     def select_event_within_fault_distance(self, faults, distance, as_db=True):
         """
-        Selects records whose hypocentes lie within a given distance of a
+        Selects records whose hypocentres lie within a given distance of a
         fault or set of faults.
 
         :param list faults:
@@ -459,26 +377,13 @@ class SMRecordSelector(object):
             Distance (nearest distance to fault) (km) for selection
         """
         # Render record event locations to openquake.hazardlib.geo.Mesh
-        lons, lats, depths = [], [], []
-        for rec in self.database.records:
-            lons.append(rec.event.longitude)
-            lats.append(rec.event.latitude)
-            depths.append(rec.event.depth)
-        db_mesh = Mesh(np.array(lons), np.array(lats), np.array(depths))
-        # Initially no event is allocated to any faults
-        idx = np.zeros(len(self.database), dtype=int)
+        db_mesh = self._get_mesh("event", depths=True)
+        # Initially no events are selected
+        idx = np.zeros(len(self.database), dtype=bool)
         for fault in faults:
-            rrup = fault.get_min_distance(db_mesh)
-            within_dist = rrup < distance
-            # If within fault distance add 1 - no record of which fault is kept
-            idx[within_dist] += 1
-        # Find the events within the selected distance of any fault
-        idx = idx > 0
-        if np.any(idx):
-            idx = np.where(idx)[0]
-            return self.select_records(idx, as_db)
-        else:
-            None
+            # Within distance of any fault - no record of which fault is kept
+            idx |= fault.get_min_distance(db_mesh) < distance
+        return self.select_records(np.flatnonzero(idx), as_db) if idx.any() else None
 
     def select_within_interface_distances(self,
                                           surfaces,
@@ -488,44 +393,28 @@ class SMRecordSelector(object):
                                           as_db=True):
         """
         Selects records whose events are within a distance of a set of
-        interfaces. A two-stage selection process is applied here. First
-        the records within a distance of the surface projection of the
-        interface are selected. From those then events within the proposed
-        crustal thickness are discarded. In the second step those within
-        the specified distance of the interface of are selected providing they
-        are within the crust.
+        interfaces. The events below the crust are selected if they are within
+        a distance of the surface projection of an interface. The events within
+        the crust are selected if they are within a distance of the interface
+        itself.
 
         :param list surfaces:
             Subduction interfaces as list of instances of SimpleFaultSurface
-            or ComplexFautSurface
+            or ComplexFaultSurface
         :param float sp_distance:
             Distance from surface projection (km) for selection
         :param float sf_distance:
             Distance from interface (km) for selection
         :param float crustal_thickness:
-            Thickness of crust
+            Thickness of crust (km)
         """
-        lons, lats, depths = [], [], []
-        for rec in self.database.records:
-            lons.append(rec.event.longitude)
-            lats.append(rec.event.latitude)
-            depths.append(rec.event.depth)
-        db_mesh = Mesh(np.array(lons), np.array(lats), np.array(depths))
-        idx = np.zeros(len(self.database), dtype=int)
+        db_mesh = self._get_mesh("event", depths=True)
+        idx = np.zeros(len(self.database), dtype=bool)
         for surface in surfaces:
             # Get events within a distance of the surf proj but below crust
             rjb = surface.get_joyner_boore_distance(db_mesh)
-            surf_idx = np.logical_and(rjb <= sp_distance,
-                                      db_mesh.depths >= crustal_thickness)
-            idx[surf_idx] += 1
+            idx |= (rjb <= sp_distance) & (db_mesh.depths >= crustal_thickness)
             # Now find those events in the crust within a sf_distance of the fault
             rrup = surface.get_min_distance(db_mesh)
-            sub_idx = np.logical_and(db_mesh.depths <= crustal_thickness,
-                                     rrup <= sf_distance)
-            idx[sub_idx] += 1
-        idx = idx > 0
-        if np.any(idx):
-            idx = np.where(idx)[0]
-            return self.select_records(idx, as_db)
-        else:
-            None
+            idx |= (rrup <= sf_distance) & (db_mesh.depths <= crustal_thickness)
+        return self.select_records(np.flatnonzero(idx), as_db) if idx.any() else None

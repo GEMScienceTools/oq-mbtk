@@ -6,8 +6,10 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
+from openquake.hazardlib.contexts import simple_cmaker
 from openquake.hazardlib.gsim.abrahamson_2014 import AbrahamsonEtAl2014
 from openquake.smt.residuals.gmpe_residuals import get_mean_stds
+from openquake.smt.residuals.parsers.base_database_parser import get_im_columns
 from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParser
 from openquake.smt.residuals.sm_database import GroundMotionDatabase
 
@@ -18,7 +20,8 @@ def gem_record():
     path = Path(__file__).parent / 'parsers/data/gem_flatfile_test_file.csv'
     with path.open() as f:
         row = next(csv.DictReader(f))
-    return GEMFlatfileParser('test', 'test', str(path))._parse_record(row)
+    return GEMFlatfileParser('test', 'test', str(path))._parse_record(
+        row, get_im_columns(row))
 
 
 def test_gem_distances(gem_record):
@@ -26,6 +29,12 @@ def test_gem_distances(gem_record):
     ctx = db.get_contexts()[0]['Ctx']
     assert_allclose([ctx.rrup[0], ctx.rjb[0], ctx.rx[0], ctx.ry0[0]],
                     [22.383, 22.241, -0.232, 22.222], atol=0.01)
+    # The distances of the record are used if they are supplied
+    dist = gem_record.distance
+    dist.rrup, dist.rjb, dist.r_x = 11.4, 0., -1.6
+    ctx = db.get_contexts()[0]['Ctx']
+    assert (ctx.rrup[0], ctx.rjb[0], ctx.rx[0]) == (11.4, 0., -1.6)
+    assert_allclose(ctx.ry0, 22.222, atol=0.01)
 
 
 def test_dipping_rupture(gem_record):
@@ -47,7 +56,7 @@ def test_dipping_rupture(gem_record):
     # Both sites lie on the hanging wall, inside the surface projection.
     assert_allclose(ctx.rx, [3.578, 10.368], atol=0.01)
     assert_allclose(ctx.ry0, [0., 0.])
-    mean = get_mean_stds(ctx, AbrahamsonEtAl2014(), 'PGA')[0]
+    mean = get_mean_stds(ctx, simple_cmaker([AbrahamsonEtAl2014()], ['PGA']))[0, 0]
     assert_allclose(np.exp(mean), [0.59689, 0.55124], atol=0.001)
 
 
@@ -73,12 +82,3 @@ def test_dimension_fallback(gem_record, trt, length, width, expected):
     assert_allclose(ctx.width, expected[1], atol=0.001)
     # The engine measures the rectangle in Cartesian coordinates at depth.
     assert_allclose([surface.length, surface.width], expected, rtol=0.003)
-
-
-def test_supplied_distances(gem_record):
-    dist = gem_record.distance
-    dist.rrup, dist.rjb, dist.r_x = 11.4, 0., -1.6
-    db = GroundMotionDatabase('test', 'test', records=[gem_record])
-    ctx = db.get_contexts()[0]['Ctx']
-    assert (ctx.rrup[0], ctx.rjb[0], ctx.rx[0]) == (11.4, 0., -1.6)
-    assert_allclose(ctx.ry0, 22.222, atol=0.01)

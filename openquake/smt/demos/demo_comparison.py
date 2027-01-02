@@ -14,7 +14,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 
-BASE = os.path.abspath('')
+BASE = os.path.dirname(os.path.abspath(__file__))
 
 # Inputs
 INPUT = os.path.join(BASE, 'demo_input_files', 'demo_comparison.toml')
@@ -25,14 +25,14 @@ OUT = os.path.join(BASE, 'outputs_demo_comparison')
 
 def run_comparison(file, out_dir):
     """
-    Run the GMM comparison the provided toml and return a dictionary
-    storing the median attenuation curves.
-    
+    Run the GMM comparison for the provided toml and return a dictionary
+    storing the attenuation curves and a dictionary storing the spectra.
+
     The att_curves variable stores the attenuation curves for each
     imt-mag-depth combo per gmpe for the given input scenario.
-    
-    The user can examine the keys of the att_curves variable to
-    better understand the additional information stored within.
+
+    The user can examine the keys of each dictionary to better
+    understand the additional information stored within.
     """
     # Generate plots and retrieve attenuation curve data from config object
     att_curves = comp.plot_trellis(file, out_dir)
@@ -57,15 +57,15 @@ def main(input_toml=INPUT, out_dir=OUT):
         shutil.rmtree(out_dir)
     os.makedirs(out_dir)
 
-    # Parse flatfile into metadata
+    # Generate the GMM comparison plots
     att_curves, spectra = run_comparison(input_toml, out_dir)
 
     # Reformat the att_curves dictionary into a csv
-    ac_df = reformat_att_curves(
+    reformat_att_curves(
         att_curves, os.path.join(out_dir, 'attenuation_curves.csv'))
 
     # Reformat the spectra dictionary into a csv too
-    rs_df = reformat_spectra(
+    reformat_spectra(
         spectra, os.path.join(out_dir, 'spectra.csv'))
 
     # Print that the analysis has finished

@@ -29,6 +29,7 @@ from openquake.smt.demos.demo_single_station_analysis import main as st_demo
 
 # Base path
 BASE = os.path.dirname(__file__)
+INPUTS = os.path.join(BASE, '..', '..', 'demos', 'demo_input_files')
 
 
 @unittest.skip # Check locally only (running on remote takes a while)
@@ -38,17 +39,14 @@ class DemosTestCase(unittest.TestCase):
     """
     @classmethod
     def setUpClass(self):
-        # Demo scripts
-        self.comparison_in = os.path.join(
-            BASE, '..', '..', 'demos', 'demo_input_files', 'demo_comparison.toml')
-        self.residuals_flatfile_in =  os.path.join(
-            BASE, '..', '..', 'demos', 'demo_input_files', 'demo_flatfile.csv')
-        self.residuals_input_toml = os.path.join(
-            BASE, '..', '..', 'demos', 'demo_input_files', 'demo_residuals.toml')
+        # Demo inputs
+        self.comparison_in = os.path.join(INPUTS, 'demo_comparison.toml')
+        self.residuals_flatfile_in = os.path.join(INPUTS, 'demo_flatfile.csv')
+        self.residuals_input_toml = os.path.join(INPUTS, 'demo_residuals.toml')
         self.residuals_hrz_comp = "Geometric"
 
         # Demo output locations
-        self.comparison_out =  os.path.join(BASE, 'outputs_demo_comparison')
+        self.comparison_out = os.path.join(BASE, 'outputs_demo_comparison')
         self.residuals_out = os.path.join(BASE, 'outputs_demo_residual_analysis')
         self.stations_out = os.path.join(BASE, 'outputs_demo_station_analysis')
 
@@ -73,9 +71,9 @@ class DemosTestCase(unittest.TestCase):
         Execute the single station residual analysis demo.
         """
         st_demo(flatfile=self.residuals_flatfile_in,
-                 gmms_imts=self.residuals_input_toml,
-                 out_dir=self.stations_out,
-                 threshold=45)
+                gmms_imts=self.residuals_input_toml,
+                out_dir=self.stations_out,
+                threshold=45)
         
     @classmethod
     def tearDownClass(self):
