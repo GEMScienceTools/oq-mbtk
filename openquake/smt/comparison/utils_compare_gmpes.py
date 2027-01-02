@@ -32,7 +32,8 @@ from openquake.smt.comparison.sammons import sammon
 from openquake.smt.utils import (clean_gmm_label,
                                  remove_note,
                                  COLORS,
-                                 GEM_FF_MAPPINGS)
+                                 GEM_FF_MAPPINGS,
+                                 MISSING)
 from openquake.smt.comparison.utils_gmpes import (DIST_TYPES,
                                                   att_curves,
                                                   get_imtl_unit,
@@ -868,6 +869,7 @@ def load_flatfile(fname):
         if not pd.api.types.is_numeric_dtype(data[col]):
             data[col] = pd.to_numeric(
                 data[col].astype(str).map(remove_note), errors='coerce')
+        data[col] = data[col].replace(MISSING, np.nan)
 
     # Add rhypo dist
     data[GEM_FF_MAPPINGS["rhypo"]] = np.sqrt(

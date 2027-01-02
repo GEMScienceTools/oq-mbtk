@@ -625,7 +625,7 @@ class ComparisonTestCase(unittest.TestCase):
     def test_flatfile_notes(self):
         """
         Check the values of a flatfile which are followed by a note in brackets
-        are read as numbers.
+        are read as numbers, and that values of -999 are missing.
         """
         data = pd.read_csv(self.flatfile, dtype=str)
         for col in ['Mw', 'vs30_m_sec', 'epi_dist', 'rotD50_T1_000']:
@@ -633,6 +633,10 @@ class ComparisonTestCase(unittest.TestCase):
         pth = os.path.join(tempfile.mkdtemp(dir=self.outdir), 'flatfile.csv')
         data.to_csv(pth, index=False)
         pd.testing.assert_frame_equal(load_flatfile(pth), load_flatfile(self.flatfile))
+        cols = ['epi_dist', 'rotD50_T1_000']
+        data.loc[3, cols] = '-999'
+        data.to_csv(pth, index=False)
+        self.assertTrue(load_flatfile(pth).loc[3, cols + ['rhypo_dist']].isna().all())
 
     def test_observed_spectra(self):
         """

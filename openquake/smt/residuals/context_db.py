@@ -95,6 +95,8 @@ class ContextDB:
                     # Values must be above 0 because the residuals use ln units
                     dic["Retained"][imtx] = np.flatnonzero(values > 0)
                 dic["Num. Sites"] = len(records)
+                dic["Longest Period"] = np.array(
+                    [rec.average_lup or np.inf for rec in records])
             ctx.sids = np.arange(len(records), dtype=np.uint32)
             ctx.custom_site_id = [rec.site.id for rec in records]
             ctxs.append(dic)
@@ -108,7 +110,7 @@ class ContextDB:
         :param evt_id: the earthquake id (e.g. int, or str)
         :param imts: a list of strings denoting the IMTs to be included in the
             context. If missing or None, the returned dict **will NOT** have
-            the keys "Observations", "Retained" and "Num. Sites"
+            the keys "Observations", "Retained", "Num. Sites" and "Longest Period"
 
         :return: the dict with keys:
             ```
@@ -118,15 +120,18 @@ class ContextDB:
             'Observations': dict[str, list] # (each imt in imts mapped to `[]`)
             'Retained': dict[str, None] # (indices of the records with a value
                                         # above zero, set in `get_contexts`)
-            'Num. Sites': 0
+            'Num. Sites': 0,
+            'Longest Period': [] # (longest usable period of each record in s, inf
+                                 # if not available, set in `get_contexts`)
             }
             ```
-            NOTE: Remember 'Observations', 'Retained' and 'Num. Sites' are missing
-            if `imts` is missing, None or an empty sequence.
+            NOTE: Remember 'Observations', 'Retained', 'Num. Sites' and 'Longest
+            Period' are missing if `imts` is missing, None or an empty sequence.
         """
         dic = {'EventID': evt_id, 'Ctx': _RecordContext()}
         if imts is not None and len(imts):
             dic["Observations"] = {imt: [] for imt in imts}
             dic["Retained"] = {imt: None for imt in imts}
             dic["Num. Sites"] = 0
+            dic["Longest Period"] = []
         return dic

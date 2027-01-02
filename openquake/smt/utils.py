@@ -188,14 +188,14 @@ def vfloat(value, key):
 
 def vint(value, key):
     """
-    Returns value or None if not possible to calculate
+    Returns the integer value, or None if it is missing (blank or -999) or
+    invalid
     """
-    value = value.strip()
-    if "." in value:
-        value = value.split(".")[0]
+    value = remove_note(value).split(".")[0]
     if value:
         try:
-            return int(value)
+            number = int(value)
+            return None if number == MISSING else number
         except ValueError:
             print("Invalid int value %s for %s" % (value, key))
     return None

@@ -766,6 +766,61 @@ class ResidualsTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, f"{record.event.id} at {site}"):
             ssa.get_site_residuals(database)
 
+    def test_single_station_unknown_site(self):
+        """
+        Check an error is raised if a station is not within the database.
+        """
+        ssa = res.SingleStationAnalysis([self.sites[0], "XX_ABC"], GSIMS[:1], ["PGA"])
+        with self.assertRaisesRegex(ValueError, "not within the database: XX_ABC"):
+            ssa.get_site_residuals(self.database)
+
+    def test_usable_periods(self):
+        """
+        Check the SA values beyond the longest usable period of their record are
+        left out by default, and are kept if requested.
+        """
+        # Limit below, at (with rounding), above and not available for SA(1.0)
+        database = copy.copy(self.database)
+        database.records = [copy.copy(rec) for rec in self.database.records]
+        for idx, rec in enumerate(database.records):
+            rec.average_lup = [0.5, 0.9995, 5.0, None][idx % 4]
+        gmpe, imts = GSIMS[0], ["PGA", "SA(1.0)"]
+        every = res.Residuals([gmpe], imts)
+        every.compute_residuals(database, usable_periods_only=False)
+        resid = res.Residuals([gmpe], imts)
+        with self.assertWarnsRegex(UserWarning, r"left out for: SA\(1.0\) \(\d+\)"):
+            resid.compute_residuals(database)
+        for ctx, ctx_all in zip(resid.contexts, every.contexts):
+            keep = ctx_all["Retained"]["SA(1.0)"]
+            assert_allclose(ctx["Retained"]["SA(1.0)"],
+                            keep[ctx["Longest Period"][keep] != 0.5])
+            assert_allclose(ctx["Retained"]["PGA"], ctx_all["Retained"]["PGA"])
+        num = {len(obj.residuals[gmpe]["SA(1.0)"]["Total"]) for obj in (resid, every)}
+        self.assertEqual(len(num), 2)
+
+        # Check the single station analysis uses the same values and event terms
+        ssa = res.SingleStationAnalysis(self.sites, [gmpe], imts)
+        for usable, obj in ((True, resid), (False, every)):
+            ssa.get_site_residuals(database, usable_periods_only=usable)
+            expected = {(ctx["EventID"], ctx["Ctx"].custom_site_id[idx]): inter
+                        for ctx in obj.contexts
+                        for idx, inter in zip(
+                            ctx["Retained"]["SA(1.0)"],
+                            ctx["Residual"][gmpe]["SA(1.0)"]["Inter event"])}
+            for site_id, site in zip(self.sites, ssa.site_residuals):
+                values = {(ctx["EventID"], site_id): inter for ctx in site.contexts
+                          for inter in ctx["Residual"][gmpe]["SA(1.0)"]["Inter event"]}
+                self.assertEqual(
+                    set(values), {key for key in expected if key[1] == site_id})
+                for key, inter in values.items():
+                    assert_allclose(inter, expected[key])
+
+        # An error is raised if none of the values can be used
+        for rec in database.records:
+            rec.average_lup = 0.5
+        with self.assertRaisesRegex(ValueError, "beyond the usable periods"):
+            resid.compute_residuals(database)
+
     def test_single_station_from_toml(self):
         """
         Check the single station analysis uses the GMPEs and IMTs specified

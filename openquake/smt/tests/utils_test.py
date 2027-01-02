@@ -65,13 +65,17 @@ class UtilsTestCase(unittest.TestCase):
 
     def test_flatfile_values(self):
         """
-        Test zero is a valid value, and the error for invalid coordinates.
+        Test zero is a valid value, the error for invalid coordinates, and that
+        the notes and the missing values are managed for the integers.
         """
         for func in [utils.longitude, utils.latitude, utils.strike, utils.rake]:
             self.assertEqual(func("0.0"), 0.0)
         for func, value in [(utils.longitude, "200.0"), (utils.latitude, "-91.0")]:
             with self.assertRaises(ValueError):
                 func(value)
+        for value, expected in [("4", 4), ("4.0", 4), ("4 (note)", 4), ("0", 0),
+                                ("", None), ("-999", None), ("-999.0", None)]:
+            self.assertEqual(utils.vint(value, "key"), expected)
 
 
 if __name__ == "__main__":

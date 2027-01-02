@@ -270,7 +270,7 @@ class FlatfileRowsTestCase(unittest.TestCase):
         expected = flatfile.copy()
         for column, value in [("es_length", "10.455"), ("es_width", "8.1"),
                               ("st_backarc", "1"), ("rotD50_pgv", "0.0009"),
-                              ("rotD50_T1_000", "2.5")]:
+                              ("rotD50_T1_000", "2.5"), ("k20_eshm20_region", "4")]:
             expected[column] = value
             flatfile[column] = f"{value} (note on the value)"
         db, exp_db = [self._build(GEMFlatfileParser, f) for f in (flatfile, expected)]

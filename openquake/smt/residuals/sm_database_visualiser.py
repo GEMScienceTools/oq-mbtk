@@ -197,7 +197,7 @@ def db_mag_dist_vs30_by_trt(db1, dist_type, filename):
     for trt in dict.fromkeys(rec.event.tectonic_region for rec in db1.records):
         subdb = selector.select_trt_type(trt, as_db=True)
         mags, dists, _ = get_mags_dists_vs30s(subdb, dist_type)
-        plt.plot(dists, mags, "o", mec='k', mew=0.5, label=trt)
+        plt.plot(dists, mags, "o", mec='k', mew=0.5, label=trt or "Unknown")
     set_mag_dist_axes(dist_type)
     plt.title("Magnitude vs Distance by TRT", fontsize=18)
     plt.legend(loc='lower right', numpoints=1)

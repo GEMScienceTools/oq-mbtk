@@ -37,6 +37,10 @@ from openquake.smt.utils import CMS_TO_GSEC, convert_accel_units, check_gsim_lis
 
 ALL_SIGMA = frozenset({'Inter event', 'Intra event', 'Total'})
 
+# Relative tolerance on the longest usable periods, because some are computed
+# from rounded filter frequencies (e.g. 2.9994 s instead of 3 s)
+LUP_TOL = 1E-3
+
 # Metrics of Kale and Akkar (2013) in the order they are returned
 EDR_METRICS = ["MDE Norm", "sqrt Kappa", "EDR"]
 
@@ -199,6 +203,32 @@ def get_missing_params(gsim, rup_ctx):
     return sorted(missing)
 
 
+def remove_unusable_values(contexts, imts):
+    """
+    Set the SA values beyond the longest usable period of their record to nan
+    within the given contexts. The values of the records without a longest
+    usable period are kept.
+
+    :return: the number of values removed per IMT (only the IMTs with any)
+    """
+    removed = {}
+    for imtx in imts:
+        if "SA(" not in imtx:
+            continue
+        period = imt.from_string(imtx).period
+        for ctx in contexts:
+            usable = period <= ctx["Longest Period"] * (1 + LUP_TOL)
+            values = np.where(usable, ctx["Observations"][imtx], np.nan)
+            keep = np.flatnonzero(values > 0)
+            num = len(ctx["Retained"][imtx]) - len(keep)
+            if num > 0:
+                removed[imtx] = removed.get(imtx, 0) + num
+            ctx["Observations"][imtx] = values
+            ctx["Retained"][imtx] = keep
+
+    return removed
+
+
 class Residuals(object):
     """
     Residuals object for storing ground-motion residuals computed
@@ -302,7 +332,8 @@ class Residuals(object):
                           nodal_plane_index=1,
                           component="Geometric",
                           normalise=True,
-                          event_terms=None):
+                          event_terms=None,
+                          usable_periods_only=True):
         """
         Calculate the residuals for a set of ground motion records
 
@@ -325,6 +356,10 @@ class Residuals(object):
                             records of all of the stations. An error is not raised
                             in this case if all obs values for given IMT are nans
                             at the station (forbidden in a regular analysis).
+        :param usable_periods_only: If True, leave out the SA values beyond the
+                                    longest usable period of their record (records
+                                    without this information are kept). If False,
+                                    use all of the SA values.
         """
         # Empty the stores and store if residuals are normalised or in ln units
         self._reset_stores()
@@ -334,7 +369,16 @@ class Residuals(object):
         contexts = ctx_database.get_contexts(nodal_plane_index,
                                              self.imts,
                                              component)
-        
+
+        # Leave out the SA values beyond the usable periods of the records
+        if usable_periods_only:
+            removed = remove_unusable_values(contexts, self.imts)
+            if removed and event_terms is None: # Warn once in SSA
+                num = ", ".join(f"{im} ({n})" for im, n in removed.items())
+                warnings.warn(f"Values beyond the longest usable period of their "
+                              f"record are left out for: {num}. Set "
+                              f"usable_periods_only=False to keep them", stacklevel=2)
+
         # Check at least one observed value per IMT (else raise an error)
         for im in self.imts:
             obs_check = []
@@ -352,7 +396,8 @@ class Residuals(object):
             check = pd.notnull(obs_check)
             if len(check[check]) < 1 and event_terms is None:
                 raise ValueError(f"All observed intensity measure "
-                                 f"levels for {im} are empty - "
+                                 f"levels for {im} are empty or beyond "
+                                 f"the usable periods of the records - "
                                  f"no residuals can be computed "
                                  f"for {im}")
 
@@ -937,13 +982,16 @@ class SingleStationAnalysis(object):
         """
         return cls(site_id_list, *get_gmms_and_imts_from_toml(filename))
 
-    def _get_event_terms(self, database, component):
+    def _get_event_terms(self, database, component, usable_periods_only):
         """
         Get the inter-event residuals (in natural-log units) of each event using
         the records of all of the stations in the database.
         """
         resid = Residuals(self.frozen_gmpe_list, self.imts)
-        resid.compute_residuals(database, component=component, normalise=False)
+        resid.compute_residuals(database,
+                                component=component,
+                                normalise=False,
+                                usable_periods_only=usable_periods_only)
         event_terms = {}
         for ctx in resid.contexts:
             event_terms[ctx["EventID"]] = terms = {gmpe: {} for gmpe in self.gmpe_list}
@@ -958,7 +1006,11 @@ class SingleStationAnalysis(object):
 
         return event_terms
 
-    def get_site_residuals(self, database, component="Geometric", normalise=True):
+    def get_site_residuals(self,
+                           database,
+                           component="Geometric",
+                           normalise=True,
+                           usable_periods_only=True):
         """
         Calculates the total, inter-event and within-event residuals for
         each site. The inter-event residuals are computed using the records
@@ -971,13 +1023,21 @@ class SingleStationAnalysis(object):
                           The site-specific components of the intra-event
                           residual are always in natural-log units (see
                           station_residual_statistics).
+        :param usable_periods_only: If True, leave out the SA values beyond the
+                                    longest usable period of their record (see
+                                    Residuals.compute_residuals).
         """
         self.normalise = normalise
         self.site_residuals = []
         for metric in ["mean_deltaS2S", "phi_S2S", "phi_ss"]:
             self.__dict__.pop(metric, None) # Drop those of the previous residuals
-        event_terms = self._get_event_terms(database, component)
         selector = SMRecordSelector(database)
+        missing = [site for site in self.site_ids if site not in selector.site_ids]
+        if missing:
+            raise ValueError(f"The following sites are not within the database: "
+                             f"{', '.join(missing)}")
+        event_terms = self._get_event_terms(
+            database, component, usable_periods_only)
         for site_id in self.site_ids:
             site_db = selector.select_from_site_id(site_id, as_db=True)
             # Use a deep copied gmpe list to avoid recursive GMM instantiation
@@ -986,7 +1046,8 @@ class SingleStationAnalysis(object):
             resid.compute_residuals(site_db,
                                     component=component,
                                     normalise=normalise,
-                                    event_terms=event_terms)
+                                    event_terms=event_terms,
+                                    usable_periods_only=usable_periods_only)
             resid.site_analysis = {
                 gmpe: {imtx: {} for imtx in self.imts} for gmpe in self.gmpe_list}
             self.site_residuals.append(resid)

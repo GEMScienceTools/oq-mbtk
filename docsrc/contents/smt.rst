@@ -158,6 +158,10 @@ We can specify the inputs to perform a residual analysis with as follows:
        > # the mechanism type of each event (0), or to the second nodal plane (2) if it is available for all of the events
        > resid.compute_residuals(sm_database, nodal_plane_index=0, component=comp)
        >
+       > # SA values beyond the longest usable period of their record are left out by default (with a warning stating how
+       > # many per intensity measure). Records without a longest usable period are kept. All of the values can be used with
+       > resid.compute_residuals(sm_database, component=comp, usable_periods_only=False)
+       >
        > # OR compute residuals using GMPEs and intensity measures specified in .toml file
        > resid = res.Residuals.from_toml(toml_fname)
        > resid.compute_residuals(sm_database)
@@ -360,6 +364,9 @@ Single Station Residual Analysis
        >
        > # Get the total, inter-event and intra-event residuals for each site
        > ssa1.get_site_residuals(sm_database) # Normalised by default, set normalise=False for ln units
+       >
+       > # As in compute_residuals, SA values beyond the longest usable period of their record are left out by default
+       > ssa1.get_site_residuals(sm_database, usable_periods_only=False) # Use all of the values
        >
        > # Get single station residual statistics (always in ln units) for each site and export to CSV
        > ssa1.station_residual_statistics(csv_output_fname)

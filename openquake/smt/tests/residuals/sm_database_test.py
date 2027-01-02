@@ -164,6 +164,15 @@ class DatabaseTestCase(unittest.TestCase):
         self.assertEqual(len(mags), len(self.database))
         self.assertEqual(dists[0], 0.1)
 
+        # The events without a tectonic region are within the legend
+        self.database.records[0].event.tectonic_region = None
+        with mock.patch.object(vis.plt, "close"):
+            vis.db_mag_dist_vs30_by_trt(self.database, "repi", fname)
+        legend = vis.plt.gca().get_legend()
+        vis.plt.close()
+        self.assertEqual([text.get_text() for text in legend.get_texts()],
+                         ["Unknown", "active_crustal"])
+
     def test_site_coordinates_and_slope(self):
         """
         Check the GMMs which need the site coordinates or the slope are given
