@@ -137,11 +137,11 @@ class ESMFlatfileParser(SMDatabaseReader):
         Returns the measured vs30, or the one from the topographic slope if
         there is no measured value.
         """
-        vs30 = utils.vfloat(metadata["vs30_m_sec"], "vs30_m_sec")
+        vs30 = utils.positive_float(metadata["vs30_m_sec"], "vs30_m_sec")
         if vs30 is not None:
             return vs30, True
 
-        return utils.vfloat(metadata["vs30_m_sec_WA"], "vs30_m_sec_WA"), False
+        return utils.positive_float(metadata["vs30_m_sec_WA"], "vs30_m_sec_WA"), False
 
     def _get_usable_periods(self, metadata, xcomp, ycomp):
         """

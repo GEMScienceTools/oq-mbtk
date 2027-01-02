@@ -25,10 +25,12 @@ import shutil
 import tempfile
 import unittest
 import warnings
+from datetime import datetime
 from unittest import mock
 import numpy as np
 
-from openquake.hazardlib.geo import geodetic
+from openquake.hazardlib.geo import (
+    geodetic, Line, Point, Polygon, SimpleFaultSurface)
 import openquake.smt.residuals.gmpe_residuals as res
 from openquake.smt.residuals import sm_database_visualiser as vis
 from openquake.smt.residuals.parsers.esm_url_flatfile_parser import (
@@ -76,6 +78,54 @@ class DatabaseTestCase(unittest.TestCase):
         selected = SMRecordSelector(self.database).select_within_distance_range(
             "rx", -10.0, 10.0)
         self.assertEqual(selected, self.database.records[:2])
+
+    def test_selections(self):
+        """
+        Check the records returned by each of the other selection methods, using
+        four records with sites and events which are spaced by 1 degree.
+        """
+        self.database.records = self.database.records[:4]
+        for i, rec in enumerate(self.database.records):
+            rec.id, rec.event.id, rec.site.id = f"rec{i}", f"ev{i}", f"st{i}"
+            for loc in (rec.event, rec.site):
+                loc.longitude, loc.latitude = float(i), 0.0
+            rec.event.depth = 10.0 * (i + 1)
+            rec.event.magnitude.value = 4.0 + i
+            rec.event.datetime = datetime(2000 + i, 1, 1)
+            rec.event.mechanism.mechanism_type = "TF" if i == 0 else "SS"
+            rec.site.vs30 = 200.0 * (i + 1)
+            rec.site.backarc = i == 3
+        region = Polygon([Point(*loc) for loc in [(.5, -1), (2.5, -1), (2.5, 1), (.5, 1)]])
+        fault = SimpleFaultSurface.from_fault_data(
+            Line([Point(-0.2, 0), Point(0.2, 0)]), 0, 30, 45, 2)
+
+        selector = SMRecordSelector(self.database)
+        for method, args, expected in [
+            ("select_from_record_ids", [["rec0", "rec2", "other"]], [0, 2]),
+            ("select_from_site_ids", [["st1", "other"]], [1]),
+            ("select_from_event_id", ["ev3"], [3]),
+            ("select_from_event_ids", [["ev0", "ev3", "other"]], [0, 3]),
+            ("select_by_site_attribute", ["vs30", 400], [1]),
+            ("exclude_site_attribute", ["vs30", 400], [0, 2, 3]),
+            ("select_within_vs30_range", [400, 600], [1, 2]),
+            ("select_stations_within_distance", [Point(0, 0), 150], [0, 1]),
+            ("exclude_stations_within_distance", [Point(0, 0), 150], [2, 3]),
+            ("select_stations_within_region", [region], [1, 2]),
+            ("select_within_time", [datetime(2001, 1, 1), datetime(2002, 1, 1)], [1, 2]),
+            ("select_within_depths", [20, 30], [1, 2]),
+            ("select_within_magnitude", [5], [1, 2, 3]),
+            ("select_mechanism_type", ["TF"], [0]),
+            ("select_epicentre_within_distance_from_point", [Point(3, 0), 150], [2, 3]),
+            ("select_epicentre_within_region", [region], [1, 2]),
+            ("select_backarc_forearc", [False], [3]),
+            ("select_event_within_fault_distance", [[fault], 50], [0]),
+            ("select_within_interface_distances", [[fault], 50, 50, 20], [0]),
+        ]:
+            with self.subTest(method=method):
+                selected = getattr(selector, method)(*args, as_db=True)
+                self.assertEqual([rec.id for rec in selected], [f"rec{i}" for i in expected])
+        self.assertIs(selector.select_from_record_id("rec1"), self.database.records[1])
+        self.assertIsNone(selector.select_within_magnitude(8, as_db=True))
 
     def test_site_selection(self):
         # The lower vs30 of each site class is within the class

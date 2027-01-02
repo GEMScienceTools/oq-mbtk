@@ -220,7 +220,7 @@ def strike(value):
     """
     Returns a float value in range 0 - 360.0
     """
-    strike = value.strip()
+    strike = remove_note(value)
     if not strike:
         return None
     strike = float(strike)
@@ -234,7 +234,7 @@ def dip(value):
     """
     Returns a float value in range 0 - 90.
     """
-    dip = value.strip()
+    dip = remove_note(value)
     if not dip:
         return None
     dip = float(dip)
@@ -248,7 +248,7 @@ def rake(value):
     """
     Returns a float value in range -180 - 180
     """
-    rake = value.strip()
+    rake = remove_note(value)
     if not rake:
         return None
     rake = float(rake)

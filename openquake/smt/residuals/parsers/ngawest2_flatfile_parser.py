@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 from openquake.smt.residuals.parsers.gem_flatfile_parser import GEMFlatfileParser
+from openquake.smt.utils import SA_PERIODS
 
 
 CONV_TO_CMS2 = 980.665
@@ -75,11 +76,6 @@ REQUIRED_COLUMNS = ["Hypocenter Latitude (deg)",
 # ESM18 style of faulting for each "Mechanism Based on Rake Angle"
 STYLES_OF_FAULTING = {0: "SS", -999: "SS", 1: "NF", 4: "NF", 2: "TF", 3: "TF"}
 
-# Periods of the GEM flatfile
-PERIODS = [0.01, 0.025, 0.04, 0.05, 0.07, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4,
-           0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0,
-           2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
-
 
 def _get_event_time(rec):
     """
@@ -106,7 +102,7 @@ def _get_intensity_measures(ngawest2, comp):
     ims = {f"{comp}_pga": ngawest2["PGA (g)"] * CONV_TO_CMS2,
            f"{comp}_pgv": ngawest2["PGV (cm/sec)"],
            f"{comp}_pgd": ngawest2["PGD (cm)"]}
-    for period in PERIODS:
+    for period in SA_PERIODS:
         header = f"{period:.3f}".replace(".", "_")
         ims[f"{comp}_T{header}"] = ngawest2[f"T{period:.3f}S"] * CONV_TO_CMS2
 
@@ -124,8 +120,9 @@ def _parse_ngawest2(ngawest2, ngawest2_vert):
 
     # Remove the potential duplicate records (after the above so that a valid
     # record is not replaced by one with missing values)
-    valid[valid] = ~ngawest2[valid].duplicated(
+    duplicated = ngawest2[valid].duplicated(
         subset=["Earthquake Name", "Station Name"], keep="last")
+    valid &= ~duplicated.reindex(valid.index, fill_value=False)
 
     # Inform user of number of discarded records (insufficient for SMT residual analysis)
     print((~valid).sum(),

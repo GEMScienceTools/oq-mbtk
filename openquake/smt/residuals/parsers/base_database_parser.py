@@ -68,9 +68,10 @@ def get_longest_usable_period(xcomp, ycomp):
 def get_nodal_plane(metadata, keys):
     """
     Returns the nodal plane from the columns of the strike, dip and rake, or
-    None if any of these are missing.
+    None if any of these are missing or out of range.
     """
-    vals = [utils.vfloat(metadata.get(key, ""), key) for key in keys]
+    vals = [func(metadata.get(key, "")) for func, key in zip(
+        (utils.strike, utils.dip, utils.rake), keys)]
     if None in vals:
         return None
 
@@ -250,8 +251,9 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
     def _parse_rows(self, rows, im_columns, records):
         """
         Adds the record within each row of a flatfile to the database. The rows
-        with missing or invalid metadata are skipped, and the number of these is
-        given in a warning with the reasons for the first five.
+        with missing or invalid metadata, or with intensity measures which are not
+        numbers, are skipped. The number of these is given in a warning with the
+        reasons for the first five.
 
         :param rows: iterable of the rows of the flatfile (as dictionaries)
         :param dict im_columns: columns returned by get_im_columns
@@ -263,6 +265,8 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
             num_rows += 1
             try:
                 record = self._parse_record(row)
+                scalars, spectra = get_intensity_measures(
+                    row, im_columns, self.ia_factor)
             except (KeyError, ValueError) as err:
                 skipped.append(f"{row['event_id']}, {row['station_code']}: "
                                f"{type(err).__name__} {err}")
@@ -274,16 +278,14 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
                     f"network_code={row['network_code']!r}, "
                     f"station_code={row['station_code']!r} "
                     f"(record.id={record.id!r})")
-            write_intensity_measures(
-                record.datafile,
-                *get_intensity_measures(row, im_columns, self.ia_factor))
+            write_intensity_measures(record.datafile, scalars, spectra)
             self.database.records.append(record)
             if ((num_rows - 1) % 100) == 0:
                 print(f"Processed record {num_rows - 1} - {record.id}")
 
         if skipped:
             msg = (f"{len(skipped)} of the {num_rows} rows in the flatfile were "
-                   f"skipped because of missing or invalid metadata:\n"
+                   f"skipped because of missing or invalid values:\n"
                    + "\n".join(skipped[:5]))
             if len(skipped) == num_rows:
                 raise ValueError(msg)
@@ -408,7 +410,7 @@ class SMDatabaseReader(metaclass=abc.ABCMeta):
         station_code = metadata["station_code"].strip()
         site_id = f"{network_code}_{station_code}" if network_code else station_code
         vs30, vs30_measured = self._get_vs30(metadata)
-        if vs30 is None:
+        if not vs30:
             # Need a station vs30 value for residuals (not really, given
             # some GMMs lack site terms, but good way to prevent confusing
             # nans in the expected values which appear when computing stats)

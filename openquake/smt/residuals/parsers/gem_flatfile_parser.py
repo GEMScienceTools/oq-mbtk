@@ -107,7 +107,7 @@ class GEMFlatfileParser(SMDatabaseReader):
         # The method can be given after the flag e.g. "measured (MASW)"
         measured = metadata["vs30_meas_type"].strip().lower().startswith("measured")
 
-        return utils.vfloat(metadata["vs30_m_sec"], "vs30_m_sec"), int(measured)
+        return utils.positive_float(metadata["vs30_m_sec"], "vs30_m_sec"), int(measured)
 
     def _get_usable_periods(self, metadata, xcomp, ycomp):
         """

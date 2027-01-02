@@ -20,6 +20,8 @@
 Tests of the flatfile parsers, and of the parsing of the rows with missing or
 invalid values (including the changes in the format of some flatfiles).
 """
+import contextlib
+import io
 import os
 import pickle
 import shutil
@@ -210,18 +212,23 @@ class FlatfileRowsTestCase(unittest.TestCase):
         Check the invalid rows are skipped with a warning, and that an error is
         raised if all of the rows are invalid.
         """
-        for parser, fname, vs30_cols in [
-            (GEMFlatfileParser, "gem_flatfile_test_file.csv", ["vs30_m_sec"]),
-            (ESMFlatfileParserURL, "esm_url_test_file.csv", ["vs30_m_s", "vs30_m_s_wa"]),
-            (ESMFlatfileParser, "esm18_test_file.csv", ["vs30_m_sec", "vs30_m_sec_WA"]),
+        for parser, fname, vs30_cols, pga_col in [
+            (GEMFlatfileParser, "gem_flatfile_test_file.csv",
+             ["vs30_m_sec"], "rotD50_pga"),
+            (ESMFlatfileParserURL, "esm_url_test_file.csv",
+             ["vs30_m_s", "vs30_m_s_wa"], "u_pga"),
+            (ESMFlatfileParser, "esm18_test_file.csv",
+             ["vs30_m_sec", "vs30_m_sec_WA"], "U_pga"),
         ]:
-            flatfile = self._read(fname)
-            expected = [rec.id for rec in self._build(parser, flatfile)]
-            flatfile.loc[1, vs30_cols] = ""
-            with self.assertWarnsRegex(UserWarning, f"1 of the {len(flatfile)} rows"):
-                database = self._build(parser, flatfile)
-            self.assertEqual(
-                [rec.id for rec in database], expected[:1] + expected[2:])
+            original = self._read(fname)
+            expected = [rec.id for rec in self._build(parser, original)]
+            for cols, value in [(vs30_cols, ""), (vs30_cols, "-999"), (pga_col, "n/a")]:
+                flatfile = original.copy()
+                flatfile.loc[1, cols] = value
+                with self.assertWarnsRegex(UserWarning, f"1 of the {len(flatfile)} rows"):
+                    database = self._build(parser, flatfile)
+                self.assertEqual(
+                    [rec.id for rec in database], expected[:1] + expected[2:])
             flatfile[vs30_cols] = ""
             with self.assertRaisesRegex(ValueError, "vs30 value"):
                 self._build(parser, flatfile)
@@ -264,6 +271,21 @@ class FlatfileRowsTestCase(unittest.TestCase):
                 db.get_observations([imt], db.records, "rotD50")[imt], value)
         with self.assertRaisesRegex(ValueError, "CAVdp component is not available"):
             db.get_observations(["PGA"], db.records, "CAVdp")
+
+    def test_gem_nodal_planes(self):
+        """
+        Check the default nodal plane is used if the given one is out of range,
+        and that the notes which follow the values are not read.
+        """
+        flatfile = self._read("gem_flatfile_test_file.csv").iloc[:2]
+        flatfile["fm_type_code"] = "R"
+        flatfile["es_strike"] = ["-999", "10 (note)"]
+        flatfile[["es_dip", "es_rake"]] = ["45", "80"]
+        self.assertEqual(
+            [rec.event.mechanism.nodal_planes.nodal_plane_1
+             for rec in self._build(GEMFlatfileParser, flatfile)],
+            [{"strike": 0., "dip": 35., "rake": 90.},
+             {"strike": 10., "dip": 45., "rake": 80.}])
 
     def test_gem_vs30_measured(self):
         """
@@ -368,7 +390,8 @@ class FlatfileRowsTestCase(unittest.TestCase):
 
     def test_ngawest2_duplicates(self):
         """
-        Check a valid record is kept if its duplicate has missing values.
+        Check a valid record is kept if its duplicate has missing values, and
+        that the number of removed records is given.
         """
         horz, vert = self._read_ngawest2()
         expected = [rec.id for rec in self._build(NGAWest2FlatfileParser, horz, vert)]
@@ -377,8 +400,10 @@ class FlatfileRowsTestCase(unittest.TestCase):
         duplicate["PGA (g)"] = "-999"
         horz = pd.concat([horz, duplicate], ignore_index=True)
         vert = pd.concat([vert, vert.loc[[last_valid]]], ignore_index=True)
-        database = self._build(NGAWest2FlatfileParser, horz, vert)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            database = self._build(NGAWest2FlatfileParser, horz, vert)
         self.assertEqual([rec.id for rec in database], expected)
+        self.assertRegex(out.getvalue(), "^1 records removed")
 
         # Last one is used if both are valid
         horz.loc[len(horz) - 1, ["PGA (g)", "Vs30 (m/s) selected for analysis"]] = [
